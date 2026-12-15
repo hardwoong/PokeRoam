@@ -2,13 +2,18 @@
 
 macOS 바탕화면 레이어 위를 8방향 도트 포켓몬들이 자유롭게 돌아다니며, **시간 경과 + Claude Code / Antigravity(`agy`) 로컬 토큰 사용량**으로 알을 부화하고 본가 진화 레벨에 맞춰 진화시키며 1~9세대 도감을 채우는 네이티브 Swift 앱입니다.
 
-## 빌드 & 실행
+## 빌드 & 실행 (macOS)
 ```bash
 bash scripts/build_app.sh
 open ./PokeRoam.app
 ```
 - macOS 14+, Xcode Command Line Tools(`swift`)만 있으면 별도 의존성 없이 바로 빌드됩니다.
 - 빌드된 `PokeRoam.app`을 `/Applications`로 복사해 두면 Spotlight에서 바로 실행할 수 있습니다.
+
+## 빌드 & 실행 (Windows)
+- `windows/` 폴더에 **PySide6 + Win32** 기반 Windows 버전이 포함되어 있습니다. ([windows/README.md](windows/README.md))
+- 바로 실행: `windows\run_win.bat` 더블 클릭
+- 단독 `.exe` 빌드: `windows\build_exe.bat` → `windows\dist\PokeRoam.exe`
 
 ## 주요 기능
 - **PMDCollab 8방향 도트 (1~9세대 983종 / 시작 라인 522종 / 이로치 975종)**

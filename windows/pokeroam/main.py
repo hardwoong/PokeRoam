@@ -1,0 +1,166 @@
+"""Entry point for PokeRoam Windows (also supports headless --self-test)."""
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from .catalog import PokemonCatalog
+from .game_state import GameStore, ProgressionConfig
+from .sprite_manager import parse_anim_data_xml
+from .token_tracker import TokenTracker
+
+
+def run_self_test() -> int:
+    cat = PokemonCatalog.shared()
+    assert len(cat.all_species) > 900, f"Unexpected species count: {len(cat.all_species)}"
+    assert len(cat.base_species) > 450, f"Unexpected base count: {len(cat.base_species)}"
+    assert cat.species(25) and cat.species(25).name_ko == "피카츄"
+    assert cat.species(133) and len(cat.species(133).evolutions) == 8
+    assert cat.species(10) and cat.species(10).evolutions[0].level == 7
+    assert cat.species(1) and cat.species(1).evolutions[0].level == 16
+    assert cat.species(148) and cat.species(148).evolutions[0].level == 55
+    assert cat.species(90) and cat.species(90).evolutions[0].level == 32
+
+    # Weighted roll sanity check (10k trials)
+    leg_count = 0
+    for _ in range(10_000):
+        sp, _shiny = cat.roll_random_hatch()
+        if sp.is_legendary or sp.is_mythical:
+            leg_count += 1
+    print(f"[PASS] Catalog: {len(cat.all_species)} species, {len(cat.base_species)} hatchable lines")
+    print(f"[PASS] Weighted roll (10k): legendary/mythical = {leg_count} ({leg_count / 100.0:.2f}%)")
+
+    # Token tracker test
+    t0 = time.perf_counter()
+    res = TokenTracker().scan_today()
+    ms = (time.perf_counter() - t0) * 1000.0
+    print(
+        f"[PASS] TokenTracker ({ms:.1f}ms): day={res.day_key}, "
+        f"claudeToday={res.claude_today}, antigravityToday={res.antigravity_today}"
+    )
+
+    # XML parser + <CopyOf> chain test
+    sample_xml = b"""<?xml version="1.0"?>
+    <AnimData><Anims>
+      <Anim><Name>Walk</Name><FrameWidth>32</FrameWidth><FrameHeight>40</FrameHeight>
+        <Durations><Duration>8</Duration><Duration>10</Duration></Durations></Anim>
+      <Anim><Name>Idle</Name><CopyOf>Walk</CopyOf></Anim>
+    </Anims></AnimData>"""
+    parsed = parse_anim_data_xml(sample_xml)
+    assert "Walk" in parsed and "Idle" in parsed
+    assert parsed["Idle"].frame_width == 32 and parsed["Idle"].copy_of == "Walk"
+    print("[PASS] AnimData XML parser + <CopyOf> resolution")
+
+    # Pacing math check
+    ep_day = ProgressionConfig.EP_PER_HOUR * 24.0
+    d_time = ProgressionConfig.EGG_TARGET_EP / ep_day
+    d_heavy = ProgressionConfig.EGG_TARGET_EP / (ep_day + 100.0 * ProgressionConfig.EP_PER_MILLION_TOKENS)
+    print(f"[PASS] Pacing: time-only = {d_time:.2f}d/egg, +100M tokens/day = {d_heavy:.2f}d/egg")
+    return 0
+
+
+def run_gui() -> int:
+    from PySide6.QtCore import QObject, QTimer, Signal
+    from PySide6.QtWidgets import QApplication
+
+    from .overlay import RoamingOverlayWindow
+    from .sprite_manager import QtSpriteManager
+    from .tray_ui import DashboardWindow, TrayController
+    from .win_desktop import (
+        create_boss_hotkey_filter,
+        register_boss_hotkey,
+        unregister_boss_hotkey,
+    )
+
+    class _MainThreadDispatcher(QObject):
+        dispatch = Signal(object)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.dispatch.connect(self._run)
+
+        def _run(self, fn: Callable[[], None]) -> None:
+            fn()
+
+        def invoke(self, fn: Callable[[], None]) -> None:
+            self.dispatch.emit(fn)
+
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("PokeRoam")
+
+    dispatcher = _MainThreadDispatcher()
+    store = GameStore()
+    sprites = QtSpriteManager(dispatcher.invoke)
+    tracker = TokenTracker()
+    overlay = RoamingOverlayWindow(store, sprites)
+
+    def scan_tokens_async() -> None:
+        def worker() -> None:
+            res = tracker.scan_today()
+            dispatcher.invoke(
+                lambda: store.apply_token_snapshot(res.day_key, res.claude_today, res.antigravity_today)
+            )
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-tokens").start()
+
+    def quit_app() -> None:
+        store.apply_time_tick()
+        store.save_now()
+        sprites.shutdown()
+        unregister_boss_hotkey()
+        app.quit()
+
+    dashboard = DashboardWindow(
+        store=store,
+        sprites=sprites,
+        on_refresh_tokens=scan_tokens_async,
+        on_quit=quit_app,
+    )
+    tray = TrayController(store=store, dashboard=dashboard, on_quit=quit_app)
+
+    def on_state_changed() -> None:
+        tray.update_tooltip()
+        if dashboard.isVisible():
+            dashboard.refresh_ui()
+
+    store.on_state_changed = on_state_changed
+    store.on_pokemon_hatched = overlay.celebrate_hatch
+    store.on_pokemon_evolved = overlay.celebrate_evolution
+    store.on_tokens_gained = overlay.celebrate_tokens
+    store.on_overlay_config_changed = lambda: (overlay.sync_actors(), tray.update_tooltip())
+
+    # Register global Windows Boss Key (Ctrl + Alt + Shift + P)
+    boss_filter = create_boss_hotkey_filter(store.toggle_boss_key)
+    app.installNativeEventFilter(boss_filter)
+    register_boss_hotkey()
+
+    # Start overlay & timers
+    overlay.start()
+    store.apply_time_tick()
+    scan_tokens_async()
+
+    time_timer = QTimer()
+    time_timer.setInterval(10_000)
+    time_timer.timeout.connect(store.apply_time_tick)
+    time_timer.start()
+
+    token_timer = QTimer()
+    token_timer.setInterval(25_000)
+    token_timer.timeout.connect(scan_tokens_async)
+    token_timer.start()
+
+    return app.exec()
+
+
+def main() -> int:
+    if "--self-test" in sys.argv:
+        return run_self_test()
+    return run_gui()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

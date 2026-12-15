@@ -1,0 +1,29 @@
+# PokeRoam for Windows
+
+macOS용 `PokeRoam`과 동일한 기능·도감(1~9세대 983종·본가 진화 레벨)·`state.json` 포맷을 지원하는 **Windows 네이티브(PySide6 + Win32)** 버전입니다.
+
+## 바로 실행하기 (Python 3.10+ 필요)
+`run_win.bat`를 더블 클릭하면 최초 1회 `.venv` 생성 + `PySide6` 설치 후 콘솔 창 없이 바로 실행됩니다.
+
+또는 터미널(PowerShell)에서 직접 실행:
+```powershell
+cd windows
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+## 단독 실행 파일(`PokeRoam.exe`) 빌드하기
+```powershell
+cd windows
+.\build_exe.bat
+```
+완료되면 `windows\dist\PokeRoam.exe` 하나만 원하는 폴더로 옮겨서 Python 없이 바로 실행할 수 있습니다.
+
+## 주요 기능
+- **바탕화면 레이어 전용 (`HWND_BOTTOM`):** 브라우저·클로드·VS Code 등 모든 앱 창 아래, 배경화면 위에서만 돌아다님 *(설정에서 항상 위 전환 가능)*
+- **동적 클릭 통과 + 드래그 이동:** 포켓몬 위에 마우스를 올렸을 때만 집어서 옮길 수 있고, 나머지 바탕화면 클릭/우클릭은 100% 통과
+- **글로벌 보스 키:** **`Ctrl + Alt + Shift + P`**로 화면 공유 시 즉시 전체 숨김/복귀
+- **토큰 가속:** `%USERPROFILE%\.claude\projects\**\*.jsonl` 및 `%USERPROFILE%\.gemini\antigravity*\conversations\*.db` 로컬 읽기 전용 스캔
+- **맥↔윈도우 세이브 호환:** `%LOCALAPPDATA%\PokeRoam\state.json` 포맷이 macOS(`~/Library/Application Support/PokeRoam/state.json`)와 동일해서 그대로 복사해 이어하기 가능

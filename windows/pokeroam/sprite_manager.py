@@ -1,0 +1,307 @@
+"""On-demand downloader, disk cache, and 8-direction frame slicer for PMDCollab/SpriteCollab."""
+from __future__ import annotations
+
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .catalog import PokemonSpecies
+from .game_state import get_app_data_dir
+
+SPRITE_BASE_URL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
+ACTIONS = ("Walk", "Idle", "Sleep", "Hop")
+
+
+@dataclass
+class RawAnimMeta:
+    name: str
+    frame_width: int
+    frame_height: int
+    durations: List[int]
+    copy_of: Optional[str] = None
+
+
+def parse_anim_data_xml(xml_bytes: bytes) -> Dict[str, RawAnimMeta]:
+    """Parses PMDCollab AnimData.xml and resolves chained <CopyOf> entries."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return {}
+
+    raw: Dict[str, RawAnimMeta] = {}
+    for anim_el in root.findall(".//Anim"):
+        name = (anim_el.findtext("Name") or "").strip()
+        if not name:
+            continue
+        fw = int((anim_el.findtext("FrameWidth") or "0").strip() or 0)
+        fh = int((anim_el.findtext("FrameHeight") or "0").strip() or 0)
+        copy_of = (anim_el.findtext("CopyOf") or "").strip() or None
+        durations: List[int] = []
+        for dur_el in anim_el.findall("./Durations/Duration"):
+            txt = (dur_el.text or "").strip()
+            if txt.isdigit():
+                durations.append(int(txt))
+        raw[name] = RawAnimMeta(
+            name=name,
+            frame_width=fw,
+            frame_height=fh,
+            durations=durations,
+            copy_of=copy_of,
+        )
+
+    resolved: Dict[str, RawAnimMeta] = {}
+    for name, meta in raw.items():
+        target = meta
+        hops = 0
+        while target.copy_of and target.copy_of in raw and hops < 4:
+            target = raw[target.copy_of]
+            hops += 1
+        if target.frame_width > 0 and target.frame_height > 0:
+            resolved[name] = RawAnimMeta(
+                name=name,
+                frame_width=target.frame_width,
+                frame_height=target.frame_height,
+                durations=list(target.durations),
+                copy_of=target.name if target.name != name else None,
+            )
+    return resolved
+
+
+class SpriteDiskCache:
+    """Thread-safe disk fetcher/cache for SpriteCollab files (no Qt dependency)."""
+
+    def __init__(self, cache_dir: Optional[Path] = None) -> None:
+        self.cache_dir = cache_dir or (get_app_data_dir() / "sprites")
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def fetch_file(self, remote_subpath: str) -> Optional[bytes]:
+        local = self.cache_dir / remote_subpath
+        if local.is_file():
+            try:
+                data = local.read_bytes()
+                if data:
+                    return data
+            except OSError:
+                pass
+
+        marker_404 = self.cache_dir / (remote_subpath + ".404")
+        if marker_404.is_file():
+            return None
+
+        url = f"{SPRITE_BASE_URL}/{remote_subpath}"
+        req = urllib.request.Request(url, headers={"User-Agent": "PokeRoam-Win/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if resp.status != 200:
+                    return None
+                data = resp.read()
+                if not data:
+                    return None
+                local.parent.mkdir(parents=True, exist_ok=True)
+                local.write_bytes(data)
+                return data
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                try:
+                    marker_404.parent.mkdir(parents=True, exist_ok=True)
+                    marker_404.write_bytes(b"")
+                except OSError:
+                    pass
+            return None
+        except Exception:
+            return None
+
+    def fetch_species_raw(
+        self, species: PokemonSpecies, is_shiny: bool
+    ) -> Optional[Tuple[bool, Dict[str, Tuple[RawAnimMeta, bytes]]]]:
+        use_shiny = is_shiny and (species.shiny_path is not None)
+        primary = species.shiny_path if (use_shiny and species.shiny_path) else species.dex
+        fallback = species.dex
+
+        xml_data = self.fetch_file(f"{primary}/AnimData.xml")
+        if xml_data is None and primary != fallback:
+            xml_data = self.fetch_file(f"{fallback}/AnimData.xml")
+        if xml_data is None:
+            return None
+
+        metas = parse_anim_data_xml(xml_data)
+        if not metas:
+            return None
+
+        clips_raw: Dict[str, Tuple[RawAnimMeta, bytes]] = {}
+        for action in ACTIONS:
+            meta = metas.get(action)
+            if meta is None:
+                continue
+            src_name = meta.copy_of or meta.name
+            png_name = f"{src_name}-Anim.png"
+            png_data = self.fetch_file(f"{primary}/{png_name}")
+            if png_data is None and primary != fallback:
+                png_data = self.fetch_file(f"{fallback}/{png_name}")
+            if png_data:
+                clips_raw[action] = (meta, png_data)
+
+        if not clips_raw:
+            for name, meta in metas.items():
+                if meta.copy_of is not None:
+                    continue
+                png_data = self.fetch_file(f"{primary}/{name}-Anim.png")
+                if png_data:
+                    clips_raw["Walk"] = (meta, png_data)
+                    break
+
+        if not clips_raw:
+            return None
+        return use_shiny, clips_raw
+
+
+@dataclass
+class ParsedAnimClip:
+    name: str
+    frame_width: int
+    frame_height: int
+    durations: List[int]
+    frames: List[List[object]]  # List[List[QPixmap]]
+
+    @property
+    def row_count(self) -> int:
+        return len(self.frames)
+
+    @property
+    def frame_count(self) -> int:
+        return len(self.frames[0]) if self.frames else 0
+
+    def frame(self, direction: int, index: int):
+        if not self.frames:
+            return None
+        row = direction if direction < len(self.frames) else 0
+        row_frames = self.frames[row]
+        if not row_frames:
+            return None
+        return row_frames[index % len(row_frames)]
+
+    def duration_seconds(self, index: int) -> float:
+        if not self.durations:
+            return 0.14
+        ticks = max(self.durations[index % len(self.durations)], 2)
+        return float(ticks) / 55.0
+
+
+@dataclass
+class PokemonSpriteSet:
+    species_id: int
+    is_shiny: bool
+    clips: Dict[str, ParsedAnimClip]
+
+    def clip(self, action: str) -> Optional[ParsedAnimClip]:
+        if action in self.clips:
+            return self.clips[action]
+        if action in ("Idle", "Hop") and "Walk" in self.clips:
+            return self.clips["Walk"]
+        if action == "Sleep":
+            return self.clips.get("Idle") or self.clips.get("Walk")
+        return next(iter(self.clips.values()), None)
+
+    @property
+    def preview_pixmap(self):
+        c = self.clip("Idle") or self.clip("Walk")
+        return c.frame(0, 0) if c else None
+
+
+class QtSpriteManager:
+    """Async QPixmap sprite loader & cache for PySide6 UI and overlay."""
+
+    def __init__(self, invoker: Callable[[Callable[[], None]], None]) -> None:
+        self._disk = SpriteDiskCache()
+        self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pokeroam-sprite")
+        self._invoker = invoker
+        self._memory: Dict[str, PokemonSpriteSet] = {}
+        self._pending: Dict[str, List[Callable[[Optional[PokemonSpriteSet]], None]]] = {}
+
+    def get_cached(self, species: PokemonSpecies, is_shiny: bool) -> Optional[PokemonSpriteSet]:
+        use_shiny = is_shiny and (species.shiny_path is not None)
+        return self._memory.get(f"{species.dex}-{'shiny' if use_shiny else 'normal'}")
+
+    def load_async(
+        self,
+        species: PokemonSpecies,
+        is_shiny: bool,
+        callback: Callable[[Optional[PokemonSpriteSet]], None],
+    ) -> None:
+        use_shiny = is_shiny and (species.shiny_path is not None)
+        key = f"{species.dex}-{'shiny' if use_shiny else 'normal'}"
+
+        if key in self._memory:
+            callback(self._memory[key])
+            return
+
+        if key in self._pending:
+            self._pending[key].append(callback)
+            return
+
+        self._pending[key] = [callback]
+
+        def worker() -> None:
+            raw_res = self._disk.fetch_species_raw(species, use_shiny)
+
+            def on_main() -> None:
+                sprite_set = self._build_qpixmaps(species.id, raw_res) if raw_res else None
+                if sprite_set is not None:
+                    self._memory[key] = sprite_set
+                cbs = self._pending.pop(key, [])
+                for cb in cbs:
+                    cb(sprite_set)
+
+            self._invoker(on_main)
+
+        self._executor.submit(worker)
+
+    @staticmethod
+    def _build_qpixmaps(
+        species_id: int,
+        raw_res: Tuple[bool, Dict[str, Tuple[RawAnimMeta, bytes]]],
+    ) -> Optional[PokemonSpriteSet]:
+        from PySide6.QtGui import QImage, QPixmap
+
+        use_shiny, clips_raw = raw_res
+        clips: Dict[str, ParsedAnimClip] = {}
+
+        for action, (meta, png_bytes) in clips_raw.items():
+            img = QImage()
+            if not img.loadFromData(png_bytes, "PNG"):
+                continue
+            fw, fh = meta.frame_width, meta.frame_height
+            if fw <= 0 or fh <= 0 or img.width() < fw or img.height() < fh:
+                continue
+            cols = max(1, img.width() // fw)
+            rows = max(1, img.height() // fh)
+            expected_cols = min(cols, len(meta.durations)) if meta.durations else cols
+
+            frames: List[List[object]] = []
+            for r in range(rows):
+                row_frames: List[object] = []
+                for c in range(expected_cols):
+                    sub = img.copy(c * fw, r * fh, fw, fh)
+                    row_frames.append(QPixmap.fromImage(sub))
+                if row_frames:
+                    frames.append(row_frames)
+
+            if frames:
+                clips[action] = ParsedAnimClip(
+                    name=meta.name,
+                    frame_width=fw,
+                    frame_height=fh,
+                    durations=meta.durations if meta.durations else [8] * expected_cols,
+                    frames=frames,
+                )
+
+        if not clips:
+            return None
+        return PokemonSpriteSet(species_id=species_id, is_shiny=use_shiny, clips=clips)
+
+    def shutdown(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)

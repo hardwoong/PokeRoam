@@ -1,0 +1,559 @@
+"""Full-screen transparent 8-direction Pokémon roaming overlay for Windows (PySide6)."""
+from __future__ import annotations
+
+import ctypes
+import math
+import random
+import time
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QWidget
+
+from .catalog import PokemonCatalog, PokemonSpecies
+from .game_state import GameStore, OwnedPokemon
+from .sprite_manager import PokemonSpriteSet, QtSpriteManager
+from .win_desktop import (
+    IS_WINDOWS,
+    WM_WINDOWPOSCHANGING,
+    configure_overlay_window,
+    force_bottom_in_wm_windowposchanging,
+    pin_to_bottom_if_needed,
+    set_click_through,
+)
+
+
+@dataclass
+class RoamingActor:
+    pet_id: str
+    species_id: int
+    is_shiny: bool
+    species: PokemonSpecies
+    x: float
+    y: float
+    sprite_set: Optional[PokemonSpriteSet] = None
+    direction: int = 0  # 0:S, 1:SE, 2:E, 3:NE, 4:N, 5:NW, 6:W, 7:SW
+    state: str = "idle"  # walking, idle, sleeping, hopping, dragging
+    target_x: float = 0.0
+    target_y: float = 0.0
+    state_until: float = 0.0
+    action: str = "Idle"
+    frame_index: int = 0
+    frame_elapsed: float = 0.0
+    last_mouse_react: float = 0.0
+    bubble_text: str = ""
+    bubble_until: float = 0.0
+    zzz_phase: int = 0
+    last_zzz: float = 0.0
+
+    def show_bubble(self, text: str, duration: float, now: float) -> None:
+        self.bubble_text = text
+        self.bubble_until = now + duration
+
+
+class RoamingOverlayWindow(QWidget):
+    def __init__(self, store: GameStore, sprites: QtSpriteManager) -> None:
+        super().__init__(None)
+        self.store = store
+        self.sprites = sprites
+        self.actors: Dict[str, RoamingActor] = {}
+        self.actor_order: List[str] = []
+        self.dragged_id: Optional[str] = None
+        self.drag_offset: Tuple[float, float] = (0.0, 0.0)
+        self._last_time = time.monotonic()
+        self._click_through_state = True
+        self._bottom_repin_tick = 0
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self._apply_window_flags()
+
+        self._bubble_font = QFont("Malgun Gothic", 9, QFont.Weight.Bold)
+        self._name_font = QFont("Malgun Gothic", 8, QFont.Weight.DemiBold)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)  # ~30 FPS low-CPU loop
+        self._timer.timeout.connect(self._step_frame)
+
+        app = QApplication.instance()
+        if app is not None:
+            app.screenAdded.connect(lambda _s: self.rebuild_geometry())
+            app.screenRemoved.connect(lambda _s: self.rebuild_geometry())
+
+    def start(self) -> None:
+        self.rebuild_geometry()
+        self.sync_actors()
+        self._timer.start()
+
+    def _apply_window_flags(self) -> None:
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        if self.store.settings.always_on_top:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        else:
+            flags |= Qt.WindowType.WindowStaysOnBottomHint
+        self.setWindowFlags(flags)
+
+    def _hwnd(self) -> int:
+        return int(self.winId())
+
+    def rebuild_geometry(self) -> None:
+        rect = self._compute_target_rect()
+        self.setGeometry(rect)
+        # Clamp existing actors inside new bounds
+        margin = 48.0
+        max_x = max(margin, rect.width() - margin)
+        max_y = max(margin, rect.height() - margin)
+        for actor in self.actors.values():
+            actor.x = min(max(actor.x, margin), max_x)
+            actor.y = min(max(actor.y, margin), max_y)
+
+    def _compute_target_rect(self) -> QRect:
+        screens = QApplication.screens()
+        if not screens:
+            return QRect(0, 0, 1920, 1080)
+        if self.store.settings.show_across_all_screens:
+            rect = QRect(screens[0].availableGeometry())
+            for sc in screens[1:]:
+                rect = rect.united(sc.availableGeometry())
+            return rect
+        primary = QApplication.primaryScreen() or screens[0]
+        return QRect(primary.availableGeometry())
+
+    def sync_actors(self) -> None:
+        settings = self.store.settings
+        if settings.is_hidden_by_boss_key:
+            self.hide()
+            return
+
+        # Re-apply window flags / z-order if always_on_top changed
+        want_top = settings.always_on_top
+        has_top = bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        if want_top != has_top:
+            self._apply_window_flags()
+            self.rebuild_geometry()
+
+        if not self.isVisible():
+            self.show()
+
+        self.rebuild_geometry()
+        configure_overlay_window(self._hwnd(), always_on_top=want_top, click_through=self._click_through_state)
+
+        desired = self.store.roaming_pokemon
+        desired_ids = {p.id for p in desired}
+
+        # Remove rested Pokémon
+        for pid in list(self.actors.keys()):
+            if pid not in desired_ids:
+                if self.dragged_id == pid:
+                    self.dragged_id = None
+                del self.actors[pid]
+                self.actor_order = [x for x in self.actor_order if x != pid]
+
+        w = max(self.width(), 200)
+        h = max(self.height(), 200)
+        now = time.monotonic()
+
+        for pet in desired:
+            sp = PokemonCatalog.shared().species(pet.species_id)
+            if sp is None:
+                continue
+            existing = self.actors.get(pet.id)
+            if existing is not None:
+                if existing.species_id != pet.species_id:
+                    existing.species_id = pet.species_id
+                    existing.species = sp
+                    existing.sprite_set = None
+                    self._load_sprites(existing)
+            else:
+                sx = random.uniform(80.0, max(120.0, w - 80.0))
+                sy = random.uniform(80.0, max(120.0, h - 80.0))
+                actor = RoamingActor(
+                    pet_id=pet.id,
+                    species_id=pet.species_id,
+                    is_shiny=pet.is_shiny,
+                    species=sp,
+                    x=sx,
+                    y=sy,
+                    state="idle",
+                    state_until=now + random.uniform(0.5, 2.0),
+                )
+                self.actors[pet.id] = actor
+                self.actor_order.append(pet.id)
+                self._load_sprites(actor)
+
+    def _load_sprites(self, actor: RoamingActor) -> None:
+        pet_id = actor.pet_id
+        species_id = actor.species_id
+
+        def on_loaded(sprite_set: Optional[PokemonSpriteSet]) -> None:
+            cur = self.actors.get(pet_id)
+            if cur is None or cur.species_id != species_id:
+                return
+            cur.sprite_set = sprite_set
+            cur.frame_index = 0
+            cur.frame_elapsed = 0.0
+
+        self.sprites.load_async(actor.species, actor.is_shiny, on_loaded)
+
+    # MARK: - Celebrations
+
+    def celebrate_hatch(self, pet: OwnedPokemon, species: PokemonSpecies) -> None:
+        self.sync_actors()
+        actor = self.actors.get(pet.id)
+        if actor is None:
+            return
+        now = time.monotonic()
+        actor.x = self.width() * 0.5 + random.uniform(-90.0, 90.0)
+        actor.y = self.height() * 0.65
+        actor.state = "hopping"
+        actor.action = "Hop"
+        actor.state_until = now + 3.2
+        shiny = " ✨" if pet.is_shiny else ""
+        actor.show_bubble(f"🥚 {species.name_ko}{shiny} 합류!", 4.5, now)
+
+    def celebrate_evolution(
+        self, pet: OwnedPokemon, _old_sp: PokemonSpecies, new_sp: PokemonSpecies
+    ) -> None:
+        self.sync_actors()
+        actor = self.actors.get(pet.id)
+        if actor is None:
+            return
+        now = time.monotonic()
+        actor.state = "hopping"
+        actor.action = "Hop"
+        actor.state_until = now + 3.5
+        actor.show_bubble(f"✨ {new_sp.name_ko}(으)로 진화!", 5.0, now)
+
+    def celebrate_tokens(self, delta: int) -> None:
+        if self.store.settings.is_hidden_by_boss_key or not self.actors:
+            return
+        now = time.monotonic()
+        picks = list(self.actors.values())
+        random.shuffle(picks)
+        label = f"⚡ +{delta / 1_000_000.0:.1f}M" if delta >= 1_000_000 else f"⚡ +{delta // 1000}K"
+        for i, actor in enumerate(picks[:2]):
+            if actor.state in ("sleeping", "dragging"):
+                continue
+            actor.state = "hopping"
+            actor.action = "Hop"
+            actor.state_until = now + 1.4
+            if i == 0:
+                actor.show_bubble(label, 2.2, now)
+
+    # MARK: - Win32 Native Event Hook (Keep Strictly Below Normal App Windows)
+
+    def nativeEvent(self, eventType, message):
+        if IS_WINDOWS and not self.store.settings.always_on_top:
+            if eventType in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+                from ctypes import wintypes
+
+                msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
+                if msg.message == WM_WINDOWPOSCHANGING:
+                    force_bottom_in_wm_windowposchanging(msg.lParam)
+        return super().nativeEvent(eventType, message)
+
+    # MARK: - Drag & Drop
+
+    def _hit_test(self, lx: float, ly: float) -> Optional[RoamingActor]:
+        scale = self.store.settings.sprite_scale
+        for pid in reversed(self.actor_order):
+            actor = self.actors.get(pid)
+            if actor is None:
+                continue
+            clip = actor.sprite_set.clip(actor.action) if actor.sprite_set else None
+            fw = clip.frame_width if clip else 32
+            fh = clip.frame_height if clip else 32
+            half_w = max(fw * scale * 0.42, 24.0)
+            half_h = max(fh * scale * 0.45, 24.0)
+            if abs(lx - actor.x) <= half_w and abs(ly - actor.y) <= half_h:
+                return actor
+        return None
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        pt = event.position()
+        actor = self._hit_test(pt.x(), pt.y())
+        if actor is None:
+            return
+        now = time.monotonic()
+        self.dragged_id = actor.pet_id
+        self.drag_offset = (actor.x - pt.x(), actor.y - pt.y())
+        actor.state = "dragging"
+        actor.action = "Hop"
+        actor.direction = 0
+        actor.frame_index = 0
+        actor.frame_elapsed = 0.0
+        actor.show_bubble("!", 1.0, now)
+
+        # Bring dragged Pokémon to top of draw order
+        self.actor_order = [x for x in self.actor_order if x != actor.pet_id] + [actor.pet_id]
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        self._set_click_through(False)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.dragged_id is None:
+            return
+        actor = self.actors.get(self.dragged_id)
+        if actor is None:
+            return
+        pt = event.position()
+        margin = 28.0
+        actor.x = min(max(pt.x() + self.drag_offset[0], margin), max(margin, self.width() - margin))
+        actor.y = min(max(pt.y() + self.drag_offset[1], margin), max(margin, self.height() - margin))
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self.dragged_id is None:
+            return
+        actor = self.actors.get(self.dragged_id)
+        self.dragged_id = None
+        self.unsetCursor()
+        if actor is not None:
+            now = time.monotonic()
+            actor.state = "hopping"
+            actor.action = "Hop"
+            actor.state_until = now + 0.9
+            actor.frame_index = 0
+            actor.frame_elapsed = 0.0
+            actor.last_mouse_react = now
+            actor.show_bubble("✨♥" if actor.is_shiny else "♥", 1.4, now)
+
+    def _set_click_through(self, enabled: bool) -> None:
+        if enabled != self._click_through_state:
+            self._click_through_state = enabled
+            set_click_through(self._hwnd(), enabled)
+
+    # MARK: - 30 FPS Animation & AI Loop
+
+    def _step_frame(self) -> None:
+        settings = self.store.settings
+        if settings.is_hidden_by_boss_key or not self.isVisible():
+            return
+
+        now = time.monotonic()
+        dt = min(max(now - self._last_time, 0.001), 0.1)
+        self._last_time = now
+
+        # Periodically ensure HWND_BOTTOM in desktop mode
+        self._bottom_repin_tick += 1
+        if self._bottom_repin_tick >= 45:
+            self._bottom_repin_tick = 0
+            pin_to_bottom_if_needed(self._hwnd(), settings.always_on_top)
+
+        gpos = QCursor.pos()
+        local_mouse = self.mapFromGlobal(gpos)
+        mx, my = float(local_mouse.x()), float(local_mouse.y())
+
+        # Dynamic click-through: accept mouse ONLY when dragging or hovering directly over a Pokémon
+        should_accept = (self.dragged_id is not None) or (self._hit_test(mx, my) is not None)
+        self._set_click_through(not should_accept)
+
+        margin = 46.0
+        min_x, min_y = margin, margin
+        max_x = max(min_x + 100.0, self.width() - margin)
+        max_y = max(min_y + 100.0, self.height() - margin)
+        base_speed = 56.0 * settings.walk_speed
+
+        for pid in self.actor_order:
+            actor = self.actors.get(pid)
+            if actor is None:
+                continue
+            is_dragged = pid == self.dragged_id
+            dist_mouse = math.hypot(mx - actor.x, my - actor.y)
+
+            if (
+                not is_dragged
+                and settings.mouse_reaction_enabled
+                and dist_mouse < 34.0
+                and (now - actor.last_mouse_react) > 7.5
+            ):
+                actor.last_mouse_react = now
+                actor.state = "hopping"
+                actor.action = "Hop"
+                actor.state_until = now + 1.15
+                actor.frame_index = 0
+                actor.frame_elapsed = 0.0
+                actor.show_bubble("✨♥" if actor.is_shiny else "♥", 1.4, now)
+
+            if actor.state == "dragging":
+                actor.action = "Hop"
+            elif actor.state == "walking":
+                dx = actor.target_x - actor.x
+                dy = actor.target_y - actor.y
+                dist = math.hypot(dx, dy)
+                if dist < 6.0:
+                    actor.x, actor.y = actor.target_x, actor.target_y
+                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+                else:
+                    step = min(dist, base_speed * dt)
+                    actor.x += (dx / dist) * step
+                    actor.y += (dy / dist) * step
+                    actor.direction = self._direction8_qt(dx, dy)
+                    actor.action = "Walk"
+            elif actor.state == "idle":
+                actor.action = "Idle"
+                if now >= actor.state_until:
+                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+            elif actor.state == "sleeping":
+                actor.action = "Sleep"
+                if now - actor.last_zzz > 1.3:
+                    actor.last_zzz = now
+                    actor.zzz_phase = (actor.zzz_phase + 1) % 3
+                    actor.show_bubble(["z", "zZ", "zZz"][actor.zzz_phase], 1.4, now)
+                if now >= actor.state_until:
+                    actor.bubble_text = ""
+                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+            elif actor.state == "hopping":
+                actor.action = "Hop"
+                if now >= actor.state_until:
+                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+
+            if actor.bubble_text and now >= actor.bubble_until:
+                actor.bubble_text = ""
+
+            clip = actor.sprite_set.clip(actor.action) if actor.sprite_set else None
+            if clip is not None and clip.frame_count > 0:
+                actor.frame_elapsed += dt
+                dur = clip.duration_seconds(actor.frame_index)
+                if actor.frame_elapsed >= dur:
+                    actor.frame_elapsed -= dur
+                    actor.frame_index = (actor.frame_index + 1) % clip.frame_count
+
+        self.update()
+
+    def _pick_next_behavior(
+        self,
+        actor: RoamingActor,
+        min_x: float,
+        min_y: float,
+        max_x: float,
+        max_y: float,
+        now: float,
+    ) -> None:
+        roll = random.random()
+        if roll < 0.64:
+            rx = min((max_x - min_x) * 0.45, 420.0)
+            ry = min((max_y - min_y) * 0.45, 340.0)
+            actor.target_x = min(max(actor.x + random.uniform(-rx, rx), min_x), max_x)
+            actor.target_y = min(max(actor.y + random.uniform(-ry, ry), min_y), max_y)
+            actor.state = "walking"
+            actor.action = "Walk"
+        elif roll < 0.87:
+            actor.state = "idle"
+            actor.action = "Idle"
+            actor.state_until = now + random.uniform(2.0, 5.5)
+            actor.frame_index = 0
+            actor.frame_elapsed = 0.0
+        else:
+            actor.state = "sleeping"
+            actor.action = "Sleep"
+            actor.state_until = now + random.uniform(7.0, 16.0)
+            actor.frame_index = 0
+            actor.frame_elapsed = 0.0
+            actor.last_zzz = 0.0
+
+    @staticmethod
+    def _direction8_qt(dx: float, dy: float) -> int:
+        # Qt +y is South (down), so negate dy to map to standard SpriteCollab 0:S..7:SW
+        angle_deg = math.degrees(math.atan2(-dy, dx))
+        norm = (angle_deg + 90.0) % 360.0
+        return int((norm + 22.5) / 45.0) % 8
+
+    # MARK: - Rendering
+
+    def paintEvent(self, _event) -> None:
+        if not self.actors:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+
+        settings = self.store.settings
+        scale = settings.sprite_scale
+        now = time.monotonic()
+        local_mouse = self.mapFromGlobal(QCursor.pos())
+        mx, my = float(local_mouse.x()), float(local_mouse.y())
+        owned_by_id = {p.id: p for p in self.store.owned}
+
+        for pid in self.actor_order:
+            actor = self.actors.get(pid)
+            if actor is None or actor.sprite_set is None:
+                continue
+            clip = actor.sprite_set.clip(actor.action)
+            if clip is None:
+                continue
+            pm: Optional[QPixmap] = clip.frame(actor.direction, actor.frame_index)
+            if pm is None or pm.isNull():
+                continue
+
+            is_dragged = pid == self.dragged_id
+            w = clip.frame_width * scale
+            h = clip.frame_height * scale
+
+            # Ground shadow
+            shadow_scale = 0.72 if is_dragged else 1.0
+            sw = max(w * 0.44, 18.0) * shadow_scale
+            sh = max(sw * 0.34, 6.0) * shadow_scale
+            sy = actor.y + h * 0.33 + (8.0 if is_dragged else 0.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 32 if is_dragged else 58))
+            painter.drawEllipse(QPointF(actor.x, sy), sw * 0.5, sh * 0.5)
+
+            # Pixel-crisp sprite
+            painter.save()
+            lift_y = -12.0 if is_dragged else 0.0
+            painter.translate(actor.x, actor.y + lift_y)
+            if is_dragged:
+                painter.rotate(math.sin(now * 14.0) * 6.5)
+                painter.scale(1.12, 1.12)
+            painter.drawPixmap(QRectF(-w * 0.5, -h * 0.5, w, h), pm, QRectF(pm.rect()))
+            painter.restore()
+
+            # Speech bubble
+            if actor.bubble_text:
+                self._draw_pill(
+                    painter,
+                    actor.bubble_text,
+                    actor.x,
+                    actor.y - h * 0.56 - (20.0 if is_dragged else 10.0),
+                    self._bubble_font,
+                    QColor(0, 0, 0, 175),
+                )
+
+            # Hover name + level tag
+            dist_mouse = math.hypot(mx - actor.x, my - actor.y)
+            if settings.show_name_labels_on_hover and (is_dragged or dist_mouse < 42.0):
+                pet = owned_by_id.get(pid)
+                lvl = pet.level if pet else 1
+                shiny = "✨ " if actor.is_shiny else ""
+                tag = f"{shiny}{actor.species.name_ko} Lv.{lvl}"
+                self._draw_pill(
+                    painter,
+                    tag,
+                    actor.x,
+                    actor.y + h * 0.45 + (16.0 if is_dragged else 10.0),
+                    self._name_font,
+                    QColor(0, 0, 0, 150),
+                )
+
+        painter.end()
+
+    @staticmethod
+    def _draw_pill(
+        painter: QPainter, text: str, cx: float, cy: float, font: QFont, bg: QColor
+    ) -> None:
+        painter.setFont(font)
+        fm = QFontMetrics(font)
+        tw = fm.horizontalAdvance(text)
+        th = fm.height()
+        bw = tw + 14.0
+        bh = th + 6.0
+        rect = QRectF(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(bg)
+        painter.drawRoundedRect(rect, 6.0, 6.0)
+        painter.setPen(QColor(255, 255, 255))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)

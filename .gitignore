@@ -5,3 +5,8 @@ PokeRoam.app/
 *.log
 __pycache__/
 *.pyc
+windows/.venv/
+windows/build/
+windows/dist/
+windows/*.spec
+windows/PokeRoam.ico
