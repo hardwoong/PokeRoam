@@ -1,0 +1,661 @@
+import AppKit
+import QuartzCore
+
+private enum PetBehaviorState {
+    case walking(target: CGPoint)
+    case idle(until: TimeInterval)
+    case sleeping(until: TimeInterval)
+    case hopping(until: TimeInterval)
+    case dragging
+}
+
+private final class RoamingActor {
+    let petId: UUID
+    var speciesId: Int
+    let isShiny: Bool
+    var species: PokemonSpecies
+    var spriteSet: PokemonSpriteSet?
+
+    let rootLayer: CALayer
+    let shadowLayer: CALayer
+    let spriteLayer: CALayer
+    let bubbleLayer: CATextLayer
+    let nameLayer: CATextLayer
+
+    var position: CGPoint
+    /// SpriteCollab direction 0..7 (0:S, 1:SE, 2:E, 3:NE, 4:N, 5:NW, 6:W, 7:SW)
+    var direction: Int = 0
+    var behavior: PetBehaviorState
+    var currentAction: SpriteAction = .idle
+    var frameIndex: Int = 0
+    var frameElapsed: TimeInterval = 0
+    var lastMouseReactTime: TimeInterval = 0
+    var bubbleHideTime: TimeInterval = 0
+    var zzzPhase: Int = 0
+    var lastZzzUpdate: TimeInterval = 0
+
+    init(pet: OwnedPokemon, species: PokemonSpecies, initialPosition: CGPoint) {
+        self.petId = pet.id
+        self.speciesId = pet.speciesId
+        self.isShiny = pet.isShiny
+        self.species = species
+        self.position = initialPosition
+        self.behavior = .idle(until: CACurrentMediaTime() + Double.random(in: 0.5...2.0))
+
+        let root = CALayer()
+        root.actions = Self.disabledActions
+
+        let shadow = CALayer()
+        shadow.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        shadow.actions = Self.disabledActions
+
+        let sprite = CALayer()
+        sprite.magnificationFilter = .nearest
+        sprite.minificationFilter = .nearest
+        sprite.contentsGravity = .resizeAspect
+        sprite.actions = Self.disabledActions
+
+        let bubble = CATextLayer()
+        bubble.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        bubble.font = NSFont.systemFont(ofSize: 12, weight: .bold)
+        bubble.fontSize = 12
+        bubble.alignmentMode = .center
+        bubble.foregroundColor = NSColor.white.cgColor
+        bubble.backgroundColor = NSColor.black.withAlphaComponent(0.68).cgColor
+        bubble.cornerRadius = 7
+        bubble.isHidden = true
+        bubble.actions = Self.disabledActions
+
+        let nameTag = CATextLayer()
+        nameTag.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        nameTag.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        nameTag.fontSize = 10.5
+        nameTag.alignmentMode = .center
+        nameTag.foregroundColor = NSColor.white.cgColor
+        nameTag.backgroundColor = NSColor.black.withAlphaComponent(0.58).cgColor
+        nameTag.cornerRadius = 5
+        nameTag.isHidden = true
+        nameTag.actions = Self.disabledActions
+
+        root.addSublayer(shadow)
+        root.addSublayer(sprite)
+        root.addSublayer(bubble)
+        root.addSublayer(nameTag)
+
+        self.rootLayer = root
+        self.shadowLayer = shadow
+        self.spriteLayer = sprite
+        self.bubbleLayer = bubble
+        self.nameLayer = nameTag
+    }
+
+    func showBubble(_ text: String, duration: TimeInterval, now: TimeInterval) {
+        bubbleLayer.string = text
+        let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .bold)]
+        let measured = (text as NSString).size(withAttributes: attr)
+        let w = ceil(measured.width) + 14
+        let h = ceil(measured.height) + 6
+        bubbleLayer.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        bubbleLayer.isHidden = false
+        bubbleHideTime = now + duration
+    }
+
+    private static let disabledActions: [String: CAAction] = [
+        "position": NSNull(),
+        "bounds": NSNull(),
+        "frame": NSNull(),
+        "contents": NSNull(),
+        "hidden": NSNull(),
+        "opacity": NSNull(),
+        "transform": NSNull()
+    ]
+}
+
+private final class RoamingCanvasView: NSView {
+    var onMouseDown: ((CGPoint) -> Bool)?
+    var onMouseDragged: ((CGPoint) -> Void)?
+    var onMouseUp: ((CGPoint) -> Void)?
+
+    private var activeDrag = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if onMouseDown?(pt) == true {
+            activeDrag = true
+            NSCursor.closedHand.push()
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard activeDrag else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let pt = convert(event.locationInWindow, from: nil)
+        onMouseDragged?(pt)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard activeDrag else {
+            super.mouseUp(with: event)
+            return
+        }
+        activeDrag = false
+        NSCursor.pop()
+        let pt = convert(event.locationInWindow, from: nil)
+        onMouseUp?(pt)
+    }
+}
+
+@MainActor
+final class RoamingOverlayController {
+    static let shared = RoamingOverlayController()
+
+    private var window: NSPanel?
+    private var canvasView: RoamingCanvasView?
+    private var actors: [UUID: RoamingActor] = [:]
+    private var actorOrder: [UUID] = []
+    private var draggedPetId: UUID?
+    private var dragGrabOffset: CGPoint = .zero
+    private var frameTimer: Timer?
+    private var lastFrameTime: TimeInterval = CACurrentMediaTime()
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.rebuildWindowBounds()
+            }
+        }
+    }
+
+    func start() {
+        setupWindowIfNeeded()
+        syncActorsWithStore()
+        startLoop()
+    }
+
+    func syncActorsWithStore() {
+        let store = GameStore.shared
+        let settings = store.state.settings
+
+        if settings.isHiddenByBossKey {
+            window?.orderOut(nil)
+            return
+        } else {
+            setupWindowIfNeeded()
+            window?.orderFrontRegardless()
+        }
+
+        guard let canvas = canvasView, let root = canvas.layer else { return }
+        let desiredPets = store.roamingPokemon
+        let desiredIds = Set(desiredPets.map { $0.id })
+
+        // Remove rested pets
+        for (id, actor) in actors where !desiredIds.contains(id) {
+            if draggedPetId == id { draggedPetId = nil }
+            actor.rootLayer.removeFromSuperlayer()
+            actors.removeValue(forKey: id)
+            actorOrder.removeAll { $0 == id }
+        }
+
+        let bounds = canvas.bounds
+        let safeRect = bounds.insetBy(dx: 80, dy: 80)
+
+        for pet in desiredPets {
+            guard let species = PokemonCatalog.shared.species(id: pet.speciesId) else { continue }
+
+            if let existing = actors[pet.id] {
+                if existing.speciesId != pet.speciesId {
+                    // Evolved! Reload sprite set
+                    existing.speciesId = pet.speciesId
+                    existing.species = species
+                    existing.spriteSet = nil
+                    loadSprites(for: existing)
+                }
+            } else {
+                let startPos = CGPoint(
+                    x: CGFloat.random(in: max(safeRect.minX, 60)...max(safeRect.maxX, 120)),
+                    y: CGFloat.random(in: max(safeRect.minY, 60)...max(safeRect.maxY, 120))
+                )
+                let actor = RoamingActor(pet: pet, species: species, initialPosition: startPos)
+                root.addSublayer(actor.rootLayer)
+                actors[pet.id] = actor
+                actorOrder.append(pet.id)
+                loadSprites(for: actor)
+            }
+        }
+    }
+
+    func celebrateHatch(pet: OwnedPokemon, species: PokemonSpecies) {
+        syncActorsWithStore()
+        let now = CACurrentMediaTime()
+        guard let actor = actors[pet.id] else { return }
+        if let bounds = canvasView?.bounds {
+            actor.position = CGPoint(x: bounds.midX + CGFloat.random(in: -90...90), y: bounds.midY * 0.6)
+        }
+        actor.behavior = .hopping(until: now + 3.2)
+        actor.currentAction = .hop
+        let shiny = pet.isShiny ? " ✨" : ""
+        actor.showBubble("🥚 \(species.nameKo)\(shiny) 합류!", duration: 4.5, now: now)
+    }
+
+    func celebrateEvolution(pet: OwnedPokemon, oldSpecies: PokemonSpecies, newSpecies: PokemonSpecies) {
+        syncActorsWithStore()
+        let now = CACurrentMediaTime()
+        guard let actor = actors[pet.id] else { return }
+        actor.behavior = .hopping(until: now + 3.5)
+        actor.currentAction = .hop
+        actor.showBubble("✨ \(newSpecies.nameKo)(으)로 진화!", duration: 5.0, now: now)
+    }
+
+    func celebrateTokens(delta: Int64) {
+        guard !GameStore.shared.state.settings.isHiddenByBossKey else { return }
+        guard !actors.isEmpty else { return }
+        let now = CACurrentMediaTime()
+        let picks = actors.values.shuffled().prefix(min(2, actors.count))
+        let label = delta >= 1_000_000
+            ? String(format: "⚡ +%.1fM", Double(delta) / 1_000_000.0)
+            : "⚡ +\(delta / 1000)K"
+        for (i, actor) in picks.enumerated() {
+            if case .sleeping = actor.behavior { continue }
+            actor.behavior = .hopping(until: now + 1.4)
+            actor.currentAction = .hop
+            if i == 0 {
+                actor.showBubble(label, duration: 2.2, now: now)
+            }
+        }
+    }
+
+    // MARK: - Window Setup
+
+    private func setupWindowIfNeeded() {
+        let targetFrame = computeOverlayFrame()
+        if let existing = window {
+            applyWindowLevel(to: existing)
+            if existing.frame != targetFrame {
+                rebuildWindowBounds()
+            }
+            return
+        }
+
+        let win = NSPanel(
+            contentRect: targetFrame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.hasShadow = false
+        win.ignoresMouseEvents = true
+        win.hidesOnDeactivate = false
+        win.becomesKeyOnlyIfNeeded = true
+        applyWindowLevel(to: win)
+        win.isReleasedWhenClosed = false
+
+        let canvas = RoamingCanvasView(frame: NSRect(origin: .zero, size: targetFrame.size))
+        canvas.onMouseDown = { [weak self] point in
+            self?.handleDragStart(at: point) ?? false
+        }
+        canvas.onMouseDragged = { [weak self] point in
+            self?.handleDragMove(to: point)
+        }
+        canvas.onMouseUp = { [weak self] point in
+            self?.handleDragEnd(at: point)
+        }
+        win.contentView = canvas
+
+        self.window = win
+        self.canvasView = canvas
+
+        if !GameStore.shared.state.settings.isHiddenByBossKey {
+            win.orderFrontRegardless()
+        }
+    }
+
+    // MARK: - Drag & Drop Interaction
+
+    private func hitTestActor(at point: CGPoint) -> RoamingActor? {
+        let scale = CGFloat(GameStore.shared.state.settings.spriteScale)
+        for id in actorOrder.reversed() {
+            guard let actor = actors[id] else { continue }
+            let clip = actor.spriteSet?.clip(for: actor.currentAction)
+            let halfW = max(CGFloat(clip?.frameWidth ?? 32) * scale * 0.42, 24)
+            let halfH = max(CGFloat(clip?.frameHeight ?? 32) * scale * 0.45, 24)
+            if abs(point.x - actor.position.x) <= halfW && abs(point.y - actor.position.y) <= halfH {
+                return actor
+            }
+        }
+        return nil
+    }
+
+    private func handleDragStart(at point: CGPoint) -> Bool {
+        guard let actor = hitTestActor(at: point) else { return false }
+        let now = CACurrentMediaTime()
+        draggedPetId = actor.petId
+        dragGrabOffset = CGPoint(x: actor.position.x - point.x, y: actor.position.y - point.y)
+        actor.behavior = .dragging
+        actor.currentAction = .hop
+        actor.direction = 0
+        actor.frameIndex = 0
+        actor.frameElapsed = 0
+        actor.showBubble("!", duration: 1.0, now: now)
+
+        // Bring dragged Pokémon to front
+        if let root = canvasView?.layer {
+            actor.rootLayer.removeFromSuperlayer()
+            root.addSublayer(actor.rootLayer)
+        }
+        actorOrder.removeAll { $0 == actor.petId }
+        actorOrder.append(actor.petId)
+        window?.ignoresMouseEvents = false
+        return true
+    }
+
+    private func handleDragMove(to point: CGPoint) {
+        guard let id = draggedPetId, let actor = actors[id], let bounds = canvasView?.bounds else { return }
+        let margin: CGFloat = 28
+        let nx = min(max(point.x + dragGrabOffset.x, margin), max(margin, bounds.width - margin))
+        let ny = min(max(point.y + dragGrabOffset.y, margin), max(margin, bounds.height - margin))
+        actor.position = CGPoint(x: nx, y: ny)
+    }
+
+    private func handleDragEnd(at point: CGPoint) {
+        guard let id = draggedPetId, let actor = actors[id] else {
+            draggedPetId = nil
+            return
+        }
+        handleDragMove(to: point)
+        draggedPetId = nil
+        let now = CACurrentMediaTime()
+        actor.spriteLayer.transform = CATransform3DIdentity
+        actor.behavior = .hopping(until: now + 0.9)
+        actor.currentAction = .hop
+        actor.frameIndex = 0
+        actor.frameElapsed = 0
+        actor.lastMouseReactTime = now
+        actor.showBubble(actor.isShiny ? "✨♥" : "♥", duration: 1.4, now: now)
+    }
+
+    private func applyWindowLevel(to win: NSWindow) {
+        if GameStore.shared.state.settings.alwaysOnTop {
+            win.level = .floating
+            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        } else {
+            // Sit strictly on the desktop layer (just above wallpaper/desktop icons, below all app windows)
+            let desktopOverlayLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
+            win.level = NSWindow.Level(rawValue: desktopOverlayLevel)
+            win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        }
+    }
+
+    private func rebuildWindowBounds() {
+        let targetFrame = computeOverlayFrame()
+        window?.setFrame(targetFrame, display: false)
+        canvasView?.frame = NSRect(origin: .zero, size: targetFrame.size)
+        // Clamp any out-of-bounds actors back inside the screen
+        let bounds = CGRect(origin: .zero, size: targetFrame.size).insetBy(dx: 48, dy: 48)
+        for actor in actors.values {
+            actor.position.x = min(max(actor.position.x, bounds.minX), max(bounds.minX, bounds.maxX))
+            actor.position.y = min(max(actor.position.y, bounds.minY), max(bounds.minY, bounds.maxY))
+        }
+    }
+
+    private func computeOverlayFrame() -> NSRect {
+        let allScreens = GameStore.shared.state.settings.showAcrossAllScreens
+        if allScreens && !NSScreen.screens.isEmpty {
+            return NSScreen.screens.reduce(NSRect.zero) { acc, screen in
+                acc.isEmpty ? screen.visibleFrame : acc.union(screen.visibleFrame)
+            }
+        }
+        return (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    private func loadSprites(for actor: RoamingActor) {
+        let species = actor.species
+        let isShiny = actor.isShiny
+        let petId = actor.petId
+        Task {
+            let set = await SpriteManager.shared.spriteSet(species: species, isShiny: isShiny)
+            await MainActor.run {
+                guard let current = self.actors[petId], current.speciesId == species.id else { return }
+                current.spriteSet = set
+                current.frameIndex = 0
+                current.frameElapsed = 0
+            }
+        }
+    }
+
+    // MARK: - 30 FPS Animation & AI Loop
+
+    private func startLoop() {
+        frameTimer?.invalidate()
+        lastFrameTime = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.stepFrame()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        frameTimer = timer
+    }
+
+    private func stepFrame() {
+        let now = CACurrentMediaTime()
+        let dt = min(max(now - lastFrameTime, 0.001), 0.1)
+        lastFrameTime = now
+
+        let settings = GameStore.shared.state.settings
+        guard !settings.isHiddenByBossKey, let window, let canvas = canvasView else { return }
+
+        let bounds = canvas.bounds
+        let margin: CGFloat = 46
+        let safeRect = CGRect(
+            x: margin,
+            y: margin,
+            width: max(bounds.width - margin * 2, 100),
+            height: max(bounds.height - margin * 2, 100)
+        )
+
+        // Convert global mouse position into canvas coordinates
+        let globalMouse = NSEvent.mouseLocation
+        let localMouse = CGPoint(x: globalMouse.x - window.frame.origin.x, y: globalMouse.y - window.frame.origin.y)
+
+        // Enable mouse hits ONLY while dragging or hovering directly over a Pokémon sprite
+        // (keeps the rest of the desktop 100% click-through for Finder icons & menus)
+        let shouldAcceptMouse = (draggedPetId != nil) || (hitTestActor(at: localMouse) != nil)
+        if window.ignoresMouseEvents == shouldAcceptMouse {
+            window.ignoresMouseEvents = !shouldAcceptMouse
+        }
+
+        let scale = CGFloat(settings.spriteScale)
+        let baseSpeed: CGFloat = 56.0 * CGFloat(settings.walkSpeed)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        for actor in actors.values {
+            let isDragged = (draggedPetId == actor.petId)
+            let dxMouse = localMouse.x - actor.position.x
+            let dyMouse = localMouse.y - actor.position.y
+            let distMouse = hypot(dxMouse, dyMouse)
+
+            // Hover name label
+            if settings.showNameLabelsOnHover && (isDragged || distMouse < 42) {
+                let petLevel = GameStore.shared.state.owned.first(where: { $0.id == actor.petId })?.level ?? 1
+                let shinyMark = actor.isShiny ? "✨ " : ""
+                let labelText = "\(shinyMark)\(actor.species.nameKo) Lv.\(petLevel)"
+                actor.nameLayer.string = labelText
+                let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
+                let sz = (labelText as NSString).size(withAttributes: attr)
+                actor.nameLayer.bounds = CGRect(x: 0, y: 0, width: ceil(sz.width) + 10, height: ceil(sz.height) + 4)
+                actor.nameLayer.isHidden = false
+            } else {
+                actor.nameLayer.isHidden = true
+            }
+
+            // Mouse proximity reaction (skip while dragging)
+            if !isDragged && settings.mouseReactionEnabled && distMouse < 34 && (now - actor.lastMouseReactTime) > 7.5 {
+                actor.lastMouseReactTime = now
+                actor.behavior = .hopping(until: now + 1.15)
+                actor.currentAction = .hop
+                actor.frameIndex = 0
+                actor.frameElapsed = 0
+                actor.showBubble(actor.isShiny ? "✨♥" : "♥", duration: 1.4, now: now)
+            }
+
+            // Update behavior state machine
+            switch actor.behavior {
+            case .dragging:
+                actor.currentAction = .hop
+
+            case .walking(let target):
+                let dx = target.x - actor.position.x
+                let dy = target.y - actor.position.y
+                let dist = hypot(dx, dy)
+                if dist < 6.0 {
+                    actor.position = target
+                    pickNextBehavior(for: actor, safeRect: safeRect, now: now)
+                } else {
+                    let step = min(dist, baseSpeed * CGFloat(dt))
+                    actor.position.x += (dx / dist) * step
+                    actor.position.y += (dy / dist) * step
+                    actor.direction = Self.direction8(dx: dx, dy: dy)
+                    actor.currentAction = .walk
+                }
+
+            case .idle(let until):
+                actor.currentAction = .idle
+                if now >= until {
+                    pickNextBehavior(for: actor, safeRect: safeRect, now: now)
+                }
+
+            case .sleeping(let until):
+                actor.currentAction = .sleep
+                if now - actor.lastZzzUpdate > 1.3 {
+                    actor.lastZzzUpdate = now
+                    actor.zzzPhase = (actor.zzzPhase + 1) % 3
+                    let zText = ["z", "zZ", "zZz"][actor.zzzPhase]
+                    actor.showBubble(zText, duration: 1.4, now: now)
+                }
+                if now >= until {
+                    actor.bubbleLayer.isHidden = true
+                    pickNextBehavior(for: actor, safeRect: safeRect, now: now)
+                }
+
+            case .hopping(let until):
+                actor.currentAction = .hop
+                if now >= until {
+                    pickNextBehavior(for: actor, safeRect: safeRect, now: now)
+                }
+            }
+
+            // Hide expired speech bubble
+            if !actor.bubbleLayer.isHidden && now >= actor.bubbleHideTime {
+                actor.bubbleLayer.isHidden = true
+            }
+
+            // Advance animation frame
+            if let clip = actor.spriteSet?.clip(for: actor.currentAction) {
+                actor.frameElapsed += dt
+                let frameDur = clip.durationSeconds(at: actor.frameIndex)
+                if actor.frameElapsed >= frameDur {
+                    actor.frameElapsed -= frameDur
+                    actor.frameIndex = (actor.frameIndex + 1) % max(clip.frameCount, 1)
+                }
+
+                let w = CGFloat(clip.frameWidth) * scale
+                let h = CGFloat(clip.frameHeight) * scale
+
+                actor.rootLayer.position = actor.position
+                actor.spriteLayer.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+                if isDragged {
+                    // Lifted dangle animation while being carried
+                    actor.spriteLayer.position = CGPoint(x: 0, y: 12)
+                    let angle = CGFloat(sin(now * 14.0) * 0.11)
+                    var t = CATransform3DMakeScale(1.12, 1.12, 1.0)
+                    t = CATransform3DRotate(t, angle, 0, 0, 1)
+                    actor.spriteLayer.transform = t
+                } else {
+                    actor.spriteLayer.position = CGPoint(x: 0, y: 0)
+                    actor.spriteLayer.transform = CATransform3DIdentity
+                }
+                if let frameImg = clip.frame(direction: actor.direction, index: actor.frameIndex) {
+                    actor.spriteLayer.contents = frameImg
+                }
+
+                let shadowScale: CGFloat = isDragged ? 0.72 : 1.0
+                let shadowW = max(w * 0.44, 18) * shadowScale
+                let shadowH = max(shadowW * 0.34, 6) * shadowScale
+                actor.shadowLayer.bounds = CGRect(x: 0, y: 0, width: shadowW, height: shadowH)
+                actor.shadowLayer.cornerRadius = shadowH / 2
+                actor.shadowLayer.opacity = isDragged ? 0.55 : 1.0
+                actor.shadowLayer.position = CGPoint(x: 0, y: -h * 0.33 - (isDragged ? 8 : 0))
+
+                actor.bubbleLayer.position = CGPoint(x: 0, y: h * 0.56 + (isDragged ? 22 : 10))
+                actor.nameLayer.position = CGPoint(x: 0, y: -h * 0.45 - (isDragged ? 18 : 10))
+            }
+        }
+
+        CATransaction.commit()
+    }
+
+    private func pickNextBehavior(for actor: RoamingActor, safeRect: CGRect, now: TimeInterval) {
+        let roll = Double.random(in: 0..<1)
+        if roll < 0.64 {
+            // Walk to a new roaming point across the full screen (preferring medium-long strolls)
+            let rangeX: CGFloat = min(safeRect.width * 0.45, 420)
+            let rangeY: CGFloat = min(safeRect.height * 0.45, 340)
+            let rawX = actor.position.x + CGFloat.random(in: -rangeX...rangeX)
+            let rawY = actor.position.y + CGFloat.random(in: -rangeY...rangeY)
+            let target = CGPoint(
+                x: min(max(rawX, safeRect.minX), safeRect.maxX),
+                y: min(max(rawY, safeRect.minY), safeRect.maxY)
+            )
+            actor.behavior = .walking(target: target)
+            actor.currentAction = .walk
+        } else if roll < 0.87 {
+            // Pause and breathe/look around
+            actor.behavior = .idle(until: now + Double.random(in: 2.0...5.5))
+            actor.currentAction = .idle
+            actor.frameIndex = 0
+            actor.frameElapsed = 0
+        } else {
+            // Take a cute nap
+            actor.behavior = .sleeping(until: now + Double.random(in: 7.0...16.0))
+            actor.currentAction = .sleep
+            actor.frameIndex = 0
+            actor.frameElapsed = 0
+            actor.lastZzzUpdate = 0
+        }
+    }
+
+    /// Maps AppKit vector (dx, dy where +y is Up/North) to SpriteCollab 8-direction row index:
+    /// 0:S, 1:SE, 2:E, 3:NE, 4:N, 5:NW, 6:W, 7:SW
+    private static func direction8(dx: CGFloat, dy: CGFloat) -> Int {
+        let angleDeg = atan2(dy, dx) * 180.0 / .pi
+        let shifted = angleDeg + 90.0
+        let norm = ((shifted.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
+        return Int((norm + 22.5) / 45.0) % 8
+    }
+}

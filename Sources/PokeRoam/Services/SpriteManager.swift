@@ -1,0 +1,310 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+
+enum SpriteAction: String, CaseIterable {
+    case walk = "Walk"
+    case idle = "Idle"
+    case sleep = "Sleep"
+    case hop = "Hop"
+}
+
+struct ParsedAnimClip {
+    let name: String
+    let frameWidth: Int
+    let frameHeight: Int
+    /// Frame durations in 60Hz ticks (PMD standard)
+    let durations: [Int]
+    /// frames[directionRow][frameIndex]
+    let frames: [[CGImage]]
+
+    var rowCount: Int { frames.count }
+    var frameCount: Int { frames.first?.count ?? 0 }
+
+    func frame(direction: Int, index: Int) -> CGImage? {
+        guard !frames.isEmpty else { return nil }
+        let row = direction < frames.count ? direction : 0
+        let rowFrames = frames[row]
+        guard !rowFrames.isEmpty else { return nil }
+        return rowFrames[index % rowFrames.count]
+    }
+
+    func durationSeconds(at index: Int) -> Double {
+        guard !durations.isEmpty else { return 0.14 }
+        let ticks = max(durations[index % durations.count], 2)
+        // PMD runs at 60 ticks/sec; slightly relaxed multiplier feels smooth on desktop
+        return Double(ticks) / 55.0
+    }
+}
+
+struct PokemonSpriteSet {
+    let speciesId: Int
+    let isShiny: Bool
+    let clips: [SpriteAction: ParsedAnimClip]
+
+    func clip(for action: SpriteAction) -> ParsedAnimClip? {
+        if let exact = clips[action] { return exact }
+        if action == .idle, let walk = clips[.walk] { return walk }
+        if action == .hop, let walk = clips[.walk] { return walk }
+        if action == .sleep, let idle = clips[.idle] ?? clips[.walk] { return idle }
+        return clips.values.first
+    }
+
+    var previewImage: NSImage? {
+        guard let clip = clip(for: .idle) ?? clip(for: .walk),
+              let cg = clip.frame(direction: 0, index: 0) else {
+            return nil
+        }
+        return NSImage(cgImage: cg, size: NSSize(width: clip.frameWidth, height: clip.frameHeight))
+    }
+}
+
+private struct RawAnimMeta {
+    var name: String = ""
+    var frameWidth: Int = 0
+    var frameHeight: Int = 0
+    var durations: [Int] = []
+    var copyOf: String?
+}
+
+private final class AnimDataXMLParser: NSObject, XMLParserDelegate {
+    private var anims: [String: RawAnimMeta] = [:]
+    private var current: RawAnimMeta?
+    private var currentElement: String = ""
+    private var buffer: String = ""
+
+    func parse(data: Data) -> [String: RawAnimMeta] {
+        anims = [:]
+        let parser = XMLParser(data: data)
+        parser.delegate = self
+        parser.parse()
+
+        // Resolve <CopyOf> chains (up to 4 hops)
+        var resolved: [String: RawAnimMeta] = [:]
+        for (name, meta) in anims {
+            var target = meta
+            var hops = 0
+            while let copyTarget = target.copyOf, let next = anims[copyTarget], hops < 4 {
+                target = next
+                hops += 1
+            }
+            if target.frameWidth > 0 && target.frameHeight > 0 {
+                var merged = target
+                merged.name = name
+                merged.copyOf = (target.name != name) ? target.name : nil
+                resolved[name] = merged
+            }
+        }
+        return resolved
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        currentElement = elementName
+        buffer = ""
+        if elementName == "Anim" {
+            current = RawAnimMeta()
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        buffer += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch elementName {
+        case "Name":
+            current?.name = trimmed
+        case "FrameWidth":
+            if let v = Int(trimmed) { current?.frameWidth = v }
+        case "FrameHeight":
+            if let v = Int(trimmed) { current?.frameHeight = v }
+        case "Duration":
+            if let v = Int(trimmed) { current?.durations.append(v) }
+        case "CopyOf":
+            if !trimmed.isEmpty { current?.copyOf = trimmed }
+        case "Anim":
+            if let c = current, !c.name.isEmpty {
+                anims[c.name] = c
+            }
+            current = nil
+        default:
+            break
+        }
+        currentElement = ""
+        buffer = ""
+    }
+}
+
+/// On-demand downloader & disk+memory cache for PMDCollab/SpriteCollab 8-directional sprites.
+actor SpriteManager {
+    static let shared = SpriteManager()
+
+    private let baseURL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
+    private let cacheDir: URL
+    private var memoryCache: [String: PokemonSpriteSet] = [:]
+    private var inFlight: [String: Task<PokemonSpriteSet?, Never>] = [:]
+    private let session: URLSession
+
+    private init() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("PokeRoam/sprites", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.cacheDir = dir
+
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 45
+        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        self.session = URLSession(configuration: cfg)
+    }
+
+    func spriteSet(species: PokemonSpecies, isShiny: Bool) async -> PokemonSpriteSet? {
+        let useShiny = isShiny && species.shinyPath != nil
+        let key = "\(species.dex)-\(useShiny ? "shiny" : "normal")"
+
+        if let cached = memoryCache[key] {
+            return cached
+        }
+        if let task = inFlight[key] {
+            return await task.value
+        }
+
+        let task = Task<PokemonSpriteSet?, Never> {
+            await self.loadOrDownload(species: species, useShiny: useShiny)
+        }
+        inFlight[key] = task
+        let result = await task.value
+        inFlight[key] = nil
+        if let result {
+            memoryCache[key] = result
+        }
+        return result
+    }
+
+    func previewImage(species: PokemonSpecies, isShiny: Bool) async -> NSImage? {
+        let set = await spriteSet(species: species, isShiny: isShiny)
+        return set?.previewImage
+    }
+
+    private func loadOrDownload(species: PokemonSpecies, useShiny: Bool) async -> PokemonSpriteSet? {
+        let primaryPath = (useShiny ? species.shinyPath : nil) ?? species.dex
+        let fallbackPath = species.dex
+
+        var xmlData = await fetchCachedFile(remoteSubpath: "\(primaryPath)/AnimData.xml")
+        if xmlData == nil && primaryPath != fallbackPath {
+            xmlData = await fetchCachedFile(remoteSubpath: "\(fallbackPath)/AnimData.xml")
+        }
+
+        guard let xmlData else { return nil }
+        let animMetas = AnimDataXMLParser().parse(data: xmlData)
+        guard !animMetas.isEmpty else { return nil }
+
+        var clips: [SpriteAction: ParsedAnimClip] = [:]
+        for action in SpriteAction.allCases {
+            guard let meta = animMetas[action.rawValue] else { continue }
+            let sourceName = meta.copyOf ?? meta.name
+            let pngName = "\(sourceName)-Anim.png"
+
+            var pngData = await fetchCachedFile(remoteSubpath: "\(primaryPath)/\(pngName)")
+            if pngData == nil && primaryPath != fallbackPath {
+                pngData = await fetchCachedFile(remoteSubpath: "\(fallbackPath)/\(pngName)")
+            }
+
+            guard let pngData,
+                  let clip = sliceSpriteSheet(pngData: pngData, meta: meta) else {
+                continue
+            }
+            clips[action] = clip
+        }
+
+        // If Walk/Idle weren't found under exact names, try whatever first valid animation exists
+        if clips.isEmpty {
+            for (name, meta) in animMetas where meta.copyOf == nil {
+                if let pngData = await fetchCachedFile(remoteSubpath: "\(primaryPath)/\(name)-Anim.png"),
+                   let clip = sliceSpriteSheet(pngData: pngData, meta: meta) {
+                    clips[.walk] = clip
+                    break
+                }
+            }
+        }
+
+        guard !clips.isEmpty else { return nil }
+        return PokemonSpriteSet(speciesId: species.id, isShiny: useShiny, clips: clips)
+    }
+
+    private func fetchCachedFile(remoteSubpath: String) async -> Data? {
+        let safeLocal = cacheDir.appendingPathComponent(remoteSubpath)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: safeLocal.path),
+           let data = try? Data(contentsOf: safeLocal),
+           !data.isEmpty {
+            return data
+        }
+
+        // Avoid hammering GitHub for known 404 files in the same session
+        let marker404 = cacheDir.appendingPathComponent(remoteSubpath + ".404")
+        if fm.fileExists(atPath: marker404.path) {
+            return nil
+        }
+
+        guard let url = URL(string: "\(baseURL)/\(remoteSubpath)") else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse else { return nil }
+            if http.statusCode == 404 {
+                try? fm.createDirectory(at: marker404.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? Data().write(to: marker404)
+                return nil
+            }
+            guard http.statusCode == 200, !data.isEmpty else { return nil }
+            try? fm.createDirectory(at: safeLocal.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: safeLocal, options: .atomic)
+            return data
+        } catch {
+            return nil
+        }
+    }
+
+    private func sliceSpriteSheet(pngData: Data, meta: RawAnimMeta) -> ParsedAnimClip? {
+        guard let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+              let sheet = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+
+        let fw = meta.frameWidth
+        let fh = meta.frameHeight
+        guard fw > 0, fh > 0, sheet.width >= fw, sheet.height >= fh else { return nil }
+
+        let cols = max(1, sheet.width / fw)
+        let rows = max(1, sheet.height / fh)
+        let expectedCols = meta.durations.isEmpty ? cols : min(cols, meta.durations.count)
+
+        var frames: [[CGImage]] = []
+        frames.reserveCapacity(rows)
+
+        for r in 0..<rows {
+            var rowFrames: [CGImage] = []
+            rowFrames.reserveCapacity(expectedCols)
+            for c in 0..<expectedCols {
+                let rect = CGRect(x: c * fw, y: r * fh, width: fw, height: fh)
+                if let cropped = sheet.cropping(to: rect) {
+                    rowFrames.append(cropped)
+                }
+            }
+            if !rowFrames.isEmpty {
+                frames.append(rowFrames)
+            }
+        }
+
+        guard !frames.isEmpty else { return nil }
+        return ParsedAnimClip(
+            name: meta.name,
+            frameWidth: fw,
+            frameHeight: fh,
+            durations: meta.durations.isEmpty ? Array(repeating: 8, count: expectedCols) : meta.durations,
+            frames: frames
+        )
+    }
+}

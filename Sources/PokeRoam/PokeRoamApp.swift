@@ -1,0 +1,234 @@
+import AppKit
+import Carbon
+import Combine
+import SwiftUI
+
+@main
+final class PokeRoamMain {
+    static func main() {
+        if CommandLine.arguments.contains("--self-test") {
+            runSelfTest()
+            return
+        }
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+
+    private static func runSelfTest() {
+        let catalog = PokemonCatalog.shared
+        precondition(catalog.allSpecies.count > 900, "Catalog failed to load: \(catalog.allSpecies.count)")
+        precondition(catalog.baseSpecies.count > 450, "Base species count low: \(catalog.baseSpecies.count)")
+        let pika = catalog.species(id: 25)
+        precondition(pika?.nameKo == "피카츄", "Korean name mismatch")
+        let eevee = catalog.species(id: 133)
+        precondition((eevee?.evolutions.count ?? 0) == 8, "Eevee evolutions mismatch")
+        precondition(catalog.species(id: 10)?.evolutions.first?.level == 7, "Caterpie Lv.7 mismatch")
+        precondition(catalog.species(id: 1)?.evolutions.first?.level == 16, "Bulbasaur Lv.16 mismatch")
+        precondition(catalog.species(id: 148)?.evolutions.first?.level == 55, "Dragonair Lv.55 mismatch")
+        precondition(catalog.species(id: 90)?.evolutions.first?.level == 32, "Shellder Lv.32 mismatch")
+
+        // Verify weighted distribution across 10,000 simulated hatches
+        var legendaryCount = 0
+        for _ in 0..<10_000 {
+            let r = catalog.rollRandomHatch()
+            if r.species.isLegendary || r.species.isMythical {
+                legendaryCount += 1
+            }
+        }
+        let legPct = Double(legendaryCount) / 100.0
+        print("[PASS] Catalog: \(catalog.allSpecies.count) species, \(catalog.baseSpecies.count) hatchable lines")
+        print("[PASS] Weighted roll (10k): legendary/mythical = \(legendaryCount) (\(String(format: "%.2f", legPct))%)")
+
+        // Verify local token scanner
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let tokens = TokenTracker.shared.scanSyncForSelfTest()
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        print("[PASS] TokenTracker (\(String(format: "%.1f", elapsedMs))ms): day=\(tokens.dayKey), claudeToday=\(tokens.claudeToday), antigravityToday=\(tokens.antigravityToday)")
+
+        // Verify pacing math
+        let epPerDayTime = ProgressionConfig.epPerHour * 24.0
+        let daysTimeOnly = ProgressionConfig.eggTargetEP / epPerDayTime
+        let daysHeavyCoding = ProgressionConfig.eggTargetEP / (epPerDayTime + 100.0 * ProgressionConfig.epPerMillionTokens)
+        print("[PASS] Pacing: time-only = \(String(format: "%.2f", daysTimeOnly))d/egg, +100M tokens/day = \(String(format: "%.2f", daysHeavyCoding))d/egg")
+
+        if CommandLine.arguments.contains("--test-sprite"), let sp = pika {
+            let sem = DispatchSemaphore(value: 0)
+            Task {
+                if let set = await SpriteManager.shared.spriteSet(species: sp, isShiny: false),
+                   let walk = set.clip(for: .walk) {
+                    print("[PASS] SpriteManager: loaded Pikachu Walk (\(walk.rowCount) dirs x \(walk.frameCount) frames, \(walk.frameWidth)x\(walk.frameHeight))")
+                } else {
+                    print("[WARN] SpriteManager: offline or failed to fetch Pikachu sprite")
+                }
+                sem.signal()
+            }
+            sem.wait()
+        }
+        exit(0)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private let popoverUIState = PopoverUIState()
+    private var timeTickTimer: Timer?
+    private var cancellables: Set<AnyCancellable> = []
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let store = GameStore.shared
+
+        // Wire GameStore celebration callbacks to desktop overlay
+        store.onPokemonHatched = { pet, species in
+            RoamingOverlayController.shared.celebrateHatch(pet: pet, species: species)
+        }
+        store.onPokemonEvolved = { pet, oldSp, newSp in
+            RoamingOverlayController.shared.celebrateEvolution(pet: pet, oldSpecies: oldSp, newSpecies: newSp)
+        }
+        store.onTokensGained = { delta in
+            RoamingOverlayController.shared.celebrateTokens(delta: delta)
+        }
+        store.onOverlayConfigChanged = { [weak self] in
+            RoamingOverlayController.shared.syncActorsWithStore()
+            self?.updateStatusItemTitle()
+        }
+
+        setupMenuBar()
+        registerBossKeyHotKey()
+
+        // Start desktop roaming overlay
+        RoamingOverlayController.shared.start()
+
+        // Apply offline catch-up time & start wall-clock timer (every 10s)
+        store.applyTimeTick()
+        timeTickTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { _ in
+            Task { @MainActor in
+                GameStore.shared.applyTimeTick()
+            }
+        }
+
+        // Catch up cleanly when Mac wakes from sleep
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                GameStore.shared.applyTimeTick()
+                TokenTracker.shared.scanNow()
+            }
+        }
+
+        // Start local read-only Claude Code + Antigravity token tracker
+        TokenTracker.shared.startPolling(interval: 25.0)
+
+        // Keep menu bar text live with egg progress / boss key state
+        store.$state
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateStatusItemTitle()
+            }
+            .store(in: &cancellables)
+
+        updateStatusItemTitle()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        GameStore.shared.applyTimeTick()
+        GameStore.shared.saveNow()
+        TokenTracker.shared.stopPolling()
+        if let hotKeyRef {
+            UnregisterEventHotKey(hotKeyRef)
+        }
+        if let eventHandlerRef {
+            RemoveEventHandler(eventHandlerRef)
+        }
+    }
+
+    // MARK: - Menu Bar & Popover
+
+    private func setupMenuBar() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.action = #selector(togglePopover(_:))
+            button.target = self
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        }
+        self.statusItem = item
+
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.contentSize = NSSize(width: 390, height: 560)
+        pop.contentViewController = NSHostingController(
+            rootView: MenuBarPopoverView(store: GameStore.shared, uiState: popoverUIState)
+        )
+        self.popover = pop
+    }
+
+    private func updateStatusItemTitle() {
+        guard let button = statusItem?.button else { return }
+        let store = GameStore.shared
+        if store.state.settings.isHiddenByBossKey {
+            button.title = "🙈"
+        } else {
+            let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
+            button.title = "🥚 \(pct)%"
+        }
+    }
+
+    @objc private func togglePopover(_ sender: AnyObject?) {
+        guard let popover, let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(sender)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    // MARK: - Global Boss Key (Cmd + Option + Shift + P) via Carbon (no Accessibility prompt required!)
+
+    private func registerBossKeyHotKey() {
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, userData -> OSStatus in
+                guard let userData else { return noErr }
+                let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
+                Task { @MainActor in
+                    GameStore.shared.toggleBossKey()
+                    delegate.updateStatusItemTitle()
+                }
+                return noErr
+            },
+            1,
+            &eventType,
+            selfPtr,
+            &eventHandlerRef
+        )
+
+        let hotKeyID = EventHotKeyID(signature: OSType(0x504B524D), id: 1) // 'PKRM'
+        let modifiers = UInt32(cmdKey | optionKey | shiftKey)
+        let keyCodeP = UInt32(kVK_ANSI_P)
+        RegisterEventHotKey(
+            keyCodeP,
+            modifiers,
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+    }
+}

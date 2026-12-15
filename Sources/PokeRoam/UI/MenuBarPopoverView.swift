@@ -1,0 +1,677 @@
+import AppKit
+import SwiftUI
+
+enum MainTab: String, CaseIterable {
+    case home = "홈"
+    case box = "보유"
+    case dex = "도감"
+    case settings = "설정"
+}
+
+@MainActor
+final class PopoverUIState: ObservableObject {
+    @Published var selectedTab: MainTab = .home
+    @Published var dexSearch: String = ""
+    @Published var selectedGen: Int = 0
+}
+
+@MainActor
+final class ThumbnailCache: ObservableObject {
+    static let shared = ThumbnailCache()
+    @Published var images: [String: NSImage] = [:]
+    private var loadingKeys: Set<String> = []
+
+    func image(for species: PokemonSpecies, isShiny: Bool) -> NSImage? {
+        images[key(for: species, isShiny: isShiny)]
+    }
+
+    func loadIfNeeded(species: PokemonSpecies, isShiny: Bool) {
+        let k = key(for: species, isShiny: isShiny)
+        guard images[k] == nil, !loadingKeys.contains(k) else { return }
+        loadingKeys.insert(k)
+        Task {
+            let img = await SpriteManager.shared.previewImage(species: species, isShiny: isShiny)
+            self.loadingKeys.remove(k)
+            if let img {
+                self.images[k] = img
+            }
+        }
+    }
+
+    private func key(for species: PokemonSpecies, isShiny: Bool) -> String {
+        "\(species.id)-\(isShiny)"
+    }
+}
+
+struct PokemonThumbnailView: View {
+    let species: PokemonSpecies
+    let isShiny: Bool
+    var size: CGFloat = 40
+    var dimmed: Bool = false
+
+    @ObservedObject private var cache = ThumbnailCache.shared
+
+    var body: some View {
+        ZStack {
+            if !dimmed, let image = cache.image(for: species, isShiny: isShiny) {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+            } else {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.secondary.opacity(0.12))
+                    .frame(width: size, height: size)
+                    .overlay(
+                        Text(dimmed ? "?" : "…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    )
+            }
+        }
+        .task(id: "\(species.id)-\(isShiny)-\(dimmed)") {
+            if !dimmed {
+                cache.loadIfNeeded(species: species, isShiny: isShiny)
+            }
+        }
+    }
+}
+
+struct MenuBarPopoverView: View {
+    @ObservedObject var store: GameStore
+    @ObservedObject var uiState: PopoverUIState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerBar
+            Divider()
+
+            Picker("", selection: $uiState.selectedTab) {
+                ForEach(MainTab.allCases, id: \.self) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            Group {
+                switch uiState.selectedTab {
+                case .home:
+                    homeTab
+                case .box:
+                    boxTab
+                case .dex:
+                    dexTab
+                case .settings:
+                    settingsTab
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 390, height: 560)
+    }
+
+    // MARK: - Header
+
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text("PokeRoam")
+                        .font(.headline)
+                    Text("로컬 전용")
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.15))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(Capsule())
+                }
+                Text("도감 \(store.state.discoveredSpeciesIds.count) / \(PokemonCatalog.shared.allSpecies.count) · 바탕화면 \(store.roamingPokemon.count)마리")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button {
+                TokenTracker.shared.scanNow()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .help("토큰 로그 지금 새로고침")
+
+            Button {
+                store.toggleBossKey()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: store.state.settings.isHiddenByBossKey ? "eye.slash.fill" : "eye.fill")
+                    Text(store.state.settings.isHiddenByBossKey ? "숨김 중" : "보스 키")
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(store.state.settings.isHiddenByBossKey ? Color.orange.opacity(0.2) : Color.secondary.opacity(0.14))
+                .foregroundStyle(store.state.settings.isHiddenByBossKey ? .orange : .primary)
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("화면 공유용 전체 숨기기/보이기 (⌘⌥⇧P)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - Home Tab
+
+    private var homeTab: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                eggCard
+                tokenCard
+                roamingPartyCard
+                if !store.recentEvents.isEmpty {
+                    recentEventsCard
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private var eggCard: some View {
+        let egg = store.state.egg
+        let pct = Int((egg.progress * 100.0).rounded(.down))
+        let totalContrib = max(egg.timeContributedEP + egg.tokenContributedEP, 1)
+        let tokenSharePct = Int(((egg.tokenContributedEP / totalContrib) * 100.0).rounded())
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("🥚 부화 중인 알")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(pct)%")
+                    .font(.subheadline.monospacedDigit().weight(.bold))
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            ProgressView(value: egg.progress)
+                .progressViewStyle(.linear)
+
+            HStack {
+                Text("\(formatEP(egg.currentEP)) / \(formatEP(egg.targetEP)) EP")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("시간 \(100 - tokenSharePct)% · 토큰 가속 \(tokenSharePct)%")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var tokenCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("⚡ 오늘의 토큰 가속")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(formatTokens(store.todayTotalTokens))
+                    .font(.subheadline.monospacedDigit().weight(.bold))
+            }
+
+            HStack(spacing: 10) {
+                tokenPill(title: "Claude Code", value: store.todayClaudeTokens, tint: .orange)
+                tokenPill(title: "Antigravity (agy)", value: store.todayAntigravityTokens, tint: .blue)
+            }
+
+            HStack {
+                Text("누적 추적 토큰: \(formatTokens(store.state.totalTokensTracked))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let last = store.lastTokenScanDate {
+                    Text("동기화 \(Self.timeFormatter.string(from: last))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func tokenPill(title: String, value: Int64, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(formatTokens(value))
+                .font(.caption.monospacedDigit().weight(.semibold))
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(tint.opacity(0.1))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var roamingPartyCard: some View {
+        let party = store.roamingPokemon
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("🐾 바탕화면 활동 중 (\(party.count)/\(store.state.settings.maxRoamingCount))")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if store.state.owned.count > party.count {
+                    Button("보유함 보기") {
+                        uiState.selectedTab = .box
+                    }
+                    .font(.caption)
+                    .buttonStyle(.link)
+                }
+            }
+
+            if party.isEmpty {
+                Text("현재 바탕화면에 나와 있는 포켓몬이 없어요. 보유 탭에서 꺼내줄 수 있습니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                ForEach(party) { pet in
+                    if let species = PokemonCatalog.shared.species(id: pet.speciesId) {
+                        petRow(pet: pet, species: species, compact: true)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var recentEventsCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("📜 최근 소식")
+                .font(.subheadline.weight(.semibold))
+            ForEach(store.recentEvents.prefix(4)) { ev in
+                HStack {
+                    Text(ev.message)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(Self.timeFormatter.string(from: ev.date))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    // MARK: - Box (Owned) Tab
+
+    private var boxTab: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                HStack {
+                    Text("보유 포켓몬 \(store.state.owned.count)마리")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("활동 중 \(store.roamingPokemon.count) / 최대 \(store.state.settings.maxRoamingCount)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 4)
+
+                ForEach(store.state.owned) { pet in
+                    if let species = PokemonCatalog.shared.species(id: pet.speciesId) {
+                        petRow(pet: pet, species: species, compact: false)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func petRow(pet: OwnedPokemon, species: PokemonSpecies, compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            PokemonThumbnailView(species: species, isShiny: pet.isShiny, size: compact ? 38 : 44)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Text(species.nameKo)
+                        .font(.subheadline.weight(.semibold))
+                    if pet.isShiny {
+                        Text("✨")
+                            .font(.caption)
+                    }
+                    Text("Lv.\(pet.level)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(species.rarity.labelKo)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(colorFromHex(species.rarity.badgeColorHex).opacity(0.18))
+                        .foregroundStyle(colorFromHex(species.rarity.badgeColorHex))
+                        .clipShape(Capsule())
+                }
+
+                if let evo = pet.nextEvolutionInfo {
+                    HStack(spacing: 6) {
+                        ProgressView(value: evo.progress)
+                            .progressViewStyle(.linear)
+                        Text("Lv.\(evo.level) 진화")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                } else {
+                    let mastery = min(pet.growthEP / pet.maxGrowthEP, 1.0)
+                    HStack(spacing: 6) {
+                        ProgressView(value: mastery)
+                            .progressViewStyle(.linear)
+                            .tint(.green)
+                        Text(pet.isMastered ? "MAX ★" : "\(Int(mastery * 100))%")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(pet.isMastered ? .green : .secondary)
+                            .frame(width: 64, alignment: .trailing)
+                    }
+                }
+            }
+
+            Button {
+                store.toggleRoaming(for: pet.id)
+            } label: {
+                Text(pet.isRoaming ? "쉬기" : "출동")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(pet.isRoaming ? Color.secondary.opacity(0.16) : Color.accentColor.opacity(0.2))
+                    .foregroundStyle(pet.isRoaming ? .primary : Color.accentColor)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.04))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    // MARK: - Pokédex Tab
+
+    private var dexTab: some View {
+        let filtered = filteredDexSpecies
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("이름 또는 번호 검색 (예: 피카츄, 0025)", text: $uiState.dexSearch)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+            }
+            .padding(.horizontal, 12)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    genChip(gen: 0, title: "전체")
+                    ForEach(1...9, id: \.self) { g in
+                        genChip(gen: g, title: "\(g)세대")
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+
+            HStack {
+                let discoveredInFilter = filtered.filter { store.state.discoveredSpeciesIds.contains($0.id) }.count
+                Text("발견 \(discoveredInFilter) / \(filtered.count)종")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("✨ 이로치 \(store.state.discoveredShinyIds.count)종")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            .padding(.horizontal, 14)
+
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(filtered) { sp in
+                        let discovered = store.state.discoveredSpeciesIds.contains(sp.id)
+                        let shinyFound = store.state.discoveredShinyIds.contains(sp.id)
+                        VStack(spacing: 4) {
+                            ZStack(alignment: .topTrailing) {
+                                PokemonThumbnailView(
+                                    species: sp,
+                                    isShiny: shinyFound,
+                                    size: 46,
+                                    dimmed: !discovered
+                                )
+                                if shinyFound {
+                                    Text("✨")
+                                        .font(.caption2)
+                                }
+                            }
+                            Text("#\(sp.dex)")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            Text(discovered ? sp.nameKo : "???")
+                                .font(.caption2.weight(.medium))
+                                .lineLimit(1)
+                                .foregroundStyle(discovered ? .primary : .secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                        .background(discovered ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+        }
+    }
+
+    private func genChip(gen: Int, title: String) -> some View {
+        Button {
+            uiState.selectedGen = gen
+        } label: {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(uiState.selectedGen == gen ? Color.accentColor : Color.secondary.opacity(0.14))
+                .foregroundStyle(uiState.selectedGen == gen ? .white : .primary)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var filteredDexSpecies: [PokemonSpecies] {
+        let q = uiState.dexSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return PokemonCatalog.shared.allSpecies.filter { sp in
+            if uiState.selectedGen != 0 && sp.generation != uiState.selectedGen { return false }
+            if q.isEmpty { return true }
+            return sp.nameKo.lowercased().contains(q)
+                || sp.nameEn.lowercased().contains(q)
+                || sp.dex.contains(q)
+                || String(sp.id) == q
+        }
+    }
+
+    // MARK: - Settings Tab
+
+    private var settingsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("화면 표시")
+                        .font(.subheadline.weight(.semibold))
+
+                    HStack {
+                        Text("도트 크기: \(String(format: "%.1fx", store.state.settings.spriteScale))")
+                            .font(.caption)
+                        Spacer()
+                        Slider(
+                            value: Binding(
+                                get: { store.state.settings.spriteScale },
+                                set: { val in store.updateSettings { $0.spriteScale = val } }
+                            ),
+                            in: 1.5...3.0,
+                            step: 0.25
+                        )
+                        .frame(width: 170)
+                    }
+
+                    HStack {
+                        Text("이동 속도: \(String(format: "%.1fx", store.state.settings.walkSpeed))")
+                            .font(.caption)
+                        Spacer()
+                        Slider(
+                            value: Binding(
+                                get: { store.state.settings.walkSpeed },
+                                set: { val in store.updateSettings { $0.walkSpeed = val } }
+                            ),
+                            in: 0.5...2.0,
+                            step: 0.25
+                        )
+                        .frame(width: 170)
+                    }
+
+                    Stepper(
+                        "바탕화면 최대 마릿수: \(store.state.settings.maxRoamingCount)마리",
+                        value: Binding(
+                            get: { store.state.settings.maxRoamingCount },
+                            set: { val in store.updateSettings { $0.maxRoamingCount = val } }
+                        ),
+                        in: 1...30
+                    )
+                    .font(.caption)
+
+                    Toggle("마우스 근처에 오면 반응 (♥ + 깡총)", isOn: Binding(
+                        get: { store.state.settings.mouseReactionEnabled },
+                        set: { val in store.updateSettings { $0.mouseReactionEnabled = val } }
+                    ))
+                    .font(.caption)
+
+                    Toggle("마우스 올리면 이름·레벨 표시", isOn: Binding(
+                        get: { store.state.settings.showNameLabelsOnHover },
+                        set: { val in store.updateSettings { $0.showNameLabelsOnHover = val } }
+                    ))
+                    .font(.caption)
+
+                    Toggle("멀티 모니터 전체 돌아다니기", isOn: Binding(
+                        get: { store.state.settings.showAcrossAllScreens },
+                        set: { val in store.updateSettings { $0.showAcrossAllScreens = val } }
+                    ))
+                    .font(.caption)
+
+                    Toggle("항상 앱 창 위에 표시 (기본: 바탕화면만)", isOn: Binding(
+                        get: { store.state.settings.alwaysOnTop },
+                        set: { val in store.updateSettings { $0.alwaysOnTop = val } }
+                    ))
+                    .font(.caption)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("성장 페이스")
+                        .font(.subheadline.weight(.semibold))
+
+                    Picker("진행 배율", selection: Binding(
+                        get: { store.state.settings.paceMultiplier },
+                        set: { val in store.updateSettings { $0.paceMultiplier = val } }
+                    )) {
+                        Text("0.5x (초장기전)").tag(0.5)
+                        Text("1.0x (묵직함 · 기본)").tag(1.0)
+                        Text("1.5x (적당함)").tag(1.5)
+                        Text("2.5x (쾌속)").tag(2.5)
+                    }
+                    .font(.caption)
+
+                    Text("기본 1.0x 기준: 순수 시간만으로 약 3.5일에 1알, Claude/agy 토큰 하루 5천만~1억 소모 시 약 1.3~2일에 1알 부화합니다.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("단축키 & 프라이버시")
+                        .font(.subheadline.weight(.semibold))
+                    Text("• 보스 키 (전체 숨기기/보이기): ⌘ + ⌥ + ⇧ + P")
+                        .font(.caption)
+                    Text("• 모든 토큰 통계는 로컬 파일만 읽기 전용으로 확인하며 외부 서버로 전송하지 않습니다. 스프라이트만 GitHub(PMDCollab)에서 캐시합니다.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                HStack {
+                    Spacer()
+                    Button(role: .destructive) {
+                        store.saveNow()
+                        NSApp.terminate(nil)
+                    } label: {
+                        Text("PokeRoam 종료")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+    }
+
+    // MARK: - Formatters
+
+    private func formatTokens(_ count: Int64) -> String {
+        if count >= 1_000_000_000 {
+            return String(format: "%.2fB", Double(count) / 1_000_000_000.0)
+        } else if count >= 1_000_000 {
+            return String(format: "%.1fM", Double(count) / 1_000_000.0)
+        } else if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+
+    private func formatEP(_ ep: Double) -> String {
+        if ep >= 1_000 {
+            return String(format: "%.1fK", ep / 1_000.0)
+        }
+        return "\(Int(ep))"
+    }
+
+    private func colorFromHex(_ hex: UInt32) -> Color {
+        let r = Double((hex >> 16) & 0xFF) / 255.0
+        let g = Double((hex >> 8) & 0xFF) / 255.0
+        let b = Double(hex & 0xFF) / 255.0
+        return Color(red: r, green: g, blue: b)
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm"
+        return df
+    }()
+}
