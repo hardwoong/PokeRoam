@@ -16,6 +16,7 @@ if not exist ".venv\Scripts\python.exe" (
     --name PokeRoam ^
     --icon PokeRoam.ico ^
     --add-data "..\Sources\PokeRoam\Resources\pokemon_catalog.json;." ^
+    --add-data "pokeroam\gimmighoul_coin.png;." ^
     main.py
 
 echo.

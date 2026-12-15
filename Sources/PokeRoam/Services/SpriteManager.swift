@@ -235,9 +235,11 @@ actor SpriteManager {
         if let cached = itemMemoryCache[kind] {
             return cached
         }
-        if kind == .gimmighoulCoin, let coinImg = Self.makeGimmighoulCoinImage() {
-            itemMemoryCache[kind] = coinImg
-            return coinImg
+        if kind == .gimmighoulCoin {
+            if let bundled = Self.loadBundledGimmighoulCoin() ?? Self.makeGimmighoulCoinImage() {
+                itemMemoryCache[kind] = bundled
+                return bundled
+            }
         }
         let local = itemCacheDir.appendingPathComponent("\(kind.rawValue).png")
         let fm = FileManager.default
@@ -263,6 +265,20 @@ actor SpriteManager {
         let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         itemMemoryCache[kind] = nsImg
         return nsImg
+    }
+
+    private static func loadBundledGimmighoulCoin() -> NSImage? {
+        let candidates: [URL?] = [
+            Bundle.main.url(forResource: "gimmighoul_coin", withExtension: "png"),
+            Bundle.main.url(forResource: "gimmighoul_coin", withExtension: "png", subdirectory: "Resources"),
+            Bundle.main.resourceURL?.appendingPathComponent("PokeRoam_PokeRoam.bundle/gimmighoul_coin.png"),
+        ]
+        for case let url? in candidates {
+            if let img = NSImage(contentsOf: url) {
+                return img
+            }
+        }
+        return nil
     }
 
     /// Hand-crafted 24x24 pixel-art Gimmighoul Coin (replaces PokéAPI's generic SV material bag icon).

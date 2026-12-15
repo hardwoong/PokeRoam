@@ -420,8 +420,20 @@ class QtSpriteManager:
 
     @staticmethod
     def _build_gimmighoul_coin_pixmap():
+        import sys
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QColor, QImage, QPixmap
+
+        here = Path(__file__).resolve().parent
+        meipass = getattr(sys, "_MEIPASS", None)
+        candidates = [here / "gimmighoul_coin.png"]
+        if meipass:
+            candidates.insert(0, Path(meipass) / "gimmighoul_coin.png")
+        for p in candidates:
+            if p.is_file():
+                pm = QPixmap(str(p))
+                if not pm.isNull():
+                    return pm
 
         grid = [
             "........kkkkkkkk........",

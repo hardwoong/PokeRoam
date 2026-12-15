@@ -77,7 +77,7 @@ struct ItemSpriteView: View {
         Group {
             if let image = cache.itemImage(for: kind) {
                 Image(nsImage: image)
-                    .interpolation(.none)
+                    .interpolation(kind == .gimmighoulCoin ? .high : .none)
                     .resizable()
                     .scaledToFit()
                     .frame(width: size, height: size)

@@ -105,6 +105,7 @@ SHOP_ITEM_SPRITE_KEY = {
 class ItemIconLabel(QLabel):
     def __init__(self, item_key: str, sprites: QtSpriteManager, size: int = 24) -> None:
         super().__init__()
+        self._item_key = item_key
         self._size = size
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -119,10 +120,15 @@ class ItemIconLabel(QLabel):
             self._apply(pm)
 
     def _apply(self, pm: QPixmap) -> None:
+        mode = (
+            Qt.TransformationMode.SmoothTransformation
+            if self._item_key == "gimmighoul-coin"
+            else Qt.TransformationMode.FastTransformation
+        )
         scaled = pm.scaled(
             QSize(self._size, self._size),
             Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.FastTransformation,
+            mode,
         )
         self.setPixmap(scaled)
 

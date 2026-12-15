@@ -14,7 +14,8 @@ let package = Package(
             name: "PokeRoam",
             path: "Sources/PokeRoam",
             resources: [
-                .copy("Resources/pokemon_catalog.json")
+                .copy("Resources/pokemon_catalog.json"),
+                .copy("Resources/gimmighoul_coin.png")
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
