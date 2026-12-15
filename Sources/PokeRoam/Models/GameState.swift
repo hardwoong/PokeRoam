@@ -4,12 +4,24 @@ struct ItemInventory: Codable, Equatable {
     var megaStones: Int = 0
     var maxSoups: Int = 0
     var rareCandies: Int = 0
+    var everstones: Int = 0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        megaStones = try c.decodeIfPresent(Int.self, forKey: .megaStones) ?? 0
+        maxSoups = try c.decodeIfPresent(Int.self, forKey: .maxSoups) ?? 0
+        rareCandies = try c.decodeIfPresent(Int.self, forKey: .rareCandies) ?? 0
+        everstones = try c.decodeIfPresent(Int.self, forKey: .everstones) ?? 0
+    }
 }
 
 enum ShopItem: String, CaseIterable, Identifiable {
     case megaStone
     case maxSoup
     case rareCandy
+    case everstone
     case shinyCharm
     case rareEggCharm
 
@@ -20,6 +32,7 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .megaStone: return "메가스톤"
         case .maxSoup: return "다이수프"
         case .rareCandy: return "이상한사탕"
+        case .everstone: return "변함없는돌"
         case .shinyCharm: return "빛나는 부적"
         case .rareEggCharm: return "레어 알 부스터"
         }
@@ -30,6 +43,7 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .megaStone: return "💎"
         case .maxSoup: return "🍲"
         case .rareCandy: return "🍬"
+        case .everstone: return "🪨"
         case .shinyCharm: return "✨"
         case .rareEggCharm: return "🥚"
         }
@@ -37,9 +51,10 @@ enum ShopItem: String, CaseIterable, Identifiable {
 
     var descriptionKo: String {
         switch self {
-        case .megaStone: return "메가진화 가능한 포켓몬의 메가 폼을 영구 해금 (자유 전환)"
+        case .megaStone: return "메가진화 가능한 포켓몬의 원하는 갈래(X/Y/Z 등) 1개 영구 해금"
         case .maxSoup: return "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금"
         case .rareCandy: return "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급"
+        case .everstone: return "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)"
         case .shinyCharm: return "다음 알 1개의 이로치 확률을 16배(1/16)로 상승"
         case .rareEggCharm: return "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)"
         }
@@ -50,6 +65,7 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .megaStone: return 350
         case .maxSoup: return 400
         case .rareCandy: return 120
+        case .everstone: return 150
         case .shinyCharm: return 500
         case .rareEggCharm: return 300
         }
@@ -65,6 +81,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
     var isRoaming: Bool
     var unlockedFormIds: [String] = []
     var activeFormId: String? = nil
+    var isHoldingEverstone: Bool = false
 
     init(
         id: UUID,
@@ -74,7 +91,8 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         growthEP: Double,
         isRoaming: Bool,
         unlockedFormIds: [String] = [],
-        activeFormId: String? = nil
+        activeFormId: String? = nil,
+        isHoldingEverstone: Bool = false
     ) {
         self.id = id
         self.speciesId = speciesId
@@ -84,6 +102,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         self.isRoaming = isRoaming
         self.unlockedFormIds = unlockedFormIds
         self.activeFormId = activeFormId
+        self.isHoldingEverstone = isHoldingEverstone
     }
 
     init(from decoder: Decoder) throws {
@@ -96,6 +115,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         isRoaming = try c.decodeIfPresent(Bool.self, forKey: .isRoaming) ?? true
         unlockedFormIds = try c.decodeIfPresent([String].self, forKey: .unlockedFormIds) ?? []
         activeFormId = try c.decodeIfPresent(String.self, forKey: .activeFormId)
+        isHoldingEverstone = try c.decodeIfPresent(Bool.self, forKey: .isHoldingEverstone) ?? false
     }
 
     var activeSpecialForm: PokemonSpecialForm? {
@@ -482,6 +502,7 @@ final class GameStore: ObservableObject {
         var hops = 0
         while hops < 3 {
             let pet = state.owned[idx]
+            if pet.isHoldingEverstone { break }
             guard let oldSpecies = PokemonCatalog.shared.species(id: pet.speciesId),
                   let next = PokemonCatalog.shared.nextEvolution(for: oldSpecies, petId: pet.id),
                   pet.growthEP >= next.ep,
@@ -520,6 +541,9 @@ final class GameStore: ObservableObject {
         case .rareCandy:
             state.coins -= item.price
             state.inventory.rareCandies += 1
+        case .everstone:
+            state.coins -= item.price
+            state.inventory.everstones += 1
         case .shinyCharm:
             guard !state.nextEggShinyBoost else { return false }
             state.coins -= item.price
@@ -584,6 +608,27 @@ final class GameStore: ObservableObject {
         let name = state.owned[idx].displayNameKo
         pushEvent("🍬 \(name)에게 이상한사탕 사용! (Lv.\(state.owned[idx].level))")
         checkEvolution(at: idx)
+        onOverlayConfigChanged?()
+        saveNow()
+        return true
+    }
+
+    /// Equip or unequip an Everstone to prevent/resume evolution (unequipping returns it to inventory).
+    @discardableResult
+    func toggleEverstone(on petId: UUID) -> Bool {
+        guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return false }
+        let name = state.owned[idx].displayNameKo
+        if state.owned[idx].isHoldingEverstone {
+            state.owned[idx].isHoldingEverstone = false
+            state.inventory.everstones += 1
+            pushEvent("\(name)의 변함없는돌 해제 (회수)")
+            checkEvolution(at: idx)
+        } else {
+            guard state.inventory.everstones > 0 else { return false }
+            state.inventory.everstones -= 1
+            state.owned[idx].isHoldingEverstone = true
+            pushEvent("\(name)에게 변함없는돌 장착 (진화 잠금)")
+        }
         onOverlayConfigChanged?()
         saveNow()
         return true

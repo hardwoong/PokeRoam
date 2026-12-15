@@ -21,6 +21,7 @@ ITEM_SPRITE_PATHS: Dict[str, str] = {
     "mega-stone": "items/charizardite-x.png",
     "max-soup": "items/max-mushrooms.png",
     "rare-candy": "items/rare-candy.png",
+    "everstone": "items/everstone.png",
     "shiny-charm": "items/shiny-charm.png",
     "pokemon-egg": "pokemon/egg.png",
 }

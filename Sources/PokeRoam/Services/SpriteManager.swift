@@ -8,6 +8,7 @@ enum ItemSpriteKind: String, CaseIterable {
     case megaStone = "mega-stone"
     case maxSoup = "max-soup"
     case rareCandy = "rare-candy"
+    case everstone = "everstone"
     case shinyCharm = "shiny-charm"
     case pokemonEgg = "pokemon-egg"
 
@@ -17,6 +18,7 @@ enum ItemSpriteKind: String, CaseIterable {
         case .megaStone: return "items/charizardite-x.png"
         case .maxSoup: return "items/max-mushrooms.png"
         case .rareCandy: return "items/rare-candy.png"
+        case .everstone: return "items/everstone.png"
         case .shinyCharm: return "items/shiny-charm.png"
         case .pokemonEgg: return "pokemon/egg.png"
         }

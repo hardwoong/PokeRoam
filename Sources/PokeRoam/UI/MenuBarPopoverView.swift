@@ -450,9 +450,10 @@ struct MenuBarPopoverView: View {
                         HStack(spacing: 6) {
                             ProgressView(value: evo.progress)
                                 .progressViewStyle(.linear)
-                            Text("Lv.\(evo.level) 진화")
+                                .tint(pet.isHoldingEverstone ? .gray : .accentColor)
+                            Text(pet.isHoldingEverstone ? "진화 잠금" : "Lv.\(evo.level) 진화")
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(pet.isHoldingEverstone ? .orange : .secondary)
                                 .frame(width: 64, alignment: .trailing)
                         }
                     } else {
@@ -483,13 +484,34 @@ struct MenuBarPopoverView: View {
                 .buttonStyle(.plain)
             }
 
-            // Item usage & Mega/Gigantamax form controls
+            // Item usage, Everstone & Mega/Gigantamax form controls
+            let canEquipEverstone = species.hasEvolution && !pet.isHoldingEverstone && store.state.inventory.everstones > 0
             let hasActions = !species.specialForms.isEmpty
                 || (store.state.inventory.rareCandies > 0 && !pet.isMastered)
+                || pet.isHoldingEverstone
+                || canEquipEverstone
                 || (species.id == 999)
             if hasActions {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        if pet.isHoldingEverstone || canEquipEverstone {
+                            Button {
+                                store.toggleEverstone(on: pet.id)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    ItemSpriteView(kind: .everstone, size: 14)
+                                    Text(pet.isHoldingEverstone ? "진화 잠금 해제" : "변함없는돌 장착")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(pet.isHoldingEverstone ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.18))
+                                .foregroundStyle(pet.isHoldingEverstone ? .orange : .primary)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         if store.state.inventory.rareCandies > 0 && !pet.isMastered {
                             Button {
                                 store.useRareCandy(on: pet.id)
@@ -612,10 +634,13 @@ struct MenuBarPopoverView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
-                    HStack(spacing: 6) {
-                        invBadge(.megaStone, "메가스톤", store.state.inventory.megaStones)
-                        invBadge(.maxSoup, "다이수프", store.state.inventory.maxSoups)
-                        invBadge(.rareCandy, "이상한사탕", store.state.inventory.rareCandies)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            invBadge(.megaStone, "메가스톤", store.state.inventory.megaStones)
+                            invBadge(.maxSoup, "다이수프", store.state.inventory.maxSoups)
+                            invBadge(.rareCandy, "사탕", store.state.inventory.rareCandies)
+                            invBadge(.everstone, "변함없는돌", store.state.inventory.everstones)
+                        }
                     }
                     .padding(.top, 2)
 
@@ -714,6 +739,7 @@ struct MenuBarPopoverView: View {
         case .megaStone: return .megaStone
         case .maxSoup: return .maxSoup
         case .rareCandy: return .rareCandy
+        case .everstone: return .everstone
         case .shinyCharm: return .shinyCharm
         case .rareEggCharm: return .pokemonEgg
         }

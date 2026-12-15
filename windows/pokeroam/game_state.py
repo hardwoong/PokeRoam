@@ -34,12 +34,14 @@ class ItemInventory:
     mega_stones: int = 0
     max_soups: int = 0
     rare_candies: int = 0
+    everstones: int = 0
 
     def to_dict(self) -> dict:
         return {
             "megaStones": self.mega_stones,
             "maxSoups": self.max_soups,
             "rareCandies": self.rare_candies,
+            "everstones": self.everstones,
         }
 
     @classmethod
@@ -48,6 +50,7 @@ class ItemInventory:
             mega_stones=int(d.get("megaStones", 0)),
             max_soups=int(d.get("maxSoups", 0)),
             rare_candies=int(d.get("rareCandies", 0)),
+            everstones=int(d.get("everstones", 0)),
         )
 
 
@@ -61,9 +64,10 @@ class ShopItemDef:
 
 
 SHOP_ITEMS: Tuple[ShopItemDef, ...] = (
-    ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 메가 폼을 영구 해금 (자유 전환)", 350),
+    ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 원하는 갈래(X/Y/Z 등) 1개 영구 해금", 350),
     ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 400),
     ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 120),
+    ShopItemDef("everstone", "🪨", "변함없는돌", "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)", 150),
     ShopItemDef("shinyCharm", "✨", "빛나는 부적", "다음 알 1개의 이로치 확률을 16배(1/16)로 상승", 500),
     ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 300),
 )
@@ -95,6 +99,7 @@ class OwnedPokemon:
     is_roaming: bool
     unlocked_form_ids: List[str] = field(default_factory=list)
     active_form_id: Optional[str] = None
+    is_holding_everstone: bool = False
 
     @property
     def active_special_form(self) -> Optional[PokemonSpecialForm]:
@@ -149,6 +154,7 @@ class OwnedPokemon:
             "growthEP": self.growth_ep,
             "isRoaming": self.is_roaming,
             "unlockedFormIds": list(self.unlocked_form_ids),
+            "isHoldingEverstone": self.is_holding_everstone,
         }
         if self.active_form_id is not None:
             d["activeFormId"] = self.active_form_id
@@ -165,6 +171,7 @@ class OwnedPokemon:
             is_roaming=bool(d.get("isRoaming", True)),
             unlocked_form_ids=[str(x) for x in d.get("unlockedFormIds", [])],
             active_form_id=d.get("activeFormId"),
+            is_holding_everstone=bool(d.get("isHoldingEverstone", False)),
         )
 
 
@@ -504,6 +511,8 @@ class GameStore:
     def _check_evolution(self, pet: OwnedPokemon) -> None:
         cat = PokemonCatalog.shared()
         for _ in range(3):
+            if pet.is_holding_everstone:
+                break
             old_sp = cat.species(pet.species_id)
             if old_sp is None:
                 break
@@ -547,6 +556,9 @@ class GameStore:
         elif item_id == "rareCandy":
             self.coins -= item.price
             self.inventory.rare_candies += 1
+        elif item_id == "everstone":
+            self.coins -= item.price
+            self.inventory.everstones += 1
         elif item_id == "shinyCharm":
             if self.next_egg_shiny_boost:
                 return False
@@ -617,6 +629,28 @@ class GameStore:
         pet.growth_ep = min(pet.growth_ep + ep_jump, pet.max_growth_ep)
         self.push_event(f"🍬 {pet.display_name_ko}에게 이상한사탕 사용! (Lv.{pet.level})")
         self._check_evolution(pet)
+        self.save_now()
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self._emit_state_changed()
+        return True
+
+    def toggle_everstone(self, pet_id: str) -> bool:
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None:
+            return False
+        name = pet.display_name_ko
+        if pet.is_holding_everstone:
+            pet.is_holding_everstone = False
+            self.inventory.everstones += 1
+            self.push_event(f"{name}의 변함없는돌 해제 (회수)")
+            self._check_evolution(pet)
+        else:
+            if self.inventory.everstones <= 0:
+                return False
+            self.inventory.everstones -= 1
+            pet.is_holding_everstone = True
+            self.push_event(f"{name}에게 변함없는돌 장착 (진화 잠금)")
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()

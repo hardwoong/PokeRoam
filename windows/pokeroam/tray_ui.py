@@ -96,6 +96,7 @@ SHOP_ITEM_SPRITE_KEY = {
     "megaStone": "mega-stone",
     "maxSoup": "max-soup",
     "rareCandy": "rare-candy",
+    "everstone": "everstone",
     "shinyCharm": "shiny-charm",
     "rareEggCharm": "pokemon-egg",
 }
@@ -639,7 +640,7 @@ class DashboardWindow(QWidget):
         if evo is not None:
             prog, lvl, _method = evo
             bar.setValue(int(prog * 1000))
-            txt = f"Lv.{lvl} 진화"
+            txt = "진화 잠금" if pet.is_holding_everstone else f"Lv.{lvl} 진화"
         else:
             mastery = min(pet.growth_ep / pet.max_growth_ep, 1.0)
             bar.setValue(int(mastery * 1000))
@@ -666,15 +667,32 @@ class DashboardWindow(QWidget):
         hl.addWidget(btn)
         outer.addLayout(hl)
 
-        # Item usage & Mega/Gigantamax form controls
+        # Item usage, Everstone & Mega/Gigantamax form controls
+        can_equip_everstone = (
+            sp.has_evolution
+            and not pet.is_holding_everstone
+            and self.store.inventory.everstones > 0
+        )
         has_actions = (
             bool(sp.special_forms)
             or (self.store.inventory.rare_candies > 0 and not pet.is_mastered)
+            or pet.is_holding_everstone
+            or can_equip_everstone
             or sp.id == 999
         )
         if has_actions:
             act_row = QHBoxLayout()
             act_row.setSpacing(5)
+
+            if pet.is_holding_everstone or can_equip_everstone:
+                ebtn = QPushButton("진화 잠금 해제" if pet.is_holding_everstone else "변함없는돌 장착")
+                ebtn.setStyleSheet(
+                    "font-size: 10px; padding: 3px 7px; background: rgba(245,158,11,0.24); color: #F59E0B;"
+                    if pet.is_holding_everstone
+                    else "font-size: 10px; padding: 3px 7px;"
+                )
+                ebtn.clicked.connect(lambda: self.store.toggle_everstone(pid))
+                act_row.addWidget(ebtn)
 
             if self.store.inventory.rare_candies > 0 and not pet.is_mastered:
                 cbtn = QPushButton("🍬 사탕 +5Lv")
@@ -764,7 +782,8 @@ class DashboardWindow(QWidget):
         for key, label, cnt in [
             ("mega-stone", "메가스톤", self.store.inventory.mega_stones),
             ("max-soup", "다이수프", self.store.inventory.max_soups),
-            ("rare-candy", "이상한사탕", self.store.inventory.rare_candies),
+            ("rare-candy", "사탕", self.store.inventory.rare_candies),
+            ("everstone", "변함없는돌", self.store.inventory.everstones),
         ]:
             pill = QFrame()
             pill.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
