@@ -9,10 +9,10 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPixmap
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .catalog import PokemonCatalog, PokemonSpecies
+from .catalog import PokemonCatalog, PokemonSpecialForm, PokemonSpecies
 from .game_state import GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 from .win_desktop import (
@@ -33,6 +33,8 @@ class RoamingActor:
     species: PokemonSpecies
     x: float
     y: float
+    active_form_id: Optional[str] = None
+    active_form: Optional[PokemonSpecialForm] = None
     sprite_set: Optional[PokemonSpriteSet] = None
     direction: int = 0  # 0:S, 1:SE, 2:E, 3:NE, 4:N, 5:NW, 6:W, 7:SW
     state: str = "idle"  # walking, idle, sleeping, hopping, dragging
@@ -162,9 +164,11 @@ class RoamingOverlayWindow(QWidget):
                 continue
             existing = self.actors.get(pet.id)
             if existing is not None:
-                if existing.species_id != pet.species_id:
+                if existing.species_id != pet.species_id or existing.active_form_id != pet.active_form_id:
                     existing.species_id = pet.species_id
                     existing.species = sp
+                    existing.active_form_id = pet.active_form_id
+                    existing.active_form = pet.active_special_form
                     existing.sprite_set = None
                     self._load_sprites(existing)
             else:
@@ -177,6 +181,8 @@ class RoamingOverlayWindow(QWidget):
                     species=sp,
                     x=sx,
                     y=sy,
+                    active_form_id=pet.active_form_id,
+                    active_form=pet.active_special_form,
                     state="idle",
                     state_until=now + random.uniform(0.5, 2.0),
                 )
@@ -187,16 +193,17 @@ class RoamingOverlayWindow(QWidget):
     def _load_sprites(self, actor: RoamingActor) -> None:
         pet_id = actor.pet_id
         species_id = actor.species_id
+        form_id = actor.active_form_id
 
         def on_loaded(sprite_set: Optional[PokemonSpriteSet]) -> None:
             cur = self.actors.get(pet_id)
-            if cur is None or cur.species_id != species_id:
+            if cur is None or cur.species_id != species_id or cur.active_form_id != form_id:
                 return
             cur.sprite_set = sprite_set
             cur.frame_index = 0
             cur.frame_elapsed = 0.0
 
-        self.sprites.load_async(actor.species, actor.is_shiny, on_loaded)
+        self.sprites.load_async(actor.species, actor.is_shiny, on_loaded, special_form=actor.active_form)
 
     # MARK: - Celebrations
 
@@ -226,6 +233,18 @@ class RoamingOverlayWindow(QWidget):
         actor.action = "Hop"
         actor.state_until = now + 3.5
         actor.show_bubble(f"✨ {new_sp.name_ko}(으)로 진화!", 5.0, now)
+
+    def celebrate_transform(self, pet: OwnedPokemon, form: PokemonSpecialForm) -> None:
+        self.sync_actors()
+        actor = self.actors.get(pet.id)
+        if actor is None:
+            return
+        now = time.monotonic()
+        actor.state = "hopping"
+        actor.action = "Hop"
+        actor.state_until = now + 3.2
+        icon = "💎" if form.kind == "mega" else "🌋"
+        actor.show_bubble(f"{icon} {form.name_ko}!", 4.5, now)
 
     def celebrate_tokens(self, delta: int) -> None:
         if self.store.settings.is_hidden_by_boss_key or not self.actors:
@@ -490,8 +509,32 @@ class RoamingOverlayWindow(QWidget):
                 continue
 
             is_dragged = pid == self.dragged_id
-            w = clip.frame_width * scale
-            h = clip.frame_height * scale
+            form = actor.active_form
+            if form is not None:
+                if form.kind == "gmax":
+                    form_boost = 1.28 if form.has_custom_sprite else 1.55
+                else:
+                    form_boost = 1.06 if form.has_custom_sprite else 1.22
+            else:
+                form_boost = 1.0
+            w = clip.frame_width * scale * form_boost
+            h = clip.frame_height * scale * form_boost
+
+            # Special form aura (Mega iridescent / Gigantamax crimson)
+            if form is not None:
+                pulse = 0.88 + 0.12 * math.sin(now * 4.2)
+                aura_r = max(w, h) * 0.42 * pulse
+                lift_y_a = -12.0 if is_dragged else 0.0
+                if form.kind == "gmax":
+                    painter.setBrush(QColor(235, 30, 82, 60))
+                    painter.setPen(QPen(QColor(255, 90, 135, 140), 2.0))
+                else:
+                    hue = int((now * 65.0) % 360)
+                    c_bg = QColor.fromHsv(hue, 170, 255, 52)
+                    c_bd = QColor.fromHsv(hue, 195, 255, 130)
+                    painter.setBrush(c_bg)
+                    painter.setPen(QPen(c_bd, 1.5))
+                painter.drawEllipse(QPointF(actor.x, actor.y + lift_y_a), aura_r, aura_r)
 
             # Ground shadow
             shadow_scale = 0.72 if is_dragged else 1.0
@@ -512,6 +555,16 @@ class RoamingOverlayWindow(QWidget):
             painter.drawPixmap(QRectF(-w * 0.5, -h * 0.5, w, h), pm, QRectF(pm.rect()))
             painter.restore()
 
+            # 3 orbiting crimson Dynamax clouds above Gigantamax Pokémon
+            if form is not None and form.kind == "gmax":
+                painter.setBrush(QColor(240, 42, 88, 215))
+                painter.setPen(QPen(QColor(255, 140, 165, 220), 1.0))
+                for ci in range(3):
+                    phase = now * 2.2 + ci * (2.0 * math.pi / 3.0)
+                    cx = actor.x + math.cos(phase) * (w * 0.34)
+                    cy = actor.y - h * 0.48 - math.sin(phase) * 5.0 + lift_y
+                    painter.drawRoundedRect(QRectF(cx - 7.0, cy - 3.0, 14.0, 6.0), 3.0, 3.0)
+
             # Speech bubble
             if actor.bubble_text:
                 self._draw_pill(
@@ -525,11 +578,13 @@ class RoamingOverlayWindow(QWidget):
 
             # Hover name + level tag
             dist_mouse = math.hypot(mx - actor.x, my - actor.y)
-            if settings.show_name_labels_on_hover and (is_dragged or dist_mouse < 42.0):
+            if settings.show_name_labels_on_hover and (is_dragged or dist_mouse < 46.0):
                 pet = owned_by_id.get(pid)
                 lvl = pet.level if pet else 1
                 shiny = "✨ " if actor.is_shiny else ""
-                tag = f"{shiny}{actor.species.name_ko} Lv.{lvl}"
+                f_prefix = ("💎 " if form.kind == "mega" else "🌋 ") if form else ""
+                d_name = form.name_ko if form else actor.species.name_ko
+                tag = f"{f_prefix}{shiny}{d_name} Lv.{lvl}"
                 self._draw_pill(
                     painter,
                     tag,

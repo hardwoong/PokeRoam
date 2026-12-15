@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .catalog import PokemonSpecies
+from .catalog import PokemonSpecialForm, PokemonSpecies
 from .game_state import get_app_data_dir
 
 SPRITE_BASE_URL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
@@ -116,15 +116,26 @@ class SpriteDiskCache:
             return None
 
     def fetch_species_raw(
-        self, species: PokemonSpecies, is_shiny: bool
+        self,
+        species: PokemonSpecies,
+        is_shiny: bool,
+        special_form: Optional[PokemonSpecialForm] = None,
     ) -> Optional[Tuple[bool, Dict[str, Tuple[RawAnimMeta, bytes]]]]:
-        use_shiny = is_shiny and (species.shiny_path is not None)
-        primary = species.shiny_path if (use_shiny and species.shiny_path) else species.dex
-        fallback = species.dex
+        custom_form = special_form if (special_form and special_form.has_custom_sprite and special_form.sprite_path) else None
+        if custom_form is not None:
+            use_shiny = is_shiny and (custom_form.shiny_path is not None)
+            primary = custom_form.shiny_path if (use_shiny and custom_form.shiny_path) else custom_form.sprite_path
+            fallback = custom_form.sprite_path
+        else:
+            use_shiny = is_shiny and (species.shiny_path is not None)
+            primary = species.shiny_path if (use_shiny and species.shiny_path) else species.dex
+            fallback = species.dex
 
         xml_data = self.fetch_file(f"{primary}/AnimData.xml")
         if xml_data is None and primary != fallback:
             xml_data = self.fetch_file(f"{fallback}/AnimData.xml")
+        if xml_data is None and fallback != species.dex:
+            xml_data = self.fetch_file(f"{species.dex}/AnimData.xml")
         if xml_data is None:
             return None
 
@@ -142,6 +153,8 @@ class SpriteDiskCache:
             png_data = self.fetch_file(f"{primary}/{png_name}")
             if png_data is None and primary != fallback:
                 png_data = self.fetch_file(f"{fallback}/{png_name}")
+            if png_data is None and fallback != species.dex:
+                png_data = self.fetch_file(f"{species.dex}/{png_name}")
             if png_data:
                 clips_raw[action] = (meta, png_data)
 
@@ -222,18 +235,38 @@ class QtSpriteManager:
         self._memory: Dict[str, PokemonSpriteSet] = {}
         self._pending: Dict[str, List[Callable[[Optional[PokemonSpriteSet]], None]]] = {}
 
-    def get_cached(self, species: PokemonSpecies, is_shiny: bool) -> Optional[PokemonSpriteSet]:
-        use_shiny = is_shiny and (species.shiny_path is not None)
-        return self._memory.get(f"{species.dex}-{'shiny' if use_shiny else 'normal'}")
+    def _cache_key(
+        self,
+        species: PokemonSpecies,
+        is_shiny: bool,
+        special_form: Optional[PokemonSpecialForm],
+    ) -> Tuple[str, bool, Optional[PokemonSpecialForm]]:
+        custom_form = special_form if (special_form and special_form.has_custom_sprite and special_form.sprite_path) else None
+        if custom_form is not None:
+            use_shiny = is_shiny and (custom_form.shiny_path is not None)
+            ftag = custom_form.form_id
+        else:
+            use_shiny = is_shiny and (species.shiny_path is not None)
+            ftag = "base"
+        return f"{species.dex}-{ftag}-{'shiny' if use_shiny else 'normal'}", use_shiny, custom_form
+
+    def get_cached(
+        self,
+        species: PokemonSpecies,
+        is_shiny: bool,
+        special_form: Optional[PokemonSpecialForm] = None,
+    ) -> Optional[PokemonSpriteSet]:
+        key, _, _ = self._cache_key(species, is_shiny, special_form)
+        return self._memory.get(key)
 
     def load_async(
         self,
         species: PokemonSpecies,
         is_shiny: bool,
         callback: Callable[[Optional[PokemonSpriteSet]], None],
+        special_form: Optional[PokemonSpecialForm] = None,
     ) -> None:
-        use_shiny = is_shiny and (species.shiny_path is not None)
-        key = f"{species.dex}-{'shiny' if use_shiny else 'normal'}"
+        key, use_shiny, custom_form = self._cache_key(species, is_shiny, special_form)
 
         if key in self._memory:
             callback(self._memory[key])
@@ -246,7 +279,7 @@ class QtSpriteManager:
         self._pending[key] = [callback]
 
         def worker() -> None:
-            raw_res = self._disk.fetch_species_raw(species, use_shiny)
+            raw_res = self._disk.fetch_species_raw(species, use_shiny, custom_form)
 
             def on_main() -> None:
                 sprite_set = self._build_qpixmaps(species.id, raw_res) if raw_res else None

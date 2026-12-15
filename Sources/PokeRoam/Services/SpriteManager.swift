@@ -160,9 +160,20 @@ actor SpriteManager {
         self.session = URLSession(configuration: cfg)
     }
 
-    func spriteSet(species: PokemonSpecies, isShiny: Bool) async -> PokemonSpriteSet? {
-        let useShiny = isShiny && species.shinyPath != nil
-        let key = "\(species.dex)-\(useShiny ? "shiny" : "normal")"
+    func spriteSet(
+        species: PokemonSpecies,
+        isShiny: Bool,
+        specialForm: PokemonSpecialForm? = nil
+    ) async -> PokemonSpriteSet? {
+        let customForm = (specialForm?.hasCustomSprite == true) ? specialForm : nil
+        let useShiny: Bool
+        if let customForm {
+            useShiny = isShiny && customForm.shinyPath != nil
+        } else {
+            useShiny = isShiny && species.shinyPath != nil
+        }
+        let formTag = customForm?.formId ?? "base"
+        let key = "\(species.dex)-\(formTag)-\(useShiny ? "shiny" : "normal")"
 
         if let cached = memoryCache[key] {
             return cached
@@ -172,7 +183,7 @@ actor SpriteManager {
         }
 
         let task = Task<PokemonSpriteSet?, Never> {
-            await self.loadOrDownload(species: species, useShiny: useShiny)
+            await self.loadOrDownload(species: species, useShiny: useShiny, customForm: customForm)
         }
         inFlight[key] = task
         let result = await task.value
@@ -183,18 +194,36 @@ actor SpriteManager {
         return result
     }
 
-    func previewImage(species: PokemonSpecies, isShiny: Bool) async -> NSImage? {
-        let set = await spriteSet(species: species, isShiny: isShiny)
+    func previewImage(
+        species: PokemonSpecies,
+        isShiny: Bool,
+        specialForm: PokemonSpecialForm? = nil
+    ) async -> NSImage? {
+        let set = await spriteSet(species: species, isShiny: isShiny, specialForm: specialForm)
         return set?.previewImage
     }
 
-    private func loadOrDownload(species: PokemonSpecies, useShiny: Bool) async -> PokemonSpriteSet? {
-        let primaryPath = (useShiny ? species.shinyPath : nil) ?? species.dex
-        let fallbackPath = species.dex
+    private func loadOrDownload(
+        species: PokemonSpecies,
+        useShiny: Bool,
+        customForm: PokemonSpecialForm?
+    ) async -> PokemonSpriteSet? {
+        let primaryPath: String
+        let fallbackPath: String
+        if let customForm, let formSpritePath = customForm.spritePath {
+            primaryPath = (useShiny ? customForm.shinyPath : nil) ?? formSpritePath
+            fallbackPath = formSpritePath
+        } else {
+            primaryPath = (useShiny ? species.shinyPath : nil) ?? species.dex
+            fallbackPath = species.dex
+        }
 
         var xmlData = await fetchCachedFile(remoteSubpath: "\(primaryPath)/AnimData.xml")
         if xmlData == nil && primaryPath != fallbackPath {
             xmlData = await fetchCachedFile(remoteSubpath: "\(fallbackPath)/AnimData.xml")
+        }
+        if xmlData == nil && fallbackPath != species.dex {
+            xmlData = await fetchCachedFile(remoteSubpath: "\(species.dex)/AnimData.xml")
         }
 
         guard let xmlData else { return nil }
@@ -210,6 +239,9 @@ actor SpriteManager {
             var pngData = await fetchCachedFile(remoteSubpath: "\(primaryPath)/\(pngName)")
             if pngData == nil && primaryPath != fallbackPath {
                 pngData = await fetchCachedFile(remoteSubpath: "\(fallbackPath)/\(pngName)")
+            }
+            if pngData == nil && fallbackPath != species.dex {
+                pngData = await fetchCachedFile(remoteSubpath: "\(species.dex)/\(pngName)")
             }
 
             guard let pngData,

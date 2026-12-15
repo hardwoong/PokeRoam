@@ -34,6 +34,16 @@ RARITY_MAX_EP: Dict[str, float] = {
 
 
 @dataclass(frozen=True)
+class PokemonSpecialForm:
+    form_id: str
+    kind: str  # "mega" | "gmax"
+    name_ko: str
+    sprite_path: Optional[str]
+    shiny_path: Optional[str]
+    has_custom_sprite: bool
+
+
+@dataclass(frozen=True)
 class PokemonEvolution:
     to_id: int
     level: int
@@ -55,6 +65,7 @@ class PokemonSpecies:
     evolves_to: Tuple[int, ...]
     evolutions: Tuple[PokemonEvolution, ...]
     shiny_path: Optional[str]
+    special_forms: Tuple[PokemonSpecialForm, ...] = ()
 
     @property
     def has_evolution(self) -> bool:
@@ -63,6 +74,12 @@ class PokemonSpecies:
     @property
     def is_base_form(self) -> bool:
         return self.evolves_from is None
+
+    def special_form(self, form_id: str) -> Optional[PokemonSpecialForm]:
+        for f in self.special_forms:
+            if f.form_id == form_id:
+                return f
+        return None
 
     @property
     def rarity_label_ko(self) -> str:
@@ -88,6 +105,17 @@ class PokemonCatalog:
                 )
                 for e in item.get("evolutions", [])
             )
+            sforms = tuple(
+                PokemonSpecialForm(
+                    form_id=str(sf["formId"]),
+                    kind=str(sf["kind"]),
+                    name_ko=str(sf["nameKo"]),
+                    sprite_path=sf.get("spritePath"),
+                    shiny_path=sf.get("shinyPath"),
+                    has_custom_sprite=bool(sf.get("hasCustomSprite", False)),
+                )
+                for sf in item.get("specialForms", [])
+            )
             species_list.append(
                 PokemonSpecies(
                     id=int(item["id"]),
@@ -103,6 +131,7 @@ class PokemonCatalog:
                     evolves_to=tuple(int(x) for x in item.get("evolvesTo", [])),
                     evolutions=evos,
                     shiny_path=item.get("shinyPath"),
+                    special_forms=sforms,
                 )
             )
         self.all_species: List[PokemonSpecies] = species_list
@@ -142,12 +171,22 @@ class PokemonCatalog:
     def species(self, species_id: int) -> Optional[PokemonSpecies]:
         return self._by_id.get(species_id)
 
-    def roll_random_hatch(self, shiny_odds: int = 256) -> Tuple[PokemonSpecies, bool]:
-        non_legendaries = [s for s in self.base_species if not (s.is_legendary or s.is_mythical)]
+    def roll_random_hatch(
+        self, shiny_odds: int = 256, rare_boost: bool = False
+    ) -> Tuple[PokemonSpecies, bool]:
+        non_legendaries_all = [
+            s for s in self.base_species if not (s.is_legendary or s.is_mythical)
+        ]
+        non_legendaries = (
+            [s for s in non_legendaries_all if s.rarity in ("rare", "legendary")]
+            if rare_boost
+            else non_legendaries_all
+        )
         legendaries = [s for s in self.base_species if (s.is_legendary or s.is_mythical)]
 
-        pick_legendary = bool(legendaries) and random.random() < 0.0085
-        pool = legendaries if pick_legendary else non_legendaries
+        leg_chance = 0.034 if rare_boost else 0.0085
+        pick_legendary = bool(legendaries) and random.random() < leg_chance
+        pool = legendaries if pick_legendary else (non_legendaries or non_legendaries_all)
         if not pool:
             pool = self.all_species
 

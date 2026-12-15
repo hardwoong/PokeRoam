@@ -4,6 +4,7 @@ import SwiftUI
 enum MainTab: String, CaseIterable {
     case home = "홈"
     case box = "보유"
+    case shop = "상점"
     case dex = "도감"
     case settings = "설정"
 }
@@ -21,16 +22,20 @@ final class ThumbnailCache: ObservableObject {
     @Published var images: [String: NSImage] = [:]
     private var loadingKeys: Set<String> = []
 
-    func image(for species: PokemonSpecies, isShiny: Bool) -> NSImage? {
-        images[key(for: species, isShiny: isShiny)]
+    func image(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) -> NSImage? {
+        images[key(for: species, isShiny: isShiny, specialForm: specialForm)]
     }
 
-    func loadIfNeeded(species: PokemonSpecies, isShiny: Bool) {
-        let k = key(for: species, isShiny: isShiny)
+    func loadIfNeeded(species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) {
+        let k = key(for: species, isShiny: isShiny, specialForm: specialForm)
         guard images[k] == nil, !loadingKeys.contains(k) else { return }
         loadingKeys.insert(k)
         Task {
-            let img = await SpriteManager.shared.previewImage(species: species, isShiny: isShiny)
+            let img = await SpriteManager.shared.previewImage(
+                species: species,
+                isShiny: isShiny,
+                specialForm: specialForm
+            )
             self.loadingKeys.remove(k)
             if let img {
                 self.images[k] = img
@@ -38,14 +43,16 @@ final class ThumbnailCache: ObservableObject {
         }
     }
 
-    private func key(for species: PokemonSpecies, isShiny: Bool) -> String {
-        "\(species.id)-\(isShiny)"
+    private func key(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm?) -> String {
+        let ftag = (specialForm?.hasCustomSprite == true) ? (specialForm?.formId ?? "base") : "base"
+        return "\(species.id)-\(ftag)-\(isShiny)"
     }
 }
 
 struct PokemonThumbnailView: View {
     let species: PokemonSpecies
     let isShiny: Bool
+    var specialForm: PokemonSpecialForm? = nil
     var size: CGFloat = 40
     var dimmed: Bool = false
 
@@ -53,7 +60,7 @@ struct PokemonThumbnailView: View {
 
     var body: some View {
         ZStack {
-            if !dimmed, let image = cache.image(for: species, isShiny: isShiny) {
+            if !dimmed, let image = cache.image(for: species, isShiny: isShiny, specialForm: specialForm) {
                 Image(nsImage: image)
                     .interpolation(.none)
                     .resizable()
@@ -70,9 +77,9 @@ struct PokemonThumbnailView: View {
                     )
             }
         }
-        .task(id: "\(species.id)-\(isShiny)-\(dimmed)") {
+        .task(id: "\(species.id)-\(specialForm?.formId ?? "base")-\(isShiny)-\(dimmed)") {
             if !dimmed {
-                cache.loadIfNeeded(species: species, isShiny: isShiny)
+                cache.loadIfNeeded(species: species, isShiny: isShiny, specialForm: specialForm)
             }
         }
     }
@@ -102,6 +109,8 @@ struct MenuBarPopoverView: View {
                     homeTab
                 case .box:
                     boxTab
+                case .shop:
+                    shopTab
                 case .dex:
                     dexTab
                 case .settings:
@@ -135,6 +144,17 @@ struct MenuBarPopoverView: View {
             }
 
             Spacer()
+
+            HStack(spacing: 4) {
+                Text("🪙 \(store.state.coins)")
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.yellow.opacity(0.18))
+                    .foregroundStyle(.orange)
+                    .clipShape(Capsule())
+                    .help("모으령의 코인 (토큰 1M당 +1코인)")
+            }
 
             Button {
                 TokenTracker.shared.scanNow()
@@ -346,69 +366,290 @@ struct MenuBarPopoverView: View {
     }
 
     private func petRow(pet: OwnedPokemon, species: PokemonSpecies, compact: Bool) -> some View {
-        HStack(spacing: 10) {
-            PokemonThumbnailView(species: species, isShiny: pet.isShiny, size: compact ? 38 : 44)
+        let activeForm = pet.activeSpecialForm
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                PokemonThumbnailView(
+                    species: species,
+                    isShiny: pet.isShiny,
+                    specialForm: activeForm,
+                    size: compact ? 38 : 44
+                )
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Text(species.nameKo)
-                        .font(.subheadline.weight(.semibold))
-                    if pet.isShiny {
-                        Text("✨")
-                            .font(.caption)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        if let form = activeForm {
+                            Text(form.kind == .mega ? "💎" : "🌋")
+                                .font(.caption)
+                        }
+                        Text(pet.displayNameKo)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        if pet.isShiny {
+                            Text("✨")
+                                .font(.caption)
+                        }
+                        Text("Lv.\(pet.level)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(species.rarity.labelKo)
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(colorFromHex(species.rarity.badgeColorHex).opacity(0.18))
+                            .foregroundStyle(colorFromHex(species.rarity.badgeColorHex))
+                            .clipShape(Capsule())
                     }
-                    Text("Lv.\(pet.level)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(species.rarity.labelKo)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(colorFromHex(species.rarity.badgeColorHex).opacity(0.18))
-                        .foregroundStyle(colorFromHex(species.rarity.badgeColorHex))
+
+                    if let evo = pet.nextEvolutionInfo {
+                        HStack(spacing: 6) {
+                            ProgressView(value: evo.progress)
+                                .progressViewStyle(.linear)
+                            Text("Lv.\(evo.level) 진화")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                    } else {
+                        let mastery = min(pet.growthEP / pet.maxGrowthEP, 1.0)
+                        HStack(spacing: 6) {
+                            ProgressView(value: mastery)
+                                .progressViewStyle(.linear)
+                                .tint(.green)
+                            Text(pet.isMastered ? "MAX ★" : "\(Int(mastery * 100))%")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(pet.isMastered ? .green : .secondary)
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                    }
+                }
+
+                Button {
+                    store.toggleRoaming(for: pet.id)
+                } label: {
+                    Text(pet.isRoaming ? "쉬기" : "출동")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(pet.isRoaming ? Color.secondary.opacity(0.16) : Color.accentColor.opacity(0.2))
+                        .foregroundStyle(pet.isRoaming ? .primary : Color.accentColor)
                         .clipShape(Capsule())
                 }
+                .buttonStyle(.plain)
+            }
 
-                if let evo = pet.nextEvolutionInfo {
+            // Item usage & Mega/Gigantamax form controls
+            let hasActions = !species.specialForms.isEmpty
+                || (store.state.inventory.rareCandies > 0 && !pet.isMastered)
+                || (species.id == 999)
+            if hasActions {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ProgressView(value: evo.progress)
-                            .progressViewStyle(.linear)
-                        Text("Lv.\(evo.level) 진화")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 64, alignment: .trailing)
-                    }
-                } else {
-                    let mastery = min(pet.growthEP / pet.maxGrowthEP, 1.0)
-                    HStack(spacing: 6) {
-                        ProgressView(value: mastery)
-                            .progressViewStyle(.linear)
-                            .tint(.green)
-                        Text(pet.isMastered ? "MAX ★" : "\(Int(mastery * 100))%")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(pet.isMastered ? .green : .secondary)
-                            .frame(width: 64, alignment: .trailing)
+                        if store.state.inventory.rareCandies > 0 && !pet.isMastered {
+                            Button {
+                                store.useRareCandy(on: pet.id)
+                            } label: {
+                                Text("🍬 사탕 +5Lv")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.blue.opacity(0.18))
+                                    .foregroundStyle(.blue)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if species.id == 999 {
+                            Button {
+                                store.evolveGimmighoulWith999Coins(petId: pet.id)
+                            } label: {
+                                Text("🪙999 타부자고 진화")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.yellow.opacity(store.state.coins >= 999 ? 0.25 : 0.08))
+                                    .foregroundStyle(store.state.coins >= 999 ? .orange : .secondary)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.state.coins < 999)
+                        }
+
+                        if !pet.unlockedFormIds.isEmpty && pet.activeFormId != nil {
+                            Button {
+                                store.setActiveForm(petId: pet.id, formId: nil)
+                            } label: {
+                                Text("일반 폼")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.secondary.opacity(0.16))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(species.specialForms) { form in
+                            let unlocked = pet.unlockedFormIds.contains(form.formId)
+                            let isActive = pet.activeFormId == form.formId
+                            let icon = form.kind == .mega ? "💎" : "🌋"
+                            let hasItem = form.kind == .mega
+                                ? store.state.inventory.megaStones > 0
+                                : store.state.inventory.maxSoups > 0
+                            let tint: Color = form.kind == .mega ? .purple : .red
+
+                            Button {
+                                if unlocked {
+                                    store.setActiveForm(petId: pet.id, formId: isActive ? nil : form.formId)
+                                } else {
+                                    store.unlockSpecialForm(petId: pet.id, form: form)
+                                }
+                            } label: {
+                                let label = unlocked
+                                    ? (isActive ? "\(icon) \(form.nameKo) 적용중" : "\(icon) \(form.nameKo)")
+                                    : "\(icon) \(form.nameKo) 해금"
+                                Text(label)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        isActive
+                                            ? tint.opacity(0.32)
+                                            : (unlocked || hasItem ? tint.opacity(0.16) : Color.secondary.opacity(0.1))
+                                    )
+                                    .foregroundStyle(unlocked || hasItem ? tint : .secondary)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!unlocked && !hasItem)
+                            .help(
+                                unlocked
+                                    ? "클릭해서 폼 전환"
+                                    : (form.kind == .mega ? "상점에서 메가스톤 구매 후 해금 가능" : "상점에서 다이수프 구매 후 해금 가능")
+                            )
+                        }
                     }
                 }
             }
-
-            Button {
-                store.toggleRoaming(for: pet.id)
-            } label: {
-                Text(pet.isRoaming ? "쉬기" : "출동")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(pet.isRoaming ? Color.secondary.opacity(0.16) : Color.accentColor.opacity(0.2))
-                    .foregroundStyle(pet.isRoaming ? .primary : Color.accentColor)
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
         }
         .padding(8)
         .background(Color.primary.opacity(0.04))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    // MARK: - Shop Tab (Gimmighoul Coins)
+
+    private var shopTab: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                // Coin Balance Card
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("🪙 모으령의 코인")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("\(store.state.coins) 코인")
+                            .font(.title3.monospacedDigit().weight(.bold))
+                            .foregroundStyle(.orange)
+                    }
+                    Text("토큰 1M당 +1 · 시간당 +1 · 부화 +25(이로치 +100) · 진화 +40 · 누적 \(store.state.totalCoinsEarned)코인")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        invBadge("💎 메가스톤", store.state.inventory.megaStones)
+                        invBadge("🍲 다이수프", store.state.inventory.maxSoups)
+                        invBadge("🍬 이상한사탕", store.state.inventory.rareCandies)
+                    }
+                    .padding(.top, 2)
+
+                    if store.state.nextEggShinyBoost || store.state.nextEggRareBoost {
+                        HStack(spacing: 6) {
+                            if store.state.nextEggShinyBoost {
+                                Text("✨ 다음 알 이로치 16배 활성")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.yellow.opacity(0.2))
+                                    .foregroundStyle(.orange)
+                                    .clipShape(Capsule())
+                            }
+                            if store.state.nextEggRareBoost {
+                                Text("🥚 다음 알 레어+ 부스터 활성")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.blue.opacity(0.2))
+                                    .foregroundStyle(.blue)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .background(Color.yellow.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                // Shop Items
+                ForEach(ShopItem.allCases) { item in
+                    let alreadyActive = (item == .shinyCharm && store.state.nextEggShinyBoost)
+                        || (item == .rareEggCharm && store.state.nextEggRareBoost)
+                    let canAfford = store.state.coins >= item.price && !alreadyActive
+
+                    HStack(spacing: 10) {
+                        Text(item.icon)
+                            .font(.title2)
+                            .frame(width: 34)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.nameKo)
+                                .font(.subheadline.weight(.semibold))
+                            Text(item.descriptionKo)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            store.buyItem(item)
+                        } label: {
+                            Text(alreadyActive ? "적용중" : "🪙 \(item.price)")
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                                .foregroundStyle(canAfford ? .orange : .secondary)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canAfford)
+                    }
+                    .padding(10)
+                    .background(Color.secondary.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
+                Text("구매한 메가스톤·다이수프·이상한사탕은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 먹일 수 있어요.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func invBadge(_ label: String, _ count: Int) -> some View {
+        Text("\(label) x\(count)")
+            .font(.caption2.monospacedDigit().weight(.medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.primary.opacity(0.06))
+            .clipShape(Capsule())
     }
 
     // MARK: - Pokédex Tab

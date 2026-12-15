@@ -35,6 +35,29 @@ enum PokemonRarity: String, Codable, CaseIterable {
     }
 }
 
+enum SpecialFormKind: String, Codable, Hashable {
+    case mega
+    case gmax
+
+    var labelKo: String {
+        switch self {
+        case .mega: return "메가진화"
+        case .gmax: return "거다이맥스"
+        }
+    }
+}
+
+struct PokemonSpecialForm: Codable, Hashable, Identifiable {
+    let formId: String
+    let kind: SpecialFormKind
+    let nameKo: String
+    let spritePath: String?
+    let shinyPath: String?
+    let hasCustomSprite: Bool
+
+    var id: String { formId }
+}
+
 struct PokemonEvolution: Codable, Hashable {
     let toId: Int
     let level: Int
@@ -55,9 +78,16 @@ struct PokemonSpecies: Codable, Identifiable, Hashable {
     let evolvesTo: [Int]
     let evolutions: [PokemonEvolution]
     let shinyPath: String?
+    let specialForms: [PokemonSpecialForm]
 
     var hasEvolution: Bool { !evolutions.isEmpty }
     var isBaseForm: Bool { evolvesFrom == nil }
+    var megaForms: [PokemonSpecialForm] { specialForms.filter { $0.kind == .mega } }
+    var gmaxForms: [PokemonSpecialForm] { specialForms.filter { $0.kind == .gmax } }
+
+    func specialForm(id formId: String) -> PokemonSpecialForm? {
+        specialForms.first { $0.formId == formId }
+    }
 
     /// 0 for base, 1 for stage 1, 2 for stage 2
     func evolutionStage(in catalog: PokemonCatalog) -> Int {
@@ -123,17 +153,23 @@ final class PokemonCatalog {
     /// Weighted random hatch across all Gen 1-9 base lines.
     /// Non-legendary/mythical lines use official PokéAPI captureRate as weight,
     /// while legendary/mythical lines are scaled so total legendary/mythical chance is ~0.85% (~1 in 118).
-    func rollRandomHatch(shinyOdds: Int = 256) -> (species: PokemonSpecies, isShiny: Bool) {
-        let nonLegendaries = baseSpecies.filter { !$0.isLegendary && !$0.isMythical }
+    /// `rareBoost` restricts non-legendaries to rare+ and increases legendary/mythical odds 4x.
+    func rollRandomHatch(shinyOdds: Int = 256, rareBoost: Bool = false) -> (species: PokemonSpecies, isShiny: Bool) {
+        let nonLegendariesAll = baseSpecies.filter { !$0.isLegendary && !$0.isMythical }
+        let nonLegendaries = rareBoost
+            ? nonLegendariesAll.filter { $0.rarity == .rare || $0.rarity == .legendary }
+            : nonLegendariesAll
         let legendaries = baseSpecies.filter { $0.isLegendary || $0.isMythical }
 
-        let pickLegendary = !legendaries.isEmpty && Double.random(in: 0..<1) < 0.0085
-        let pool = pickLegendary ? legendaries : nonLegendaries
+        let legChance = rareBoost ? 0.034 : 0.0085
+        let pickLegendary = !legendaries.isEmpty && Double.random(in: 0..<1) < legChance
+        let pool = pickLegendary ? legendaries : (nonLegendaries.isEmpty ? nonLegendariesAll : nonLegendaries)
         guard !pool.isEmpty else {
             let fallback = allSpecies.first ?? PokemonSpecies(
                 id: 25, dex: "0025", nameKo: "피카츄", nameEn: "Pikachu",
                 generation: 1, captureRate: 190, isLegendary: false, isMythical: false,
-                rarity: .common, evolvesFrom: nil, evolvesTo: [], evolutions: [], shinyPath: "0025/0000/0001"
+                rarity: .common, evolvesFrom: nil, evolvesTo: [], evolutions: [],
+                shinyPath: "0025/0000/0001", specialForms: []
             )
             return (fallback, false)
         }

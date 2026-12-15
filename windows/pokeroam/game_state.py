@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Set, Tuple
 
-from .catalog import PokemonCatalog, PokemonSpecies
+from .catalog import PokemonCatalog, PokemonSpecialForm, PokemonSpecies
 
 # Apple NSDate reference epoch (2001-01-01 00:00:00 UTC) for cross-compatibility with macOS state.json
 APPLE_EPOCH_OFFSET = 978307200.0
@@ -21,7 +21,52 @@ class ProgressionConfig:
     EGG_TARGET_EP: float = 100_000.0
     EP_PER_HOUR: float = 1_200.0
     EP_PER_MILLION_TOKENS: float = 450.0
+    COINS_PER_HOUR: float = 1.0
+    COINS_PER_MILLION_TOKENS: float = 1.0
+    HATCH_COIN_BONUS: int = 25
+    SHINY_HATCH_COIN_BONUS: int = 100
+    EVOLUTION_COIN_BONUS: int = 40
     MAX_OFFLINE_CATCHUP_HOURS: float = 16.0
+
+
+@dataclass
+class ItemInventory:
+    mega_stones: int = 0
+    max_soups: int = 0
+    rare_candies: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "megaStones": self.mega_stones,
+            "maxSoups": self.max_soups,
+            "rareCandies": self.rare_candies,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ItemInventory":
+        return cls(
+            mega_stones=int(d.get("megaStones", 0)),
+            max_soups=int(d.get("maxSoups", 0)),
+            rare_candies=int(d.get("rareCandies", 0)),
+        )
+
+
+@dataclass(frozen=True)
+class ShopItemDef:
+    item_id: str
+    icon: str
+    name_ko: str
+    desc_ko: str
+    price: int
+
+
+SHOP_ITEMS: Tuple[ShopItemDef, ...] = (
+    ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 메가 폼을 영구 해금 (자유 전환)", 350),
+    ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 400),
+    ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 120),
+    ShopItemDef("shinyCharm", "✨", "빛나는 부적", "다음 알 1개의 이로치 확률을 16배(1/16)로 상승", 500),
+    ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 300),
+)
 
 
 def _now_apple_ts() -> float:
@@ -48,6 +93,23 @@ class OwnedPokemon:
     hatched_at: float
     growth_ep: float
     is_roaming: bool
+    unlocked_form_ids: List[str] = field(default_factory=list)
+    active_form_id: Optional[str] = None
+
+    @property
+    def active_special_form(self) -> Optional[PokemonSpecialForm]:
+        if not self.active_form_id:
+            return None
+        sp = PokemonCatalog.shared().species(self.species_id)
+        return sp.special_form(self.active_form_id) if sp else None
+
+    @property
+    def display_name_ko(self) -> str:
+        form = self.active_special_form
+        if form:
+            return form.name_ko
+        sp = PokemonCatalog.shared().species(self.species_id)
+        return sp.name_ko if sp else "포켓몬"
 
     @property
     def max_growth_ep(self) -> float:
@@ -79,14 +141,18 @@ class OwnedPokemon:
         return (not sp.has_evolution) and (self.growth_ep >= self.max_growth_ep)
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "id": self.id,
             "speciesId": self.species_id,
             "isShiny": self.is_shiny,
             "hatchedAt": self.hatched_at,
             "growthEP": self.growth_ep,
             "isRoaming": self.is_roaming,
+            "unlockedFormIds": list(self.unlocked_form_ids),
         }
+        if self.active_form_id is not None:
+            d["activeFormId"] = self.active_form_id
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "OwnedPokemon":
@@ -97,6 +163,8 @@ class OwnedPokemon:
             hatched_at=float(d.get("hatchedAt", _now_apple_ts())),
             growth_ep=float(d.get("growthEP", 0.0)),
             is_roaming=bool(d.get("isRoaming", True)),
+            unlocked_form_ids=[str(x) for x in d.get("unlockedFormIds", [])],
+            active_form_id=d.get("activeFormId"),
         )
 
 
@@ -217,6 +285,12 @@ class GameStore:
         self.total_time_seconds: float = 0.0
         self.total_tokens_tracked: int = 0
         self.last_tick_ts: float = _now_apple_ts()
+        self.coins: int = 0
+        self.total_coins_earned: int = 0
+        self.coin_remainder: float = 0.0
+        self.inventory: ItemInventory = ItemInventory()
+        self.next_egg_shiny_boost: bool = False
+        self.next_egg_rare_boost: bool = False
 
         self.today_claude_tokens: int = 0
         self.today_antigravity_tokens: int = 0
@@ -228,6 +302,9 @@ class GameStore:
         self.on_pokemon_hatched: Optional[Callable[[OwnedPokemon, PokemonSpecies], None]] = None
         self.on_pokemon_evolved: Optional[
             Callable[[OwnedPokemon, PokemonSpecies, PokemonSpecies], None]
+        ] = None
+        self.on_pokemon_transformed: Optional[
+            Callable[[OwnedPokemon, PokemonSpecialForm], None]
         ] = None
         self.on_tokens_gained: Optional[Callable[[int], None]] = None
         self.on_overlay_config_changed: Optional[Callable[[], None]] = None
@@ -248,6 +325,19 @@ class GameStore:
                 self.total_time_seconds = float(d.get("totalTimeSeconds", 0.0))
                 self.total_tokens_tracked = int(d.get("totalTokensTracked", 0))
                 self.last_tick_ts = float(d.get("lastTickDate", _now_apple_ts()))
+                self.coins = int(d.get("coins", 0))
+                self.total_coins_earned = int(d.get("totalCoinsEarned", 0))
+                self.coin_remainder = float(d.get("coinRemainder", 0.0))
+                self.inventory = ItemInventory.from_dict(d.get("inventory", {}))
+                self.next_egg_shiny_boost = bool(d.get("nextEggShinyBoost", False))
+                self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
+                if self.total_coins_earned == 0 and self.total_tokens_tracked > 0:
+                    retro = int(
+                        (self.total_tokens_tracked / 1_000_000.0)
+                        * ProgressionConfig.COINS_PER_MILLION_TOKENS
+                    )
+                    self.coins += retro
+                    self.total_coins_earned += retro
                 return
             except Exception:
                 pass
@@ -287,7 +377,9 @@ class GameStore:
 
         capped = min(elapsed, ProgressionConfig.MAX_OFFLINE_CATCHUP_HOURS * 3600.0)
         self.total_time_seconds += capped
-        ep = (capped / 3600.0) * ProgressionConfig.EP_PER_HOUR * self.settings.pace_multiplier
+        hours = capped / 3600.0
+        ep = hours * ProgressionConfig.EP_PER_HOUR * self.settings.pace_multiplier
+        self._earn_coins(hours * ProgressionConfig.COINS_PER_HOUR * self.settings.pace_multiplier)
         if ep > 0:
             self._add_progress_ep(time_ep=ep, token_ep=0.0)
 
@@ -331,9 +423,20 @@ class GameStore:
             * ProgressionConfig.EP_PER_MILLION_TOKENS
             * self.settings.pace_multiplier
         )
+        self._earn_coins((float(total_delta) / 1_000_000.0) * ProgressionConfig.COINS_PER_MILLION_TOKENS)
         self._add_progress_ep(time_ep=0.0, token_ep=token_ep)
         if self.on_tokens_gained:
             self.on_tokens_gained(total_delta)
+
+    def _earn_coins(self, amount: float) -> None:
+        if amount <= 0:
+            return
+        self.coin_remainder += amount
+        whole = int(math.floor(self.coin_remainder))
+        if whole > 0:
+            self.coin_remainder -= whole
+            self.coins += whole
+            self.total_coins_earned += whole
 
     def _add_progress_ep(self, time_ep: float, token_ep: float) -> None:
         total_ep = time_ep + token_ep
@@ -360,7 +463,14 @@ class GameStore:
         self._emit_state_changed()
 
     def _hatch_egg(self, overflow_ep: float) -> None:
-        sp, is_shiny = PokemonCatalog.shared().roll_random_hatch()
+        shiny_odds = 16 if self.next_egg_shiny_boost else 256
+        rare_boost = self.next_egg_rare_boost
+        self.next_egg_shiny_boost = False
+        self.next_egg_rare_boost = False
+
+        sp, is_shiny = PokemonCatalog.shared().roll_random_hatch(
+            shiny_odds=shiny_odds, rare_boost=rare_boost
+        )
         should_roam = len(self.roaming_pokemon) < self.settings.max_roaming_count
         pet = OwnedPokemon(
             id=str(uuid.uuid4()).upper(),
@@ -375,11 +485,17 @@ class GameStore:
         if is_shiny:
             self.discovered_shiny_ids.add(sp.id)
 
+        bonus = (
+            ProgressionConfig.SHINY_HATCH_COIN_BONUS
+            if is_shiny
+            else ProgressionConfig.HATCH_COIN_BONUS
+        )
+        self._earn_coins(float(bonus))
         self.egg = EggState(current_ep=overflow_ep)
 
         shiny_tag = " ✨이로치" if is_shiny else ""
         rarity_tag = " 🌟전설/환상!" if sp.rarity == "legendary" else ""
-        self.push_event(f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag}")
+        self.push_event(f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag} (+🪙{bonus})")
         if self.on_pokemon_hatched:
             self.on_pokemon_hatched(pet, sp)
         if self.on_overlay_config_changed:
@@ -402,15 +518,136 @@ class GameStore:
                 break
 
             pet.species_id = new_sp.id
+            pet.active_form_id = None
             self.discovered_species_ids.add(new_sp.id)
             if pet.is_shiny:
                 self.discovered_shiny_ids.add(new_sp.id)
+            self._earn_coins(float(ProgressionConfig.EVOLUTION_COIN_BONUS))
 
-            self.push_event(f"✨ Lv.{evo.level} {old_sp.name_ko} → {new_sp.name_ko}(으)로 진화!")
+            self.push_event(
+                f"✨ Lv.{evo.level} {old_sp.name_ko} → {new_sp.name_ko}(으)로 진화! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})"
+            )
             if self.on_pokemon_evolved:
                 self.on_pokemon_evolved(pet, old_sp, new_sp)
             if self.on_overlay_config_changed:
                 self.on_overlay_config_changed()
+
+    # MARK: - Gimmighoul Coin Shop & Special Forms
+
+    def buy_item(self, item_id: str) -> bool:
+        item = next((x for x in SHOP_ITEMS if x.item_id == item_id), None)
+        if item is None or self.coins < item.price:
+            return False
+        if item_id == "megaStone":
+            self.coins -= item.price
+            self.inventory.mega_stones += 1
+        elif item_id == "maxSoup":
+            self.coins -= item.price
+            self.inventory.max_soups += 1
+        elif item_id == "rareCandy":
+            self.coins -= item.price
+            self.inventory.rare_candies += 1
+        elif item_id == "shinyCharm":
+            if self.next_egg_shiny_boost:
+                return False
+            self.coins -= item.price
+            self.next_egg_shiny_boost = True
+        elif item_id == "rareEggCharm":
+            if self.next_egg_rare_boost:
+                return False
+            self.coins -= item.price
+            self.next_egg_rare_boost = True
+        else:
+            return False
+        self.push_event(f"🪙 {item.name_ko} 구매! (-{item.price})")
+        self.save_now()
+        self._emit_state_changed()
+        return True
+
+    def unlock_special_form(self, pet_id: str, form: PokemonSpecialForm) -> bool:
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None:
+            return False
+        if form.form_id in pet.unlocked_form_ids:
+            self.set_active_form(pet_id, form.form_id)
+            return True
+        if form.kind == "mega":
+            if self.inventory.mega_stones <= 0:
+                return False
+            self.inventory.mega_stones -= 1
+        else:
+            if self.inventory.max_soups <= 0:
+                return False
+            self.inventory.max_soups -= 1
+
+        pet.unlocked_form_ids.append(form.form_id)
+        pet.active_form_id = form.form_id
+        icon = "💎" if form.kind == "mega" else "🌋"
+        self.push_event(f"{icon} {form.name_ko} 해금!")
+        self.save_now()
+        if self.on_pokemon_transformed:
+            self.on_pokemon_transformed(pet, form)
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self._emit_state_changed()
+        return True
+
+    def set_active_form(self, pet_id: str, form_id: Optional[str]) -> None:
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None:
+            return
+        if form_id is not None and form_id not in pet.unlocked_form_ids:
+            return
+        pet.active_form_id = form_id
+        self.save_now()
+        if form_id is not None and pet.active_special_form and self.on_pokemon_transformed:
+            self.on_pokemon_transformed(pet, pet.active_special_form)
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self._emit_state_changed()
+
+    def use_rare_candy(self, pet_id: str) -> bool:
+        if self.inventory.rare_candies <= 0:
+            return False
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None or pet.is_mastered:
+            return False
+        self.inventory.rare_candies -= 1
+        ep_jump = pet.max_growth_ep * (5.0 / 99.0)
+        pet.growth_ep = min(pet.growth_ep + ep_jump, pet.max_growth_ep)
+        self.push_event(f"🍬 {pet.display_name_ko}에게 이상한사탕 사용! (Lv.{pet.level})")
+        self._check_evolution(pet)
+        self.save_now()
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self._emit_state_changed()
+        return True
+
+    def evolve_gimmighoul_with_999_coins(self, pet_id: str) -> bool:
+        if self.coins < 999:
+            return False
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None or pet.species_id != 999:
+            return False
+        cat = PokemonCatalog.shared()
+        old_sp = cat.species(999)
+        new_sp = cat.species(1000)
+        if old_sp is None or new_sp is None:
+            return False
+        self.coins -= 999
+        pet.species_id = 1000
+        pet.active_form_id = None
+        self.discovered_species_ids.add(1000)
+        if pet.is_shiny:
+            self.discovered_shiny_ids.add(1000)
+        self.push_event("🪙999 모으령 → 타부자고 진화 달성!")
+        self.save_now()
+        if self.on_pokemon_evolved:
+            self.on_pokemon_evolved(pet, old_sp, new_sp)
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self._emit_state_changed()
+        return True
 
     def toggle_roaming(self, pet_id: str) -> None:
         target = next((p for p in self.owned if p.id == pet_id), None)
@@ -473,6 +710,12 @@ class GameStore:
             "totalTimeSeconds": self.total_time_seconds,
             "totalTokensTracked": self.total_tokens_tracked,
             "lastTickDate": self.last_tick_ts,
+            "coins": self.coins,
+            "totalCoinsEarned": self.total_coins_earned,
+            "coinRemainder": self.coin_remainder,
+            "inventory": self.inventory.to_dict(),
+            "nextEggShinyBoost": self.next_egg_shiny_boost,
+            "nextEggRareBoost": self.next_egg_rare_boost,
         }
         tmp = self.save_path.with_suffix(".json.tmp")
         try:

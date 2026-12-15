@@ -70,6 +70,64 @@ def infer_evolution_level(evo_rows, child_stage, child_has_further_evo, parent_e
 
     return lvl, False, f"{method}→Lv.{lvl}"
 
+def extract_special_forms(dex_id, name_ko, entry):
+    """Extracts canonical Mega Evolution, Primal Reversion, and Gigantamax forms from SpriteCollab."""
+    sgs = entry.get("subgroups")
+    if not isinstance(sgs, dict):
+        return []
+    forms = []
+    seen_labels = set()
+    for fid in sorted(sgs.keys()):
+        if fid == "0000":
+            continue
+        fe = sgs[fid]
+        if not isinstance(fe, dict):
+            continue
+        raw_name = (fe.get("name") or "").strip()
+        low = raw_name.lower()
+        # Skip altcolor/fan/non-canonical variants
+        if "altcolor" in low or "alt" in low or "shadow" in low or "cape" in low:
+            continue
+
+        kind = None
+        form_name_ko = None
+        if low in ("mega", "mega_x", "mega_y", "mega_z"):
+            kind = "mega"
+            suffix = raw_name.split("_")[1] if "_" in raw_name else ""
+            form_name_ko = f"메가{name_ko}" + (f" {suffix}" if suffix else "")
+        elif low == "primal" and dex_id in (382, 383):
+            kind = "mega"
+            form_name_ko = f"원시{name_ko}"
+        elif "gigantamax" in low or low == "gmax":
+            kind = "gmax"
+            form_name_ko = f"거다이맥스 {name_ko}"
+
+        if kind is None or form_name_ko in seen_labels:
+            continue
+        seen_labels.add(form_name_ko)
+
+        custom_sprite = has_valid_sprite(fe)
+        sfiles = fe.get("sprite_files")
+        if isinstance(sfiles, dict) and sfiles and not ("Walk" in sfiles or "Idle" in sfiles):
+            custom_sprite = False
+
+        sprite_path = f"{dex_id:04d}/{fid}" if custom_sprite else None
+        shiny_path = None
+        if custom_sprite:
+            sub_sg = fe.get("subgroups") or {}
+            if isinstance(sub_sg, dict) and has_valid_sprite(sub_sg.get("0001")):
+                shiny_path = f"{dex_id:04d}/{fid}/0001"
+
+        forms.append({
+            "formId": f"{kind}_{fid}",
+            "kind": kind,
+            "nameKo": form_name_ko,
+            "spritePath": sprite_path,
+            "shinyPath": shiny_path,
+            "hasCustomSprite": custom_sprite,
+        })
+    return forms
+
 def main():
     print("Fetching PMDCollab/SpriteCollab tracker.json...")
     tracker = json.loads(fetch_text(TRACKER_URL))
@@ -138,6 +196,7 @@ def main():
         sprite_meta[dex_id] = {
             "dex": f"{dex_id:04d}",
             "shinyPath": shiny_path,
+            "trackerEntry": entry,
         }
 
     # Build evolution graph restricted to valid sprite IDs
@@ -217,6 +276,8 @@ def main():
                 "method": method,
             })
 
+        special_forms = extract_special_forms(sid, name_ko, meta["trackerEntry"])
+
         catalog.append({
             "id": sid,
             "dex": meta["dex"],
@@ -231,6 +292,7 @@ def main():
             "evolvesTo": sorted(evolves_to_map.get(sid, [])),
             "evolutions": evolutions,
             "shinyPath": meta["shinyPath"],
+            "specialForms": special_forms,
         })
 
     out_path = os.path.join(
@@ -241,8 +303,13 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
 
+    mega_total = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "mega")
+    mega_custom = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "mega" and f["hasCustomSprite"])
+    gmax_total = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "gmax")
+    gmax_custom = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "gmax" and f["hasCustomSprite"])
     print(f"Wrote {len(catalog)} Pokémon to {out_path}")
     print(f"Evolution edges: {official_count} official level-based, {custom_count} special-trigger mapped")
+    print(f"Special forms: Mega={mega_total} (custom 8-way sprites: {mega_custom}), Gmax={gmax_total} (custom sprites: {gmax_custom})")
     by_id = {c["id"]: c for c in catalog}
     for sample_id in [1, 4, 10, 11, 25, 90, 92, 93, 133, 147, 148, 172, 447, 633, 634, 906]:
         if sample_id in by_id:

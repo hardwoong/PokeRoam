@@ -23,6 +23,9 @@ def run_self_test() -> int:
     assert cat.species(1) and cat.species(1).evolutions[0].level == 16
     assert cat.species(148) and cat.species(148).evolutions[0].level == 55
     assert cat.species(90) and cat.species(90).evolutions[0].level == 32
+    charizard = cat.species(6)
+    assert charizard and any(f.kind == "mega" for f in charizard.special_forms)
+    assert any(f.kind == "gmax" for f in charizard.special_forms)
 
     # Weighted roll sanity check (10k trials)
     leg_count = 0
@@ -130,6 +133,7 @@ def run_gui() -> int:
     store.on_state_changed = on_state_changed
     store.on_pokemon_hatched = overlay.celebrate_hatch
     store.on_pokemon_evolved = overlay.celebrate_evolution
+    store.on_pokemon_transformed = overlay.celebrate_transform
     store.on_tokens_gained = overlay.celebrate_tokens
     store.on_overlay_config_changed = lambda: (overlay.sync_actors(), tray.update_tooltip())
 

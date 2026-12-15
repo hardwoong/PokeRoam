@@ -12,13 +12,17 @@ private enum PetBehaviorState {
 private final class RoamingActor {
     let petId: UUID
     var speciesId: Int
+    var activeFormId: String?
+    var activeForm: PokemonSpecialForm?
     let isShiny: Bool
     var species: PokemonSpecies
     var spriteSet: PokemonSpriteSet?
 
     let rootLayer: CALayer
+    let auraLayer: CALayer
     let shadowLayer: CALayer
     let spriteLayer: CALayer
+    let cloudLayers: [CALayer]
     let bubbleLayer: CATextLayer
     let nameLayer: CATextLayer
 
@@ -37,6 +41,8 @@ private final class RoamingActor {
     init(pet: OwnedPokemon, species: PokemonSpecies, initialPosition: CGPoint) {
         self.petId = pet.id
         self.speciesId = pet.speciesId
+        self.activeFormId = pet.activeFormId
+        self.activeForm = pet.activeSpecialForm
         self.isShiny = pet.isShiny
         self.species = species
         self.position = initialPosition
@@ -44,6 +50,10 @@ private final class RoamingActor {
 
         let root = CALayer()
         root.actions = Self.disabledActions
+
+        let aura = CALayer()
+        aura.isHidden = true
+        aura.actions = Self.disabledActions
 
         let shadow = CALayer()
         shadow.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
@@ -54,6 +64,18 @@ private final class RoamingActor {
         sprite.minificationFilter = .nearest
         sprite.contentsGravity = .resizeAspect
         sprite.actions = Self.disabledActions
+
+        // 3 crimson Dynamax clouds orbiting above Gigantamax Pokémon
+        var clouds: [CALayer] = []
+        for _ in 0..<3 {
+            let c = CALayer()
+            c.backgroundColor = NSColor(red: 0.94, green: 0.16, blue: 0.34, alpha: 0.85).cgColor
+            c.borderColor = NSColor(red: 1.0, green: 0.55, blue: 0.65, alpha: 0.9).cgColor
+            c.borderWidth = 1.0
+            c.isHidden = true
+            c.actions = Self.disabledActions
+            clouds.append(c)
+        }
 
         let bubble = CATextLayer()
         bubble.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
@@ -77,14 +99,20 @@ private final class RoamingActor {
         nameTag.isHidden = true
         nameTag.actions = Self.disabledActions
 
+        root.addSublayer(aura)
         root.addSublayer(shadow)
         root.addSublayer(sprite)
+        for c in clouds {
+            root.addSublayer(c)
+        }
         root.addSublayer(bubble)
         root.addSublayer(nameTag)
 
         self.rootLayer = root
+        self.auraLayer = aura
         self.shadowLayer = shadow
         self.spriteLayer = sprite
+        self.cloudLayers = clouds
         self.bubbleLayer = bubble
         self.nameLayer = nameTag
     }
@@ -225,10 +253,12 @@ final class RoamingOverlayController {
             guard let species = PokemonCatalog.shared.species(id: pet.speciesId) else { continue }
 
             if let existing = actors[pet.id] {
-                if existing.speciesId != pet.speciesId {
-                    // Evolved! Reload sprite set
+                if existing.speciesId != pet.speciesId || existing.activeFormId != pet.activeFormId {
+                    // Evolved or transformed! Reload sprite set
                     existing.speciesId = pet.speciesId
                     existing.species = species
+                    existing.activeFormId = pet.activeFormId
+                    existing.activeForm = pet.activeSpecialForm
                     existing.spriteSet = nil
                     loadSprites(for: existing)
                 }
@@ -266,6 +296,16 @@ final class RoamingOverlayController {
         actor.behavior = .hopping(until: now + 3.5)
         actor.currentAction = .hop
         actor.showBubble("✨ \(newSpecies.nameKo)(으)로 진화!", duration: 5.0, now: now)
+    }
+
+    func celebrateTransform(pet: OwnedPokemon, form: PokemonSpecialForm) {
+        syncActorsWithStore()
+        let now = CACurrentMediaTime()
+        guard let actor = actors[pet.id] else { return }
+        actor.behavior = .hopping(until: now + 3.2)
+        actor.currentAction = .hop
+        let icon = form.kind == .mega ? "💎" : "🌋"
+        actor.showBubble("\(icon) \(form.nameKo)!", duration: 4.5, now: now)
     }
 
     func celebrateTokens(delta: Int64) {
@@ -434,11 +474,15 @@ final class RoamingOverlayController {
     private func loadSprites(for actor: RoamingActor) {
         let species = actor.species
         let isShiny = actor.isShiny
+        let form = actor.activeForm
+        let formId = actor.activeFormId
         let petId = actor.petId
         Task {
-            let set = await SpriteManager.shared.spriteSet(species: species, isShiny: isShiny)
+            let set = await SpriteManager.shared.spriteSet(species: species, isShiny: isShiny, specialForm: form)
             await MainActor.run {
-                guard let current = self.actors[petId], current.speciesId == species.id else { return }
+                guard let current = self.actors[petId],
+                      current.speciesId == species.id,
+                      current.activeFormId == formId else { return }
                 current.spriteSet = set
                 current.frameIndex = 0
                 current.frameElapsed = 0
@@ -501,10 +545,18 @@ final class RoamingOverlayController {
             let distMouse = hypot(dxMouse, dyMouse)
 
             // Hover name label
-            if settings.showNameLabelsOnHover && (isDragged || distMouse < 42) {
-                let petLevel = GameStore.shared.state.owned.first(where: { $0.id == actor.petId })?.level ?? 1
+            if settings.showNameLabelsOnHover && (isDragged || distMouse < 46) {
+                let pet = GameStore.shared.state.owned.first(where: { $0.id == actor.petId })
+                let petLevel = pet?.level ?? 1
                 let shinyMark = actor.isShiny ? "✨ " : ""
-                let labelText = "\(shinyMark)\(actor.species.nameKo) Lv.\(petLevel)"
+                let formPrefix: String
+                if let f = actor.activeForm {
+                    formPrefix = f.kind == .mega ? "💎 " : "🌋 "
+                } else {
+                    formPrefix = ""
+                }
+                let displayName = actor.activeForm?.nameKo ?? actor.species.nameKo
+                let labelText = "\(formPrefix)\(shinyMark)\(displayName) Lv.\(petLevel)"
                 actor.nameLayer.string = labelText
                 let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
                 let sz = (labelText as NSString).size(withAttributes: attr)
@@ -584,8 +636,18 @@ final class RoamingOverlayController {
                     actor.frameIndex = (actor.frameIndex + 1) % max(clip.frameCount, 1)
                 }
 
-                let w = CGFloat(clip.frameWidth) * scale
-                let h = CGFloat(clip.frameHeight) * scale
+                let formScaleBoost: CGFloat
+                if let form = actor.activeForm {
+                    if form.kind == .gmax {
+                        formScaleBoost = form.hasCustomSprite ? 1.28 : 1.55
+                    } else {
+                        formScaleBoost = form.hasCustomSprite ? 1.06 : 1.22
+                    }
+                } else {
+                    formScaleBoost = 1.0
+                }
+                let w = CGFloat(clip.frameWidth) * scale * formScaleBoost
+                let h = CGFloat(clip.frameHeight) * scale * formScaleBoost
 
                 actor.rootLayer.position = actor.position
                 actor.spriteLayer.bounds = CGRect(x: 0, y: 0, width: w, height: h)
@@ -602,6 +664,45 @@ final class RoamingOverlayController {
                 }
                 if let frameImg = clip.frame(direction: actor.direction, index: actor.frameIndex) {
                     actor.spriteLayer.contents = frameImg
+                }
+
+                // Special form aura + Dynamax clouds
+                if let form = actor.activeForm {
+                    let pulse = CGFloat(0.88 + 0.12 * sin(now * 4.2))
+                    let auraR = max(w, h) * 0.78 * pulse
+                    actor.auraLayer.bounds = CGRect(x: 0, y: 0, width: auraR, height: auraR)
+                    actor.auraLayer.cornerRadius = auraR * 0.5
+                    actor.auraLayer.position = CGPoint(x: 0, y: isDragged ? 12 : 0)
+                    actor.auraLayer.isHidden = false
+                    if form.kind == .gmax {
+                        actor.auraLayer.backgroundColor = NSColor(red: 0.92, green: 0.12, blue: 0.32, alpha: 0.24).cgColor
+                        actor.auraLayer.borderColor = NSColor(red: 1.0, green: 0.35, blue: 0.52, alpha: 0.55).cgColor
+                        actor.auraLayer.borderWidth = 2.0
+                        // 3 orbiting crimson Dynamax clouds
+                        for (ci, cloud) in actor.cloudLayers.enumerated() {
+                            let phase = now * 2.2 + Double(ci) * (2.0 * .pi / 3.0)
+                            let cx = CGFloat(cos(phase)) * (w * 0.34)
+                            let cy = h * 0.48 + CGFloat(sin(phase)) * 5.0 + (isDragged ? 12 : 0)
+                            let cw: CGFloat = 14
+                            let ch: CGFloat = 6
+                            cloud.bounds = CGRect(x: 0, y: 0, width: cw, height: ch)
+                            cloud.cornerRadius = ch * 0.5
+                            cloud.position = CGPoint(x: cx, y: cy)
+                            cloud.isHidden = false
+                        }
+                    } else {
+                        // Mega Evolution iridescent cyan-violet aura
+                        let hue = CGFloat((now * 0.18).truncatingRemainder(dividingBy: 1.0))
+                        let megaColor = NSColor(hue: hue, saturation: 0.65, brightness: 1.0, alpha: 0.20)
+                        let megaBorder = NSColor(hue: hue, saturation: 0.75, brightness: 1.0, alpha: 0.50)
+                        actor.auraLayer.backgroundColor = megaColor.cgColor
+                        actor.auraLayer.borderColor = megaBorder.cgColor
+                        actor.auraLayer.borderWidth = 1.5
+                        for cloud in actor.cloudLayers { cloud.isHidden = true }
+                    }
+                } else {
+                    actor.auraLayer.isHidden = true
+                    for cloud in actor.cloudLayers { cloud.isHidden = true }
                 }
 
                 let shadowScale: CGFloat = isDragged ? 0.72 : 1.0

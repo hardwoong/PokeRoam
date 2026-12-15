@@ -29,6 +29,9 @@ final class PokeRoamMain {
         precondition(catalog.species(id: 1)?.evolutions.first?.level == 16, "Bulbasaur Lv.16 mismatch")
         precondition(catalog.species(id: 148)?.evolutions.first?.level == 55, "Dragonair Lv.55 mismatch")
         precondition(catalog.species(id: 90)?.evolutions.first?.level == 32, "Shellder Lv.32 mismatch")
+        let charizard = catalog.species(id: 6)
+        precondition(charizard?.megaForms.isEmpty == false, "Charizard mega form missing")
+        precondition(charizard?.gmaxForms.isEmpty == false, "Charizard gmax form missing")
 
         // Verify weighted distribution across 10,000 simulated hatches
         var legendaryCount = 0
@@ -90,6 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.onPokemonEvolved = { pet, oldSp, newSp in
             RoamingOverlayController.shared.celebrateEvolution(pet: pet, oldSpecies: oldSp, newSpecies: newSp)
+        }
+        store.onPokemonTransformed = { pet, form in
+            RoamingOverlayController.shared.celebrateTransform(pet: pet, form: form)
         }
         store.onTokensGained = { delta in
             RoamingOverlayController.shared.celebrateTokens(delta: delta)

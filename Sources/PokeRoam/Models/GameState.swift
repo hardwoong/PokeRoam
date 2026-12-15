@@ -1,5 +1,61 @@
 import Foundation
 
+struct ItemInventory: Codable, Equatable {
+    var megaStones: Int = 0
+    var maxSoups: Int = 0
+    var rareCandies: Int = 0
+}
+
+enum ShopItem: String, CaseIterable, Identifiable {
+    case megaStone
+    case maxSoup
+    case rareCandy
+    case shinyCharm
+    case rareEggCharm
+
+    var id: String { rawValue }
+
+    var nameKo: String {
+        switch self {
+        case .megaStone: return "메가스톤"
+        case .maxSoup: return "다이수프"
+        case .rareCandy: return "이상한사탕"
+        case .shinyCharm: return "빛나는 부적"
+        case .rareEggCharm: return "레어 알 부스터"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .megaStone: return "💎"
+        case .maxSoup: return "🍲"
+        case .rareCandy: return "🍬"
+        case .shinyCharm: return "✨"
+        case .rareEggCharm: return "🥚"
+        }
+    }
+
+    var descriptionKo: String {
+        switch self {
+        case .megaStone: return "메가진화 가능한 포켓몬의 메가 폼을 영구 해금 (자유 전환)"
+        case .maxSoup: return "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금"
+        case .rareCandy: return "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급"
+        case .shinyCharm: return "다음 알 1개의 이로치 확률을 16배(1/16)로 상승"
+        case .rareEggCharm: return "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)"
+        }
+    }
+
+    var price: Int {
+        switch self {
+        case .megaStone: return 350
+        case .maxSoup: return 400
+        case .rareCandy: return 120
+        case .shinyCharm: return 500
+        case .rareEggCharm: return 300
+        }
+    }
+}
+
 struct OwnedPokemon: Codable, Identifiable, Equatable {
     let id: UUID
     var speciesId: Int
@@ -7,6 +63,55 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
     let hatchedAt: Date
     var growthEP: Double
     var isRoaming: Bool
+    var unlockedFormIds: [String] = []
+    var activeFormId: String? = nil
+
+    init(
+        id: UUID,
+        speciesId: Int,
+        isShiny: Bool,
+        hatchedAt: Date,
+        growthEP: Double,
+        isRoaming: Bool,
+        unlockedFormIds: [String] = [],
+        activeFormId: String? = nil
+    ) {
+        self.id = id
+        self.speciesId = speciesId
+        self.isShiny = isShiny
+        self.hatchedAt = hatchedAt
+        self.growthEP = growthEP
+        self.isRoaming = isRoaming
+        self.unlockedFormIds = unlockedFormIds
+        self.activeFormId = activeFormId
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        speciesId = try c.decode(Int.self, forKey: .speciesId)
+        isShiny = try c.decodeIfPresent(Bool.self, forKey: .isShiny) ?? false
+        hatchedAt = try c.decodeIfPresent(Date.self, forKey: .hatchedAt) ?? Date()
+        growthEP = try c.decodeIfPresent(Double.self, forKey: .growthEP) ?? 0
+        isRoaming = try c.decodeIfPresent(Bool.self, forKey: .isRoaming) ?? true
+        unlockedFormIds = try c.decodeIfPresent([String].self, forKey: .unlockedFormIds) ?? []
+        activeFormId = try c.decodeIfPresent(String.self, forKey: .activeFormId)
+    }
+
+    var activeSpecialForm: PokemonSpecialForm? {
+        guard let activeFormId,
+              let sp = PokemonCatalog.shared.species(id: speciesId) else {
+            return nil
+        }
+        return sp.specialForm(id: activeFormId)
+    }
+
+    var displayNameKo: String {
+        if let form = activeSpecialForm {
+            return form.nameKo
+        }
+        return PokemonCatalog.shared.species(id: speciesId)?.nameKo ?? "포켓몬"
+    }
 
     var maxGrowthEP: Double {
         PokemonCatalog.shared.lineMaxGrowthEP(for: speciesId)
@@ -101,6 +206,35 @@ struct PersistedState: Codable {
     var totalTimeSeconds: Double = 0
     var totalTokensTracked: Int64 = 0
     var lastTickDate: Date = Date()
+    // Gimmighoul Coin (모으령의 코인) economy
+    var coins: Int = 0
+    var totalCoinsEarned: Int = 0
+    var coinRemainder: Double = 0
+    var inventory: ItemInventory = ItemInventory()
+    var nextEggShinyBoost: Bool = false
+    var nextEggRareBoost: Bool = false
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        owned = try c.decodeIfPresent([OwnedPokemon].self, forKey: .owned) ?? []
+        discoveredSpeciesIds = try c.decodeIfPresent(Set<Int>.self, forKey: .discoveredSpeciesIds) ?? []
+        discoveredShinyIds = try c.decodeIfPresent(Set<Int>.self, forKey: .discoveredShinyIds) ?? []
+        egg = try c.decodeIfPresent(EggState.self, forKey: .egg) ?? .fresh()
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+        tokenBaseline = try c.decodeIfPresent(TokenBaseline.self, forKey: .tokenBaseline) ?? TokenBaseline()
+        totalTimeSeconds = try c.decodeIfPresent(Double.self, forKey: .totalTimeSeconds) ?? 0
+        totalTokensTracked = try c.decodeIfPresent(Int64.self, forKey: .totalTokensTracked) ?? 0
+        lastTickDate = try c.decodeIfPresent(Date.self, forKey: .lastTickDate) ?? Date()
+        coins = try c.decodeIfPresent(Int.self, forKey: .coins) ?? 0
+        totalCoinsEarned = try c.decodeIfPresent(Int.self, forKey: .totalCoinsEarned) ?? 0
+        coinRemainder = try c.decodeIfPresent(Double.self, forKey: .coinRemainder) ?? 0
+        inventory = try c.decodeIfPresent(ItemInventory.self, forKey: .inventory) ?? ItemInventory()
+        nextEggShinyBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggShinyBoost) ?? false
+        nextEggRareBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggRareBoost) ?? false
+    }
 }
 
 /// Heavy long-term pacing tuned so:
@@ -111,6 +245,11 @@ enum ProgressionConfig {
     static let eggTargetEP: Double = 100_000.0
     static let epPerHour: Double = 1_200.0
     static let epPerMillionTokens: Double = 450.0
+    static let coinsPerHour: Double = 1.0
+    static let coinsPerMillionTokens: Double = 1.0
+    static let hatchCoinBonus: Int = 25
+    static let shinyHatchCoinBonus: Int = 100
+    static let evolutionCoinBonus: Int = 40
     /// Offline catch-up cap per wake/relaunch so leaving Mac off for a month doesn't dump 20 eggs at once
     static let maxOfflineCatchupHours: Double = 16.0
 }
@@ -134,6 +273,7 @@ final class GameStore: ObservableObject {
     /// Callbacks for overlay animations
     var onPokemonHatched: ((OwnedPokemon, PokemonSpecies) -> Void)?
     var onPokemonEvolved: ((OwnedPokemon, PokemonSpecies, PokemonSpecies) -> Void)?
+    var onPokemonTransformed: ((OwnedPokemon, PokemonSpecialForm) -> Void)?
     var onTokensGained: ((Int64) -> Void)?
     var onOverlayConfigChanged: (() -> Void)?
 
@@ -148,7 +288,16 @@ final class GameStore: ObservableObject {
 
         if let data = try? Data(contentsOf: saveURL),
            let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) {
-            self.state = decoded
+            var migrated = decoded
+            // One-time retroactive coin credit for tokens already tracked before the Coin update
+            if migrated.totalCoinsEarned == 0 && migrated.totalTokensTracked > 0 {
+                let retro = Int(Double(migrated.totalTokensTracked) / 1_000_000.0 * ProgressionConfig.coinsPerMillionTokens)
+                if retro > 0 {
+                    migrated.coins += retro
+                    migrated.totalCoinsEarned += retro
+                }
+            }
+            self.state = migrated
         } else {
             var initial = PersistedState()
             // Welcome starter hatch so the desktop immediately has 1 adorable companion on first launch!
@@ -192,6 +341,7 @@ final class GameStore: ObservableObject {
 
         let hours = cappedSeconds / 3600.0
         let ep = hours * ProgressionConfig.epPerHour * state.settings.paceMultiplier
+        earnCoins(hours * ProgressionConfig.coinsPerHour * state.settings.paceMultiplier)
         guard ep > 0 else { return }
 
         addProgressEP(timeEP: ep, tokenEP: 0)
@@ -240,8 +390,21 @@ final class GameStore: ObservableObject {
         state.totalTokensTracked += totalDelta
 
         let tokenEP = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
+        let tokenCoins = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.coinsPerMillionTokens
+        earnCoins(tokenCoins)
         addProgressEP(timeEP: 0, tokenEP: tokenEP)
         onTokensGained?(totalDelta)
+    }
+
+    private func earnCoins(_ amount: Double) {
+        guard amount > 0 else { return }
+        state.coinRemainder += amount
+        let whole = Int(state.coinRemainder.rounded(.down))
+        if whole > 0 {
+            state.coinRemainder -= Double(whole)
+            state.coins += whole
+            state.totalCoinsEarned += whole
+        }
     }
 
     private func addProgressEP(timeEP: Double, tokenEP: Double) {
@@ -277,7 +440,12 @@ final class GameStore: ObservableObject {
     }
 
     private func hatchEgg(overflowEP: Double) {
-        let roll = PokemonCatalog.shared.rollRandomHatch()
+        let shinyOdds = state.nextEggShinyBoost ? 16 : 256
+        let rareBoost = state.nextEggRareBoost
+        state.nextEggShinyBoost = false
+        state.nextEggRareBoost = false
+
+        let roll = PokemonCatalog.shared.rollRandomHatch(shinyOdds: shinyOdds, rareBoost: rareBoost)
         let shouldRoam = roamingPokemon.count < state.settings.maxRoamingCount
 
         let pet = OwnedPokemon(
@@ -294,13 +462,16 @@ final class GameStore: ObservableObject {
             state.discoveredShinyIds.insert(roll.species.id)
         }
 
+        let bonus = roll.isShiny ? ProgressionConfig.shinyHatchCoinBonus : ProgressionConfig.hatchCoinBonus
+        earnCoins(Double(bonus))
+
         var nextEgg = EggState.fresh()
         nextEgg.currentEP = overflowEP
         state.egg = nextEgg
 
         let shinyTag = roll.isShiny ? " ✨이로치" : ""
         let rarityTag = roll.species.rarity == .legendary ? " 🌟전설/환상!" : ""
-        pushEvent("알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag)")
+        pushEvent("알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag) (+🪙\(bonus))")
         onPokemonHatched?(pet, roll.species)
         onOverlayConfigChanged?()
         saveNow()
@@ -319,17 +490,127 @@ final class GameStore: ObservableObject {
             }
 
             state.owned[idx].speciesId = newSpecies.id
+            state.owned[idx].activeFormId = nil
             state.discoveredSpeciesIds.insert(newSpecies.id)
             if pet.isShiny {
                 state.discoveredShinyIds.insert(newSpecies.id)
             }
+            earnCoins(Double(ProgressionConfig.evolutionCoinBonus))
 
-            pushEvent("✨ Lv.\(next.evo.level) \(oldSpecies.nameKo) → \(newSpecies.nameKo)(으)로 진화!")
+            pushEvent("✨ Lv.\(next.evo.level) \(oldSpecies.nameKo) → \(newSpecies.nameKo)(으)로 진화! (+🪙\(ProgressionConfig.evolutionCoinBonus))")
             onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
             onOverlayConfigChanged?()
             saveNow()
             hops += 1
         }
+    }
+
+    // MARK: - Gimmighoul Coin Shop & Special Forms
+
+    @discardableResult
+    func buyItem(_ item: ShopItem) -> Bool {
+        guard state.coins >= item.price else { return false }
+        switch item {
+        case .megaStone:
+            state.coins -= item.price
+            state.inventory.megaStones += 1
+        case .maxSoup:
+            state.coins -= item.price
+            state.inventory.maxSoups += 1
+        case .rareCandy:
+            state.coins -= item.price
+            state.inventory.rareCandies += 1
+        case .shinyCharm:
+            guard !state.nextEggShinyBoost else { return false }
+            state.coins -= item.price
+            state.nextEggShinyBoost = true
+        case .rareEggCharm:
+            guard !state.nextEggRareBoost else { return false }
+            state.coins -= item.price
+            state.nextEggRareBoost = true
+        }
+        pushEvent("🪙 \(item.nameKo) 구매! (-\(item.price))")
+        saveNow()
+        return true
+    }
+
+    @discardableResult
+    func unlockSpecialForm(petId: UUID, form: PokemonSpecialForm) -> Bool {
+        guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return false }
+        guard !state.owned[idx].unlockedFormIds.contains(form.formId) else {
+            setActiveForm(petId: petId, formId: form.formId)
+            return true
+        }
+        switch form.kind {
+        case .mega:
+            guard state.inventory.megaStones > 0 else { return false }
+            state.inventory.megaStones -= 1
+        case .gmax:
+            guard state.inventory.maxSoups > 0 else { return false }
+            state.inventory.maxSoups -= 1
+        }
+        state.owned[idx].unlockedFormIds.append(form.formId)
+        state.owned[idx].activeFormId = form.formId
+        pushEvent("\(form.kind == .mega ? "💎" : "🌋") \(form.nameKo) 해금!")
+        onPokemonTransformed?(state.owned[idx], form)
+        onOverlayConfigChanged?()
+        saveNow()
+        return true
+    }
+
+    func setActiveForm(petId: UUID, formId: String?) {
+        guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
+        if let formId {
+            guard state.owned[idx].unlockedFormIds.contains(formId) else { return }
+        }
+        state.owned[idx].activeFormId = formId
+        if formId != nil, let form = state.owned[idx].activeSpecialForm {
+            onPokemonTransformed?(state.owned[idx], form)
+        }
+        onOverlayConfigChanged?()
+        saveNow()
+    }
+
+    @discardableResult
+    func useRareCandy(on petId: UUID) -> Bool {
+        guard state.inventory.rareCandies > 0,
+              let idx = state.owned.firstIndex(where: { $0.id == petId }) else {
+            return false
+        }
+        guard !state.owned[idx].isMastered else { return false }
+        state.inventory.rareCandies -= 1
+        let epJump = state.owned[idx].maxGrowthEP * (5.0 / 99.0)
+        state.owned[idx].growthEP = min(state.owned[idx].growthEP + epJump, state.owned[idx].maxGrowthEP)
+        let name = state.owned[idx].displayNameKo
+        pushEvent("🍬 \(name)에게 이상한사탕 사용! (Lv.\(state.owned[idx].level))")
+        checkEvolution(at: idx)
+        onOverlayConfigChanged?()
+        saveNow()
+        return true
+    }
+
+    /// Canon Easter Egg: evolve Gimmighoul (#999) into Gholdengo (#1000) with 999 Gimmighoul Coins!
+    @discardableResult
+    func evolveGimmighoulWith999Coins(petId: UUID) -> Bool {
+        guard state.coins >= 999,
+              let idx = state.owned.firstIndex(where: { $0.id == petId }),
+              state.owned[idx].speciesId == 999,
+              let oldSp = PokemonCatalog.shared.species(id: 999),
+              let newSp = PokemonCatalog.shared.species(id: 1000) else {
+            return false
+        }
+        state.coins -= 999
+        state.owned[idx].speciesId = 1000
+        state.owned[idx].activeFormId = nil
+        state.discoveredSpeciesIds.insert(1000)
+        if state.owned[idx].isShiny {
+            state.discoveredShinyIds.insert(1000)
+        }
+        pushEvent("🪙999 모으령 → 타부자고 진화 달성!")
+        onPokemonEvolved?(state.owned[idx], oldSp, newSp)
+        onOverlayConfigChanged?()
+        saveNow()
+        return true
     }
 
     func toggleRoaming(for petId: UUID) {
