@@ -283,6 +283,11 @@ class QtSpriteManager:
         if item_key in self._item_memory:
             callback(self._item_memory[item_key])
             return
+        if item_key == "gimmighoul-coin":
+            pm = self._build_gimmighoul_coin_pixmap()
+            self._item_memory[item_key] = pm
+            callback(pm)
+            return
         if item_key in self._item_pending:
             self._item_pending[item_key].append(callback)
             return
@@ -412,3 +417,52 @@ class QtSpriteManager:
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
+
+    @staticmethod
+    def _build_gimmighoul_coin_pixmap():
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QImage, QPixmap
+
+        grid = [
+            "........kkkkkkkk........",
+            ".....kkkhhyyyyyggkk.....",
+            "....khyyybybybyyggdk....",
+            "...khyybbbbbbbbbbggdk...",
+            "..khyybggggggggggbddgk..",
+            ".khyybggggbbbbggggbddgk.",
+            ".kyybgggbbggggbbgggbddk.",
+            "khybgggbggggggggbgggbddk",
+            "kyybgbggbbbbbbbbggbgbddk",
+            "kyybbbbyybyyybyybbbbdddk",
+            "kyybbyhhybhhhybyhybbdddk",
+            "kyybbyhyybhhhybyyybbdddk",
+            "kyybbyyyybyyyybyyybbdddk",
+            "kyybbbbyybyyybyybbbbdddk",
+            "kgybgbggbbbbbbbbggbgbddk",
+            "kgybgggbggggggggbgggbddk",
+            ".kgybgggbbggggbbgggbddk.",
+            ".kggybggggbbbbggggbddgk.",
+            "..kggybggggggggggbddgk..",
+            "...kggdbbbbbbbbbbddgk...",
+            "....kggdbdbdbdddddgk....",
+            ".....kkkddddddddkkk.....",
+            "........kkkkkkkk........",
+            "........................",
+        ]
+        pal = {
+            ".": (0, 0, 0, 0),
+            "k": (58, 38, 22, 255),
+            "b": (136, 94, 24, 255),
+            "d": (188, 138, 22, 255),
+            "g": (236, 194, 44, 255),
+            "y": (252, 228, 88, 255),
+            "h": (255, 250, 190, 255),
+        }
+        img = QImage(24, 24, QImage.Format.Format_RGBA8888)
+        img.fill(Qt.GlobalColor.transparent)
+        for y, row in enumerate(grid):
+            for x, ch in enumerate(row):
+                r, g, b, a = pal[ch]
+                if a:
+                    img.setPixelColor(x, y, QColor(r, g, b, a))
+        return QPixmap.fromImage(img)

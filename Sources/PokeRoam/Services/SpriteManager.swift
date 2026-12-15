@@ -235,6 +235,10 @@ actor SpriteManager {
         if let cached = itemMemoryCache[kind] {
             return cached
         }
+        if kind == .gimmighoulCoin, let coinImg = Self.makeGimmighoulCoinImage() {
+            itemMemoryCache[kind] = coinImg
+            return coinImg
+        }
         let local = itemCacheDir.appendingPathComponent("\(kind.rawValue).png")
         let fm = FileManager.default
         var imgData: Data?
@@ -259,6 +263,75 @@ actor SpriteManager {
         let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         itemMemoryCache[kind] = nsImg
         return nsImg
+    }
+
+    /// Hand-crafted 24x24 pixel-art Gimmighoul Coin (replaces PokéAPI's generic SV material bag icon).
+    private static func makeGimmighoulCoinImage() -> NSImage? {
+        let grid = [
+            "........kkkkkkkk........",
+            ".....kkkhhyyyyyggkk.....",
+            "....khyyybybybyyggdk....",
+            "...khyybbbbbbbbbbggdk...",
+            "..khyybggggggggggbddgk..",
+            ".khyybggggbbbbggggbddgk.",
+            ".kyybgggbbggggbbgggbddk.",
+            "khybgggbggggggggbgggbddk",
+            "kyybgbggbbbbbbbbggbgbddk",
+            "kyybbbbyybyyybyybbbbdddk",
+            "kyybbyhhybhhhybyhybbdddk",
+            "kyybbyhyybhhhybyyybbdddk",
+            "kyybbyyyybyyyybyyybbdddk",
+            "kyybbbbyybyyybyybbbbdddk",
+            "kgybgbggbbbbbbbbggbgbddk",
+            "kgybgggbggggggggbgggbddk",
+            ".kgybgggbbggggbbgggbddk.",
+            ".kggybggggbbbbggggbddgk.",
+            "..kggybggggggggggbddgk..",
+            "...kggdbbbbbbbbbbddgk...",
+            "....kggdbdbdbdddddgk....",
+            ".....kkkddddddddkkk.....",
+            "........kkkkkkkk........",
+            "........................",
+        ]
+        let palette: [Character: (UInt8, UInt8, UInt8, UInt8)] = [
+            ".": (0, 0, 0, 0),
+            "k": (58, 38, 22, 255),
+            "b": (136, 94, 24, 255),
+            "d": (188, 138, 22, 255),
+            "g": (236, 194, 44, 255),
+            "y": (252, 228, 88, 255),
+            "h": (255, 250, 190, 255),
+        ]
+        let w = 24, h = 24
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        for (y, row) in grid.enumerated() {
+            for (x, ch) in row.enumerated() {
+                let c = palette[ch] ?? (0, 0, 0, 0)
+                let offset = (y * w + x) * 4
+                pixels[offset] = c.0
+                pixels[offset + 1] = c.1
+                pixels[offset + 2] = c.2
+                pixels[offset + 3] = c.3
+            }
+        }
+        let data = Data(pixels)
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cg = CGImage(
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+              ) else {
+            return nil
+        }
+        return NSImage(cgImage: cg, size: NSSize(width: w, height: h))
     }
 
     private func loadOrDownload(
