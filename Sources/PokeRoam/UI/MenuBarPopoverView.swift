@@ -20,10 +20,28 @@ final class PopoverUIState: ObservableObject {
 final class ThumbnailCache: ObservableObject {
     static let shared = ThumbnailCache()
     @Published var images: [String: NSImage] = [:]
+    @Published var itemImages: [ItemSpriteKind: NSImage] = [:]
     private var loadingKeys: Set<String> = []
+    private var loadingItems: Set<ItemSpriteKind> = []
 
     func image(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) -> NSImage? {
         images[key(for: species, isShiny: isShiny, specialForm: specialForm)]
+    }
+
+    func itemImage(for kind: ItemSpriteKind) -> NSImage? {
+        itemImages[kind]
+    }
+
+    func loadItemIfNeeded(_ kind: ItemSpriteKind) {
+        guard itemImages[kind] == nil, !loadingItems.contains(kind) else { return }
+        loadingItems.insert(kind)
+        Task {
+            let img = await SpriteManager.shared.itemImage(kind: kind)
+            self.loadingItems.remove(kind)
+            if let img {
+                self.itemImages[kind] = img
+            }
+        }
     }
 
     func loadIfNeeded(species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) {
@@ -46,6 +64,31 @@ final class ThumbnailCache: ObservableObject {
     private func key(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm?) -> String {
         let ftag = (specialForm?.hasCustomSprite == true) ? (specialForm?.formId ?? "base") : "base"
         return "\(species.id)-\(ftag)-\(isShiny)"
+    }
+}
+
+struct ItemSpriteView: View {
+    let kind: ItemSpriteKind
+    var size: CGFloat = 24
+
+    @ObservedObject private var cache = ThumbnailCache.shared
+
+    var body: some View {
+        Group {
+            if let image = cache.itemImage(for: kind) {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+            } else {
+                Color.clear
+                    .frame(width: size, height: size)
+            }
+        }
+        .task(id: kind) {
+            cache.loadItemIfNeeded(kind)
+        }
     }
 }
 
@@ -146,15 +189,16 @@ struct MenuBarPopoverView: View {
             Spacer()
 
             HStack(spacing: 4) {
-                Text("🪙 \(store.state.coins)")
+                ItemSpriteView(kind: .gimmighoulCoin, size: 18)
+                Text("\(store.state.coins)")
                     .font(.caption.monospacedDigit().weight(.bold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.yellow.opacity(0.18))
-                    .foregroundStyle(.orange)
-                    .clipShape(Capsule())
-                    .help("모으령의 코인 (토큰 1M당 +1코인)")
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.yellow.opacity(0.18))
+            .foregroundStyle(.orange)
+            .clipShape(Capsule())
+            .help("모으령의 코인 (토큰 1M당 +1코인)")
 
             Button {
                 TokenTracker.shared.scanNow()
@@ -209,8 +253,9 @@ struct MenuBarPopoverView: View {
         let tokenSharePct = Int(((egg.tokenContributedEP / totalContrib) * 100.0).rounded())
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("🥚 부화 중인 알")
+            HStack(spacing: 6) {
+                ItemSpriteView(kind: .pokemonEgg, size: 22)
+                Text("부화 중인 알")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text("\(pct)%")
@@ -379,8 +424,7 @@ struct MenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         if let form = activeForm {
-                            Text(form.kind == .mega ? "💎" : "🌋")
-                                .font(.caption)
+                            ItemSpriteView(kind: form.kind == .mega ? .megaStone : .maxSoup, size: 15)
                         }
                         Text(pet.displayNameKo)
                             .font(.subheadline.weight(.semibold))
@@ -450,13 +494,16 @@ struct MenuBarPopoverView: View {
                             Button {
                                 store.useRareCandy(on: pet.id)
                             } label: {
-                                Text("🍬 사탕 +5Lv")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.blue.opacity(0.18))
-                                    .foregroundStyle(.blue)
-                                    .clipShape(Capsule())
+                                HStack(spacing: 3) {
+                                    ItemSpriteView(kind: .rareCandy, size: 14)
+                                    Text("사탕 +5Lv")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.blue.opacity(0.18))
+                                .foregroundStyle(.blue)
+                                .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -465,13 +512,16 @@ struct MenuBarPopoverView: View {
                             Button {
                                 store.evolveGimmighoulWith999Coins(petId: pet.id)
                             } label: {
-                                Text("🪙999 타부자고 진화")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.yellow.opacity(store.state.coins >= 999 ? 0.25 : 0.08))
-                                    .foregroundStyle(store.state.coins >= 999 ? .orange : .secondary)
-                                    .clipShape(Capsule())
+                                HStack(spacing: 3) {
+                                    ItemSpriteView(kind: .gimmighoulCoin, size: 14)
+                                    Text("999 타부자고 진화")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.yellow.opacity(store.state.coins >= 999 ? 0.25 : 0.08))
+                                .foregroundStyle(store.state.coins >= 999 ? .orange : .secondary)
+                                .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
                             .disabled(store.state.coins < 999)
@@ -494,7 +544,7 @@ struct MenuBarPopoverView: View {
                         ForEach(species.specialForms) { form in
                             let unlocked = pet.unlockedFormIds.contains(form.formId)
                             let isActive = pet.activeFormId == form.formId
-                            let icon = form.kind == .mega ? "💎" : "🌋"
+                            let spriteKind: ItemSpriteKind = form.kind == .mega ? .megaStone : .maxSoup
                             let hasItem = form.kind == .mega
                                 ? store.state.inventory.megaStones > 0
                                 : store.state.inventory.maxSoups > 0
@@ -508,19 +558,22 @@ struct MenuBarPopoverView: View {
                                 }
                             } label: {
                                 let label = unlocked
-                                    ? (isActive ? "\(icon) \(form.nameKo) 적용중" : "\(icon) \(form.nameKo)")
-                                    : "\(icon) \(form.nameKo) 해금"
-                                Text(label)
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        isActive
-                                            ? tint.opacity(0.32)
-                                            : (unlocked || hasItem ? tint.opacity(0.16) : Color.secondary.opacity(0.1))
-                                    )
-                                    .foregroundStyle(unlocked || hasItem ? tint : .secondary)
-                                    .clipShape(Capsule())
+                                    ? (isActive ? "\(form.nameKo) 적용중" : form.nameKo)
+                                    : "\(form.nameKo) 해금"
+                                HStack(spacing: 3) {
+                                    ItemSpriteView(kind: spriteKind, size: 14)
+                                    Text(label)
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(
+                                    isActive
+                                        ? tint.opacity(0.32)
+                                        : (unlocked || hasItem ? tint.opacity(0.16) : Color.secondary.opacity(0.1))
+                                )
+                                .foregroundStyle(unlocked || hasItem ? tint : .secondary)
+                                .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
                             .disabled(!unlocked && !hasItem)
@@ -546,8 +599,9 @@ struct MenuBarPopoverView: View {
             VStack(spacing: 10) {
                 // Coin Balance Card
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("🪙 모으령의 코인")
+                    HStack(spacing: 6) {
+                        ItemSpriteView(kind: .gimmighoulCoin, size: 24)
+                        Text("모으령의 코인")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Text("\(store.state.coins) 코인")
@@ -558,32 +612,38 @@ struct MenuBarPopoverView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
-                    HStack(spacing: 8) {
-                        invBadge("💎 메가스톤", store.state.inventory.megaStones)
-                        invBadge("🍲 다이수프", store.state.inventory.maxSoups)
-                        invBadge("🍬 이상한사탕", store.state.inventory.rareCandies)
+                    HStack(spacing: 6) {
+                        invBadge(.megaStone, "메가스톤", store.state.inventory.megaStones)
+                        invBadge(.maxSoup, "다이수프", store.state.inventory.maxSoups)
+                        invBadge(.rareCandy, "이상한사탕", store.state.inventory.rareCandies)
                     }
                     .padding(.top, 2)
 
                     if store.state.nextEggShinyBoost || store.state.nextEggRareBoost {
                         HStack(spacing: 6) {
                             if store.state.nextEggShinyBoost {
-                                Text("✨ 다음 알 이로치 16배 활성")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.yellow.opacity(0.2))
-                                    .foregroundStyle(.orange)
-                                    .clipShape(Capsule())
+                                HStack(spacing: 3) {
+                                    ItemSpriteView(kind: .shinyCharm, size: 14)
+                                    Text("다음 알 이로치 16배 활성")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.yellow.opacity(0.2))
+                                .foregroundStyle(.orange)
+                                .clipShape(Capsule())
                             }
                             if store.state.nextEggRareBoost {
-                                Text("🥚 다음 알 레어+ 부스터 활성")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.blue.opacity(0.2))
-                                    .foregroundStyle(.blue)
-                                    .clipShape(Capsule())
+                                HStack(spacing: 3) {
+                                    ItemSpriteView(kind: .pokemonEgg, size: 14)
+                                    Text("다음 알 레어+ 부스터 활성")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.2))
+                                .foregroundStyle(.blue)
+                                .clipShape(Capsule())
                             }
                         }
                     }
@@ -599,9 +659,10 @@ struct MenuBarPopoverView: View {
                     let canAfford = store.state.coins >= item.price && !alreadyActive
 
                     HStack(spacing: 10) {
-                        Text(item.icon)
-                            .font(.title2)
-                            .frame(width: 34)
+                        ItemSpriteView(kind: itemSpriteKind(for: item), size: 36)
+                            .padding(4)
+                            .background(Color.primary.opacity(0.05))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.nameKo)
@@ -617,13 +678,18 @@ struct MenuBarPopoverView: View {
                         Button {
                             store.buyItem(item)
                         } label: {
-                            Text(alreadyActive ? "적용중" : "🪙 \(item.price)")
-                                .font(.caption.monospacedDigit().weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
-                                .foregroundStyle(canAfford ? .orange : .secondary)
-                                .clipShape(Capsule())
+                            HStack(spacing: 3) {
+                                if !alreadyActive {
+                                    ItemSpriteView(kind: .gimmighoulCoin, size: 15)
+                                }
+                                Text(alreadyActive ? "적용중" : "\(item.price)")
+                            }
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                            .foregroundStyle(canAfford ? .orange : .secondary)
+                            .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(!canAfford)
@@ -643,13 +709,26 @@ struct MenuBarPopoverView: View {
         }
     }
 
-    private func invBadge(_ label: String, _ count: Int) -> some View {
-        Text("\(label) x\(count)")
-            .font(.caption2.monospacedDigit().weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(Capsule())
+    private func itemSpriteKind(for item: ShopItem) -> ItemSpriteKind {
+        switch item {
+        case .megaStone: return .megaStone
+        case .maxSoup: return .maxSoup
+        case .rareCandy: return .rareCandy
+        case .shinyCharm: return .shinyCharm
+        case .rareEggCharm: return .pokemonEgg
+        }
+    }
+
+    private func invBadge(_ kind: ItemSpriteKind, _ label: String, _ count: Int) -> some View {
+        HStack(spacing: 3) {
+            ItemSpriteView(kind: kind, size: 15)
+            Text("\(label) x\(count)")
+        }
+        .font(.caption2.monospacedDigit().weight(.medium))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.primary.opacity(0.06))
+        .clipShape(Capsule())
     }
 
     // MARK: - Pokédex Tab

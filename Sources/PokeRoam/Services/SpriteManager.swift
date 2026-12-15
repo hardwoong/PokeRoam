@@ -3,6 +3,26 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
+enum ItemSpriteKind: String, CaseIterable {
+    case gimmighoulCoin = "gimmighoul-coin"
+    case megaStone = "mega-stone"
+    case maxSoup = "max-soup"
+    case rareCandy = "rare-candy"
+    case shinyCharm = "shiny-charm"
+    case pokemonEgg = "pokemon-egg"
+
+    var remoteRelativePath: String {
+        switch self {
+        case .gimmighoulCoin: return "items/gimmighoul-coin.png"
+        case .megaStone: return "items/charizardite-x.png"
+        case .maxSoup: return "items/max-mushrooms.png"
+        case .rareCandy: return "items/rare-candy.png"
+        case .shinyCharm: return "items/shiny-charm.png"
+        case .pokemonEgg: return "pokemon/egg.png"
+        }
+    }
+}
+
 enum SpriteAction: String, CaseIterable {
     case walk = "Walk"
     case idle = "Idle"
@@ -142,16 +162,22 @@ actor SpriteManager {
     static let shared = SpriteManager()
 
     private let baseURL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
+    private let pokeAPISpriteBase = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites"
     private let cacheDir: URL
+    private let itemCacheDir: URL
     private var memoryCache: [String: PokemonSpriteSet] = [:]
+    private var itemMemoryCache: [ItemSpriteKind: NSImage] = [:]
     private var inFlight: [String: Task<PokemonSpriteSet?, Never>] = [:]
     private let session: URLSession
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = appSupport.appendingPathComponent("PokeRoam/sprites", isDirectory: true)
+        let itemDir = appSupport.appendingPathComponent("PokeRoam/items", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
         self.cacheDir = dir
+        self.itemCacheDir = itemDir
 
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
@@ -201,6 +227,36 @@ actor SpriteManager {
     ) async -> NSImage? {
         let set = await spriteSet(species: species, isShiny: isShiny, specialForm: specialForm)
         return set?.previewImage
+    }
+
+    func itemImage(kind: ItemSpriteKind) async -> NSImage? {
+        if let cached = itemMemoryCache[kind] {
+            return cached
+        }
+        let local = itemCacheDir.appendingPathComponent("\(kind.rawValue).png")
+        let fm = FileManager.default
+        var imgData: Data?
+        if fm.fileExists(atPath: local.path), let d = try? Data(contentsOf: local), !d.isEmpty {
+            imgData = d
+        } else if let url = URL(string: "\(pokeAPISpriteBase)/\(kind.remoteRelativePath)") {
+            do {
+                let (data, response) = try await session.data(from: url)
+                if let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty {
+                    try? data.write(to: local, options: .atomic)
+                    imgData = data
+                }
+            } catch {
+                return nil
+            }
+        }
+        guard let imgData,
+              let source = CGImageSourceCreateWithData(imgData as CFData, nil),
+              let cg = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        itemMemoryCache[kind] = nsImg
+        return nsImg
     }
 
     private func loadOrDownload(

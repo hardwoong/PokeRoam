@@ -92,6 +92,40 @@ def format_ep(ep: float) -> str:
     return str(int(ep))
 
 
+SHOP_ITEM_SPRITE_KEY = {
+    "megaStone": "mega-stone",
+    "maxSoup": "max-soup",
+    "rareCandy": "rare-candy",
+    "shinyCharm": "shiny-charm",
+    "rareEggCharm": "pokemon-egg",
+}
+
+
+class ItemIconLabel(QLabel):
+    def __init__(self, item_key: str, sprites: QtSpriteManager, size: int = 24) -> None:
+        super().__init__()
+        self._size = size
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cached = sprites.get_cached_item(item_key)
+        if cached:
+            self._apply(cached)
+        else:
+            sprites.load_item_async(item_key, self._on_loaded)
+
+    def _on_loaded(self, pm) -> None:
+        if pm is not None:
+            self._apply(pm)
+
+    def _apply(self, pm: QPixmap) -> None:
+        scaled = pm.scaled(
+            QSize(self._size, self._size),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
+        self.setPixmap(scaled)
+
+
 class PokemonThumbLabel(QLabel):
     def __init__(
         self,
@@ -189,13 +223,19 @@ class DashboardWindow(QWidget):
         hdr.addLayout(title_box)
         hdr.addStretch()
 
-        self._coin_lbl = QLabel("🪙 0")
-        self._coin_lbl.setToolTip("모으령의 코인 (토큰 1M당 +1코인)")
-        self._coin_lbl.setStyleSheet(
-            "background: rgba(245,158,11,0.18); color: #F59E0B; font-weight: bold; "
-            "font-size: 11px; padding: 4px 8px; border-radius: 10px;"
+        coin_box = QFrame()
+        coin_box.setToolTip("모으령의 코인 (토큰 1M당 +1코인)")
+        coin_box.setStyleSheet(
+            "background: rgba(245,158,11,0.18); border-radius: 10px;"
         )
-        hdr.addWidget(self._coin_lbl)
+        cbl = QHBoxLayout(coin_box)
+        cbl.setContentsMargins(7, 3, 8, 3)
+        cbl.setSpacing(4)
+        cbl.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=18))
+        self._coin_lbl = QLabel("0")
+        self._coin_lbl.setStyleSheet("color: #F59E0B; font-weight: bold; font-size: 11px; background: transparent;")
+        cbl.addWidget(self._coin_lbl)
+        hdr.addWidget(coin_box)
 
         refresh_btn = QPushButton("↻")
         refresh_btn.setToolTip("토큰 로그 지금 새로고침")
@@ -404,7 +444,7 @@ class DashboardWindow(QWidget):
 
     def refresh_ui(self) -> None:
         cat = PokemonCatalog.shared()
-        self._coin_lbl.setText(f"🪙 {self.store.coins}")
+        self._coin_lbl.setText(f"{self.store.coins}")
         self._sub_lbl.setText(
             f"도감 {len(self.store.discovered_species_ids)} / {len(cat.all_species)} · "
             f"바탕화면 {len(self.store.roaming_pokemon)}마리"
@@ -448,7 +488,9 @@ class DashboardWindow(QWidget):
         egg_card.setObjectName("card")
         el = QVBoxLayout(egg_card)
         top = QHBoxLayout()
-        top.addWidget(QLabel("🥚 부화 중인 알"))
+        top.setSpacing(6)
+        top.addWidget(ItemIconLabel("pokemon-egg", self.sprites, size=22))
+        top.addWidget(QLabel("부화 중인 알"))
         top.addStretch()
         p_lbl = QLabel(f"{pct}%")
         p_lbl.setStyleSheet("color: #4C9AFF; font-weight: bold;")
@@ -699,9 +741,11 @@ class DashboardWindow(QWidget):
         bal = QFrame()
         bal.setObjectName("card")
         bl = QVBoxLayout(bal)
-        bl.setSpacing(5)
+        bl.setSpacing(6)
         top = QHBoxLayout()
-        top.addWidget(QLabel("🪙 모으령의 코인"))
+        top.setSpacing(6)
+        top.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=24))
+        top.addWidget(QLabel("<b>모으령의 코인</b>"))
         top.addStretch()
         clbl = QLabel(f"{self.store.coins} 코인")
         clbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #F59E0B;")
@@ -715,20 +759,32 @@ class DashboardWindow(QWidget):
         sub.setWordWrap(True)
         bl.addWidget(sub)
 
-        inv = QLabel(
-            f"💎 메가스톤 x{self.store.inventory.mega_stones}   "
-            f"🍲 다이수프 x{self.store.inventory.max_soups}   "
-            f"🍬 이상한사탕 x{self.store.inventory.rare_candies}"
-        )
-        inv.setStyleSheet("font-size: 11px; color: #E2E8F0; padding-top: 2px;")
-        bl.addWidget(inv)
+        inv_row = QHBoxLayout()
+        inv_row.setSpacing(8)
+        for key, label, cnt in [
+            ("mega-stone", "메가스톤", self.store.inventory.mega_stones),
+            ("max-soup", "다이수프", self.store.inventory.max_soups),
+            ("rare-candy", "이상한사탕", self.store.inventory.rare_candies),
+        ]:
+            pill = QFrame()
+            pill.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
+            pl = QHBoxLayout(pill)
+            pl.setContentsMargins(6, 3, 7, 3)
+            pl.setSpacing(4)
+            pl.addWidget(ItemIconLabel(key, self.sprites, size=16))
+            lbl = QLabel(f"{label} x{cnt}")
+            lbl.setStyleSheet("font-size: 10px; background: transparent;")
+            pl.addWidget(lbl)
+            inv_row.addWidget(pill)
+        inv_row.addStretch()
+        bl.addLayout(inv_row)
 
         if self.store.next_egg_shiny_boost or self.store.next_egg_rare_boost:
             boosts = []
             if self.store.next_egg_shiny_boost:
-                boosts.append("✨ 다음 알 이로치 16배 활성")
+                boosts.append("다음 알 이로치 16배 활성")
             if self.store.next_egg_rare_boost:
-                boosts.append("🥚 다음 알 레어+ 부스터 활성")
+                boosts.append("다음 알 레어+ 부스터 활성")
             b_lbl = QLabel("  ·  ".join(boosts))
             b_lbl.setStyleSheet("font-size: 10px; color: #F59E0B; font-weight: bold;")
             bl.addWidget(b_lbl)
@@ -747,10 +803,16 @@ class DashboardWindow(QWidget):
             hl.setContentsMargins(10, 8, 10, 8)
             hl.setSpacing(10)
 
-            ic = QLabel(item.icon)
-            ic.setStyleSheet("font-size: 20px;")
-            ic.setFixedWidth(28)
-            hl.addWidget(ic)
+            icon_box = QFrame()
+            icon_box.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
+            icon_box.setFixedSize(42, 42)
+            il = QVBoxLayout(icon_box)
+            il.setContentsMargins(3, 3, 3, 3)
+            il.addWidget(
+                ItemIconLabel(SHOP_ITEM_SPRITE_KEY[item.item_id], self.sprites, size=34),
+                alignment=Qt.AlignmentFlag.AlignCenter,
+            )
+            hl.addWidget(icon_box)
 
             info = QVBoxLayout()
             info.setSpacing(2)
@@ -763,9 +825,9 @@ class DashboardWindow(QWidget):
             info.addWidget(dl)
             hl.addLayout(info, 1)
 
-            bbtn = QPushButton("적용중" if already else f"🪙 {item.price}")
+            bbtn = QPushButton("적용중" if already else f"{item.price} 코인")
             bbtn.setEnabled(can_buy)
-            bbtn.setFixedWidth(72)
+            bbtn.setFixedWidth(74)
             if can_buy:
                 bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
             iid = item.item_id
