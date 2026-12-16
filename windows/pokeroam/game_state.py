@@ -21,11 +21,11 @@ class ProgressionConfig:
     EGG_TARGET_EP: float = 100_000.0
     EP_PER_HOUR: float = 1_200.0
     EP_PER_MILLION_TOKENS: float = 450.0
-    COINS_PER_HOUR: float = 1.0
-    COINS_PER_MILLION_TOKENS: float = 1.0
-    HATCH_COIN_BONUS: int = 25
-    SHINY_HATCH_COIN_BONUS: int = 100
-    EVOLUTION_COIN_BONUS: int = 40
+    COINS_PER_HOUR: float = 0.5
+    COINS_PER_MILLION_TOKENS: float = 0.35
+    HATCH_COIN_BONUS: int = 15
+    SHINY_HATCH_COIN_BONUS: int = 60
+    EVOLUTION_COIN_BONUS: int = 25
     MAX_OFFLINE_CATCHUP_HOURS: float = 16.0
 
 
@@ -64,12 +64,12 @@ class ShopItemDef:
 
 
 SHOP_ITEMS: Tuple[ShopItemDef, ...] = (
-    ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 원하는 갈래(X/Y/Z 등) 1개 영구 해금", 350),
-    ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 400),
-    ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 120),
-    ShopItemDef("everstone", "🪨", "변함없는돌", "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)", 150),
-    ShopItemDef("shinyCharm", "✨", "빛나는 부적", "다음 알 1개의 이로치 확률을 16배(1/16)로 상승", 500),
-    ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 300),
+    ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 원하는 갈래(X/Y/Z 등) 1개 영구 해금", 700),
+    ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 800),
+    ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 250),
+    ShopItemDef("everstone", "🪨", "변함없는돌", "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)", 300),
+    ShopItemDef("shinyCharm", "✨", "빛나는 부적", "다음 알 1개의 이로치 확률을 16배(1/16)로 상승", 1200),
+    ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 500),
 )
 
 

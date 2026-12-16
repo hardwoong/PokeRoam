@@ -62,12 +62,12 @@ enum ShopItem: String, CaseIterable, Identifiable {
 
     var price: Int {
         switch self {
-        case .megaStone: return 350
-        case .maxSoup: return 400
-        case .rareCandy: return 120
-        case .everstone: return 150
-        case .shinyCharm: return 500
-        case .rareEggCharm: return 300
+        case .megaStone: return 700
+        case .maxSoup: return 800
+        case .rareCandy: return 250
+        case .everstone: return 300
+        case .shinyCharm: return 1_200
+        case .rareEggCharm: return 500
         }
     }
 }
@@ -265,11 +265,11 @@ enum ProgressionConfig {
     static let eggTargetEP: Double = 100_000.0
     static let epPerHour: Double = 1_200.0
     static let epPerMillionTokens: Double = 450.0
-    static let coinsPerHour: Double = 1.0
-    static let coinsPerMillionTokens: Double = 1.0
-    static let hatchCoinBonus: Int = 25
-    static let shinyHatchCoinBonus: Int = 100
-    static let evolutionCoinBonus: Int = 40
+    static let coinsPerHour: Double = 0.5
+    static let coinsPerMillionTokens: Double = 0.35
+    static let hatchCoinBonus: Int = 15
+    static let shinyHatchCoinBonus: Int = 60
+    static let evolutionCoinBonus: Int = 25
     /// Offline catch-up cap per wake/relaunch so leaving Mac off for a month doesn't dump 20 eggs at once
     static let maxOfflineCatchupHours: Double = 16.0
 }

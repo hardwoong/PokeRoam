@@ -231,7 +231,7 @@ class DashboardWindow(QWidget):
         hdr.addStretch()
 
         coin_box = QFrame()
-        coin_box.setToolTip("모으령의 코인 (토큰 1M당 +1코인)")
+        coin_box.setToolTip("모으령의 코인 (토큰 1M당 +0.35코인)")
         coin_box.setStyleSheet(
             "background: rgba(245,158,11,0.18); border-radius: 10px;"
         )
@@ -777,7 +777,7 @@ class DashboardWindow(QWidget):
         bl.addLayout(top)
 
         sub = QLabel(
-            f"토큰 1M당 +1 · 시간당 +1 · 부화 +25(이로치 +100) · 진화 +40 · 누적 {self.store.total_coins_earned}코인"
+            f"토큰 1M당 +0.35 · 시간당 +0.5 · 부화 +15(이로치 +60) · 진화 +25 · 누적 {self.store.total_coins_earned}코인"
         )
         sub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         sub.setWordWrap(True)

@@ -303,6 +303,7 @@ class QtSpriteManager:
 
                     img = QImage()
                     if img.loadFromData(raw, "PNG"):
+                        img = self._process_item_qimage(img, strip_white_halo=(item_key == "max-soup"))
                         pm = QPixmap.fromImage(img)
                 if pm is not None:
                     self._item_memory[item_key] = pm
@@ -417,6 +418,67 @@ class QtSpriteManager:
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
+
+    @staticmethod
+    def _process_item_qimage(img, strip_white_halo: bool):
+        from collections import deque
+        from PySide6.QtGui import QColor, QImage
+
+        img = img.convertToFormat(QImage.Format.Format_RGBA8888)
+        w, h = img.width(), img.height()
+        if w <= 2 or h <= 2:
+            return img
+
+        if strip_white_halo:
+            visited = bytearray(w * h)
+            q = deque()
+            for x in range(w):
+                for y in (0, h - 1):
+                    idx = y * w + x
+                    if not visited[idx]:
+                        visited[idx] = 1
+                        q.append((x, y))
+            for y in range(h):
+                for x in (0, w - 1):
+                    idx = y * w + x
+                    if not visited[idx]:
+                        visited[idx] = 1
+                        q.append((x, y))
+            transparent = QColor(0, 0, 0, 0)
+            while q:
+                x, y = q.popleft()
+                c = img.pixelColor(x, y)
+                removable = (c.alpha() < 40) or (c.red() >= 215 and c.green() >= 190 and c.blue() >= 195)
+                if not removable:
+                    continue
+                img.setPixelColor(x, y, transparent)
+                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if 0 <= nx < w and 0 <= ny < h:
+                        ni = ny * w + nx
+                        if not visited[ni]:
+                            visited[ni] = 1
+                            q.append((nx, ny))
+
+        min_x, min_y, max_x, max_y = w, h, -1, -1
+        for y in range(h):
+            for x in range(w):
+                if img.pixelColor(x, y).alpha() > 16:
+                    if x < min_x:
+                        min_x = x
+                    if y < min_y:
+                        min_y = y
+                    if x > max_x:
+                        max_x = x
+                    if y > max_y:
+                        max_y = y
+        if max_x >= min_x and max_y >= min_y:
+            pad = 1
+            cx = max(0, min_x - pad)
+            cy = max(0, min_y - pad)
+            cw = min(w - cx, (max_x - min_x + 1) + pad * 2)
+            ch = min(h - cy, (max_y - min_y + 1) + pad * 2)
+            return img.copy(cx, cy, cw, ch)
+        return img
 
     @staticmethod
     def _build_gimmighoul_coin_pixmap():

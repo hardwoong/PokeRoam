@@ -259,12 +259,96 @@ actor SpriteManager {
         }
         guard let imgData,
               let source = CGImageSourceCreateWithData(imgData as CFData, nil),
-              let cg = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let rawCG = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
-        let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        let processed = Self.processItemCGImage(rawCG, stripWhiteHalo: kind == .maxSoup)
+        let nsImg = NSImage(cgImage: processed, size: NSSize(width: processed.width, height: processed.height))
         itemMemoryCache[kind] = nsImg
         return nsImg
+    }
+
+    /// Strips outer 1px white sticker halo (e.g. Gen 8 max-mushrooms) and trims excess transparent padding
+    /// so all item icons (including pokemon/egg.png) appear at a balanced, uniform visual size.
+    private static func processItemCGImage(_ img: CGImage, stripWhiteHalo: Bool) -> CGImage {
+        let w = img.width
+        let h = img.height
+        guard w > 2, h > 2 else { return img }
+
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &buf,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return img
+        }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        if stripWhiteHalo {
+            var visited = [Bool](repeating: false, count: w * h)
+            var queue: [Int] = []
+            queue.reserveCapacity((w + h) * 2)
+            for x in 0..<w {
+                let top = x
+                let bot = (h - 1) * w + x
+                if !visited[top] { visited[top] = true; queue.append(top) }
+                if !visited[bot] { visited[bot] = true; queue.append(bot) }
+            }
+            for y in 0..<h {
+                let left = y * w
+                let right = y * w + (w - 1)
+                if !visited[left] { visited[left] = true; queue.append(left) }
+                if !visited[right] { visited[right] = true; queue.append(right) }
+            }
+            var head = 0
+            while head < queue.count {
+                let cur = queue[head]
+                head += 1
+                let o = cur * 4
+                let r = Int(buf[o]), g = Int(buf[o + 1]), b = Int(buf[o + 2]), a = Int(buf[o + 3])
+                let removable = (a < 40) || (r >= 215 && g >= 190 && b >= 195)
+                guard removable else { continue }
+                buf[o] = 0; buf[o + 1] = 0; buf[o + 2] = 0; buf[o + 3] = 0
+                let x = cur % w
+                let y = cur / w
+                let neighbors = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                for (nx, ny) in neighbors where nx >= 0 && nx < w && ny >= 0 && ny < h {
+                    let ni = ny * w + nx
+                    if !visited[ni] {
+                        visited[ni] = true
+                        queue.append(ni)
+                    }
+                }
+            }
+        }
+
+        // Trim transparent padding down to tight bounding box (+1px breathing room)
+        var minX = w, minY = h, maxX = -1, maxY = -1
+        for y in 0..<h {
+            for x in 0..<w {
+                if buf[(y * w + x) * 4 + 3] > 16 {
+                    if x < minX { minX = x }
+                    if y < minY { minY = y }
+                    if x > maxX { maxX = x }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+        guard maxX >= minX, maxY >= minY, let updated = ctx.makeImage() else {
+            return img
+        }
+        let pad = 1
+        let cx = max(0, minX - pad)
+        let cy = max(0, minY - pad)
+        let cw = min(w - cx, (maxX - minX + 1) + pad * 2)
+        let ch = min(h - cy, (maxY - minY + 1) + pad * 2)
+        return updated.cropping(to: CGRect(x: cx, y: cy, width: cw, height: ch)) ?? updated
     }
 
     private static func loadBundledGimmighoulCoin() -> NSImage? {

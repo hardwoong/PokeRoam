@@ -198,7 +198,7 @@ struct MenuBarPopoverView: View {
             .background(Color.yellow.opacity(0.18))
             .foregroundStyle(.orange)
             .clipShape(Capsule())
-            .help("모으령의 코인 (토큰 1M당 +1코인)")
+            .help("모으령의 코인 (토큰 1M당 +0.35코인)")
 
             Button {
                 TokenTracker.shared.scanNow()
@@ -630,7 +630,7 @@ struct MenuBarPopoverView: View {
                             .font(.title3.monospacedDigit().weight(.bold))
                             .foregroundStyle(.orange)
                     }
-                    Text("토큰 1M당 +1 · 시간당 +1 · 부화 +25(이로치 +100) · 진화 +40 · 누적 \(store.state.totalCoinsEarned)코인")
+                    Text("토큰 1M당 +0.35 · 시간당 +0.5 · 부화 +15(이로치 +60) · 진화 +25 · 누적 \(store.state.totalCoinsEarned)코인")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
