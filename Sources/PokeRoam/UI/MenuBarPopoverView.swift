@@ -32,14 +32,37 @@ final class PopoverUIState: ObservableObject {
 final class ThumbnailCache: ObservableObject {
     static let shared = ThumbnailCache()
     @Published var images: [String: NSImage] = [:]
+    @Published var animatedThumbs: [String: AnimatedThumbnail] = [:]
     @Published var itemImages: [ItemSpriteKind: NSImage] = [:]
     @Published var evoItemImages: [String: NSImage] = [:]
     private var loadingKeys: Set<String> = []
+    private var loadingAnimatedKeys: Set<String> = []
     private var loadingItems: Set<ItemSpriteKind> = []
     private var loadingEvoItems: Set<String> = []
 
     func image(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) -> NSImage? {
         images[key(for: species, isShiny: isShiny, specialForm: specialForm)]
+    }
+
+    func animatedThumb(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) -> AnimatedThumbnail? {
+        animatedThumbs[key(for: species, isShiny: isShiny, specialForm: specialForm)]
+    }
+
+    func loadAnimatedIfNeeded(species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) {
+        let k = key(for: species, isShiny: isShiny, specialForm: specialForm)
+        guard animatedThumbs[k] == nil, !loadingAnimatedKeys.contains(k) else { return }
+        loadingAnimatedKeys.insert(k)
+        Task {
+            let anim = await SpriteManager.shared.animatedThumbnail(
+                species: species,
+                isShiny: isShiny,
+                specialForm: specialForm
+            )
+            self.loadingAnimatedKeys.remove(k)
+            if let anim {
+                self.animatedThumbs[k] = anim
+            }
+        }
     }
 
     func itemImage(for kind: ItemSpriteKind) -> NSImage? {
@@ -153,12 +176,23 @@ struct PokemonThumbnailView: View {
     var specialForm: PokemonSpecialForm? = nil
     var size: CGFloat = 40
     var dimmed: Bool = false
+    var animated: Bool = false
 
     @ObservedObject private var cache = ThumbnailCache.shared
 
     var body: some View {
         ZStack {
-            if !dimmed, let image = cache.image(for: species, isShiny: isShiny, specialForm: specialForm) {
+            if !dimmed, animated, let anim = cache.animatedThumb(for: species, isShiny: isShiny, specialForm: specialForm) {
+                TimelineView(.periodic(from: .now, by: 0.08)) { context in
+                    if let frameImg = anim.frame(at: context.date.timeIntervalSinceReferenceDate) {
+                        Image(nsImage: frameImg)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: size, height: size)
+                    }
+                }
+            } else if !dimmed, let image = cache.image(for: species, isShiny: isShiny, specialForm: specialForm) {
                 Image(nsImage: image)
                     .interpolation(.none)
                     .resizable()
@@ -175,9 +209,13 @@ struct PokemonThumbnailView: View {
                     )
             }
         }
-        .task(id: "\(species.id)-\(specialForm?.formId ?? "base")-\(isShiny)-\(dimmed)") {
+        .task(id: "\(species.id)-\(specialForm?.formId ?? "base")-\(isShiny)-\(dimmed)-\(animated)") {
             if !dimmed {
-                cache.loadIfNeeded(species: species, isShiny: isShiny, specialForm: specialForm)
+                if animated {
+                    cache.loadAnimatedIfNeeded(species: species, isShiny: isShiny, specialForm: specialForm)
+                } else {
+                    cache.loadIfNeeded(species: species, isShiny: isShiny, specialForm: specialForm)
+                }
             }
         }
     }
@@ -475,7 +513,8 @@ struct MenuBarPopoverView: View {
                     species: species,
                     isShiny: pet.isShiny,
                     specialForm: activeForm,
-                    size: compact ? 38 : 44
+                    size: compact ? 42 : 46,
+                    animated: true
                 )
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -1270,7 +1309,8 @@ struct MenuBarPopoverView: View {
                                             species: sp,
                                             isShiny: rpet.isShiny,
                                             specialForm: sform,
-                                            size: 36
+                                            size: 38,
+                                            animated: true
                                         )
                                         Text("\(rpet.isShiny ? "✨" : "")\(sform?.nameKo ?? sp.nameKo)")
                                             .font(.system(size: 9.5, weight: .semibold))

@@ -88,8 +88,39 @@ class SpriteDiskCache:
     def __init__(self, cache_dir: Optional[Path] = None) -> None:
         self.cache_dir = cache_dir or (get_app_data_dir() / "sprites")
         self.item_cache_dir = get_app_data_dir() / "items"
+        self.animated_cache_dir = get_app_data_dir() / "animated"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.item_cache_dir.mkdir(parents=True, exist_ok=True)
+        self.animated_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def fetch_bw_animated_gif(self, species_id: int, is_shiny: bool) -> Optional[bytes]:
+        tag = "shiny" if is_shiny else "normal"
+        local = self.animated_cache_dir / f"{species_id}_{tag}.gif"
+        if local.is_file():
+            try:
+                data = local.read_bytes()
+                if data:
+                    return data
+            except OSError:
+                pass
+        sub = (
+            f"pokemon/versions/generation-v/black-white/animated/shiny/{species_id}.gif"
+            if is_shiny
+            else f"pokemon/versions/generation-v/black-white/animated/{species_id}.gif"
+        )
+        url = f"{POKEAPI_SPRITE_BASE}/{sub}"
+        req = urllib.request.Request(url, headers={"User-Agent": "PokeRoam-Win/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if resp.status != 200:
+                    return None
+                data = resp.read()
+                if not data:
+                    return None
+                local.write_bytes(data)
+                return data
+        except Exception:
+            return None
 
     def fetch_item_png(self, item_key: str) -> Optional[bytes]:
         rel = ITEM_SPRITE_PATHS.get(item_key)
@@ -295,6 +326,8 @@ class QtSpriteManager:
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pokeroam-sprite")
         self._invoker = invoker
         self._memory: Dict[str, PokemonSpriteSet] = {}
+        self._anim_thumb_memory: Dict[str, Tuple[List[object], List[int]]] = {}
+        self._anim_thumb_pending: Dict[str, List[Callable[[Optional[Tuple[List[object], List[int]]]], None]]] = {}
         self._item_memory: Dict[str, object] = {}
         self._item_pending: Dict[str, List[Callable[[Optional[object]], None]]] = {}
         self._pending: Dict[str, List[Callable[[Optional[PokemonSpriteSet]], None]]] = {}
@@ -388,6 +421,87 @@ class QtSpriteManager:
             use_shiny = is_shiny and (species.shiny_path is not None)
             ftag = "base"
         return f"{species.dex}-{ftag}-{'shiny' if use_shiny else 'normal'}", use_shiny, custom_form
+
+    def get_cached_animated_thumb(
+        self,
+        species: PokemonSpecies,
+        is_shiny: bool,
+        special_form: Optional[PokemonSpecialForm] = None,
+    ) -> Optional[Tuple[List[object], List[int]]]:
+        key, _, _ = self._cache_key(species, is_shiny, special_form)
+        return self._anim_thumb_memory.get(key)
+
+    def load_animated_thumb_async(
+        self,
+        species: PokemonSpecies,
+        is_shiny: bool,
+        callback: Callable[[Optional[Tuple[List[object], List[int]]]], None],
+        special_form: Optional[PokemonSpecialForm] = None,
+    ) -> None:
+        key, use_shiny, custom_form = self._cache_key(species, is_shiny, special_form)
+        if key in self._anim_thumb_memory:
+            callback(self._anim_thumb_memory[key])
+            return
+        if key in self._anim_thumb_pending:
+            self._anim_thumb_pending[key].append(callback)
+            return
+        self._anim_thumb_pending[key] = [callback]
+
+        def worker() -> None:
+            gif_bytes: Optional[bytes] = None
+            if special_form is None and species.id <= 649:
+                gif_bytes = self._disk.fetch_bw_animated_gif(species.id, is_shiny)
+            raw_res = None if gif_bytes else self._disk.fetch_species_raw(species, use_shiny, custom_form)
+
+            def on_main() -> None:
+                result: Optional[Tuple[List[object], List[int]]] = None
+                if gif_bytes:
+                    result = self._decode_gif_frames(gif_bytes)
+                if result is None and raw_res:
+                    sprite_set = self._build_qpixmaps(species.id, raw_res)
+                    if sprite_set:
+                        self._memory[key] = sprite_set
+                        clip = sprite_set.clip("Idle") or sprite_set.clip("Walk")
+                        if clip and clip.frame_count > 0:
+                            frames = []
+                            delays = []
+                            for i in range(clip.frame_count):
+                                f = clip.frame(0, i)
+                                if f is not None:
+                                    frames.append(f)
+                                    delays.append(max(int(clip.duration_seconds(i) * 1000), 50))
+                            if frames:
+                                result = (frames, delays)
+                if result is not None:
+                    self._anim_thumb_memory[key] = result
+                cbs = self._anim_thumb_pending.pop(key, [])
+                for cb in cbs:
+                    cb(result)
+
+            self._invoker(on_main)
+
+        self._executor.submit(worker)
+
+    @staticmethod
+    def _decode_gif_frames(gif_bytes: bytes) -> Optional[Tuple[List[object], List[int]]]:
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QImageReader, QPixmap
+
+        ba = QByteArray(gif_bytes)
+        buf = QBuffer(ba)
+        buf.open(QIODevice.OpenModeFlag.ReadOnly)
+        reader = QImageReader(buf, b"gif")
+        frames: List[object] = []
+        delays: List[int] = []
+        while reader.canRead():
+            img = reader.read()
+            if img.isNull():
+                break
+            frames.append(QPixmap.fromImage(img))
+            d = reader.nextImageDelay()
+            delays.append(max(d, 50) if d > 0 else 80)
+        buf.close()
+        return (frames, delays) if frames else None
 
     def get_cached(
         self,

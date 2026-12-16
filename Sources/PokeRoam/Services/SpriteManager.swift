@@ -60,6 +60,27 @@ struct ParsedAnimClip {
     }
 }
 
+struct AnimatedThumbnail {
+    let frames: [NSImage]
+    let durations: [Double]
+    let totalDuration: Double
+
+    func frame(at time: TimeInterval) -> NSImage? {
+        guard !frames.isEmpty else { return nil }
+        if frames.count == 1 || totalDuration <= 0 { return frames[0] }
+        let t = time.truncatingRemainder(dividingBy: totalDuration)
+        let pos = t < 0 ? t + totalDuration : t
+        var acc = 0.0
+        for (i, d) in durations.enumerated() {
+            acc += d
+            if pos < acc {
+                return frames[i]
+            }
+        }
+        return frames.last
+    }
+}
+
 struct PokemonSpriteSet {
     let speciesId: Int
     let isShiny: Bool
@@ -167,9 +188,11 @@ actor SpriteManager {
     private let pokeAPISpriteBase = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites"
     private let cacheDir: URL
     private let itemCacheDir: URL
+    private let animatedCacheDir: URL
     private var memoryCache: [String: PokemonSpriteSet] = [:]
     private var itemMemoryCache: [ItemSpriteKind: NSImage] = [:]
     private var evoItemMemoryCache: [String: NSImage] = [:]
+    private var animatedMemoryCache: [String: AnimatedThumbnail] = [:]
     private var inFlight: [String: Task<PokemonSpriteSet?, Never>] = [:]
     private let session: URLSession
 
@@ -177,10 +200,13 @@ actor SpriteManager {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = appSupport.appendingPathComponent("PokeRoam/sprites", isDirectory: true)
         let itemDir = appSupport.appendingPathComponent("PokeRoam/items", isDirectory: true)
+        let animDir = appSupport.appendingPathComponent("PokeRoam/animated", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: animDir, withIntermediateDirectories: true)
         self.cacheDir = dir
         self.itemCacheDir = itemDir
+        self.animatedCacheDir = animDir
 
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
@@ -230,6 +256,103 @@ actor SpriteManager {
     ) async -> NSImage? {
         let set = await spriteSet(species: species, isShiny: isShiny, specialForm: specialForm)
         return set?.previewImage
+    }
+
+    /// Loads Gen 5 (BW) animated battle GIF for Gen 1-5 base forms (matching PokeTokenBar),
+    /// and seamlessly falls back to PMDCollab multi-frame Idle/Walk sprites for Gen 6-9 & Mega/Gmax.
+    func animatedThumbnail(
+        species: PokemonSpecies,
+        isShiny: Bool,
+        specialForm: PokemonSpecialForm? = nil
+    ) async -> AnimatedThumbnail? {
+        let formTag = (specialForm?.hasCustomSprite == true) ? (specialForm?.formId ?? "base") : "base"
+        let key = "\(species.id)-\(formTag)-\(isShiny ? "shiny" : "normal")"
+        if let cached = animatedMemoryCache[key] {
+            return cached
+        }
+
+        // 1. Gen 1-5 base forms: fetch official Gen 5 Black/White animated pixel GIF
+        if specialForm == nil && species.id <= 649 {
+            if let gifAnim = await loadBWAnimatedGIF(speciesId: species.id, isShiny: isShiny) {
+                animatedMemoryCache[key] = gifAnim
+                return gifAnim
+            }
+        }
+
+        // 2. Fallback (Gen 6-9, Mega/Gmax, or offline): build animated thumbnail from PMDCollab Idle/Walk frames
+        if let set = await spriteSet(species: species, isShiny: isShiny, specialForm: specialForm),
+           let clip = set.clip(for: .idle) ?? set.clip(for: .walk),
+           clip.frameCount > 0 {
+            var imgs: [NSImage] = []
+            var durs: [Double] = []
+            for i in 0..<clip.frameCount {
+                if let cg = clip.frame(direction: 0, index: i) {
+                    imgs.append(NSImage(cgImage: cg, size: NSSize(width: clip.frameWidth, height: clip.frameHeight)))
+                    durs.append(clip.durationSeconds(at: i))
+                }
+            }
+            if !imgs.isEmpty {
+                let anim = AnimatedThumbnail(frames: imgs, durations: durs, totalDuration: durs.reduce(0, +))
+                animatedMemoryCache[key] = anim
+                return anim
+            }
+        }
+        return nil
+    }
+
+    private func loadBWAnimatedGIF(speciesId: Int, isShiny: Bool) async -> AnimatedThumbnail? {
+        let tag = isShiny ? "shiny" : "normal"
+        let local = animatedCacheDir.appendingPathComponent("\(speciesId)_\(tag).gif")
+        let fm = FileManager.default
+        var gifData: Data?
+
+        if fm.fileExists(atPath: local.path), let d = try? Data(contentsOf: local), !d.isEmpty {
+            gifData = d
+        } else {
+            let subpath = isShiny
+                ? "pokemon/versions/generation-v/black-white/animated/shiny/\(speciesId).gif"
+                : "pokemon/versions/generation-v/black-white/animated/\(speciesId).gif"
+            if let url = URL(string: "\(pokeAPISpriteBase)/\(subpath)") {
+                do {
+                    let (data, response) = try await session.data(from: url)
+                    if let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty {
+                        try? data.write(to: local, options: .atomic)
+                        gifData = data
+                    }
+                } catch {
+                    gifData = nil
+                }
+            }
+        }
+
+        guard let gifData,
+              let source = CGImageSourceCreateWithData(gifData as CFData, nil) else {
+            return nil
+        }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+
+        var imgs: [NSImage] = []
+        var durs: [Double] = []
+        imgs.reserveCapacity(count)
+        durs.reserveCapacity(count)
+
+        for i in 0..<count {
+            guard let cg = CGImageSourceCreateImageAtIndex(source, i, nil) else { continue }
+            var delay = 0.08
+            if let props = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any],
+               let gifDict = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
+                if let unclamped = gifDict[kCGImagePropertyGIFUnclampedDelayTime] as? Double, unclamped > 0 {
+                    delay = unclamped
+                } else if let clamped = gifDict[kCGImagePropertyGIFDelayTime] as? Double, clamped > 0 {
+                    delay = clamped
+                }
+            }
+            imgs.append(NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+            durs.append(max(delay, 0.05))
+        }
+        guard !imgs.isEmpty else { return nil }
+        return AnimatedThumbnail(frames: imgs, durations: durs, totalDuration: durs.reduce(0, +))
     }
 
     func itemImage(kind: ItemSpriteKind) async -> NSImage? {

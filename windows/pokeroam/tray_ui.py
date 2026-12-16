@@ -5,7 +5,7 @@ import datetime
 import webbrowser
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -179,12 +179,17 @@ class PokemonThumbLabel(QLabel):
         size: int = 40,
         dimmed: bool = False,
         special_form: Optional[PokemonSpecialForm] = None,
+        animated: bool = False,
     ) -> None:
         super().__init__()
         self.species = species
         self.is_shiny = is_shiny
         self.dimmed = dimmed
         self._size = size
+        self._anim_frames: List[QPixmap] = []
+        self._anim_delays: List[int] = []
+        self._anim_idx = 0
+        self._anim_timer: Optional[QTimer] = None
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setStyleSheet(
@@ -195,15 +200,55 @@ class PokemonThumbLabel(QLabel):
             return
 
         self.setText("…")
-        cached = sprites.get_cached(species, is_shiny, special_form=special_form)
-        if cached and cached.preview_pixmap:
-            self._apply_pixmap(cached.preview_pixmap)
+        if animated:
+            cached_anim = sprites.get_cached_animated_thumb(species, is_shiny, special_form=special_form)
+            if cached_anim:
+                self._on_anim_loaded(cached_anim)
+            else:
+                sprites.load_animated_thumb_async(
+                    species, is_shiny, self._on_anim_loaded, special_form=special_form
+                )
         else:
-            sprites.load_async(species, is_shiny, self._on_loaded, special_form=special_form)
+            cached = sprites.get_cached(species, is_shiny, special_form=special_form)
+            if cached and cached.preview_pixmap:
+                self._apply_pixmap(cached.preview_pixmap)
+            else:
+                sprites.load_async(species, is_shiny, self._on_loaded, special_form=special_form)
 
     def _on_loaded(self, sprite_set: Optional[PokemonSpriteSet]) -> None:
         if sprite_set and sprite_set.preview_pixmap:
             self._apply_pixmap(sprite_set.preview_pixmap)
+
+    def _on_anim_loaded(self, data) -> None:
+        if not data:
+            return
+        frames, delays = data
+        if not frames:
+            return
+        self._anim_frames = [
+            pm.scaled(
+                QSize(self._size - 4, self._size - 4),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            )
+            for pm in frames
+        ]
+        self._anim_delays = delays
+        self._anim_idx = 0
+        self.setText("")
+        self.setPixmap(self._anim_frames[0])
+        if len(self._anim_frames) > 1:
+            self._anim_timer = QTimer(self)
+            self._anim_timer.setSingleShot(True)
+            self._anim_timer.timeout.connect(self._advance_anim)
+            self._anim_timer.start(self._anim_delays[0])
+
+    def _advance_anim(self) -> None:
+        if not self._anim_frames or self._anim_timer is None:
+            return
+        self._anim_idx = (self._anim_idx + 1) % len(self._anim_frames)
+        self.setPixmap(self._anim_frames[self._anim_idx])
+        self._anim_timer.start(self._anim_delays[self._anim_idx])
 
     def _apply_pixmap(self, pm: QPixmap) -> None:
         scaled = pm.scaled(
@@ -783,7 +828,11 @@ class DashboardWindow(QWidget):
 
         hl = QHBoxLayout()
         hl.setSpacing(8)
-        hl.addWidget(PokemonThumbLabel(sp, pet.is_shiny, self.sprites, size=40, special_form=active_form))
+        hl.addWidget(
+            PokemonThumbLabel(
+                sp, pet.is_shiny, self.sprites, size=44, special_form=active_form, animated=True
+            )
+        )
 
         mid = QVBoxLayout()
         mid.setSpacing(3)
@@ -1340,7 +1389,9 @@ class DashboardWindow(QWidget):
                     cl.setSpacing(1)
                     cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     cl.addWidget(
-                        PokemonThumbLabel(sp, rpet.is_shiny, self.sprites, size=34, special_form=sform),
+                        PokemonThumbLabel(
+                            sp, rpet.is_shiny, self.sprites, size=38, special_form=sform, animated=True
+                        ),
                         alignment=Qt.AlignmentFlag.AlignCenter,
                     )
                     dname = (sform.name_ko if sform else sp.name_ko)
