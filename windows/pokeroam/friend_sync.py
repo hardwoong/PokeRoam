@@ -13,7 +13,65 @@ from urllib.parse import urlparse
 
 PROFILE_FILE_NAME = "pokeroam_profile.json"
 CLOUD_SAVE_FILE_NAME = "pokeroam_save.json"
+REMOTE_VERSION_URL = "https://raw.githubusercontent.com/hardwoong/PokeRoam/main/Sources/PokeRoam/Resources/version.json"
 _HEX_RE = re.compile(r"^[0-9a-fA-F]{20,40}$")
+
+
+@dataclass(frozen=True)
+class AppVersionInfo:
+    version: str
+    notes: str = ""
+
+
+def load_local_version() -> AppVersionInfo:
+    import sys
+
+    here = Path(__file__).resolve().parent
+    candidates: List[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "version.json")
+    candidates.extend(
+        [
+            here.parent / "version.json",
+            here.parent.parent / "Sources" / "PokeRoam" / "Resources" / "version.json",
+        ]
+    )
+    for p in candidates:
+        if p.is_file():
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                return AppVersionInfo(version=str(d.get("version", "1.5.0")), notes=str(d.get("notes", "")))
+            except Exception:
+                pass
+    return AppVersionInfo(version="1.5.0", notes="")
+
+
+def is_remote_newer(remote: str, local: str) -> bool:
+    try:
+        r_parts = [int(x) for x in remote.split(".") if x.isdigit()]
+        l_parts = [int(x) for x in local.split(".") if x.isdigit()]
+    except Exception:
+        return False
+    n = max(len(r_parts), len(l_parts))
+    for i in range(n):
+        rv = r_parts[i] if i < len(r_parts) else 0
+        lv = l_parts[i] if i < len(l_parts) else 0
+        if rv != lv:
+            return rv > lv
+    return False
+
+
+def fetch_remote_version() -> Optional[AppVersionInfo]:
+    req = urllib.request.Request(REMOTE_VERSION_URL, headers={"User-Agent": "PokeRoam-Win/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status != 200:
+                return None
+            d = json.loads(resp.read().decode("utf-8"))
+            return AppVersionInfo(version=str(d.get("version", "")), notes=str(d.get("notes", "")))
+    except Exception:
+        return None
 
 
 @dataclass

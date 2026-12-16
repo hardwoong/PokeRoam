@@ -330,11 +330,22 @@ class DashboardWindow(QWidget):
         hdr = QHBoxLayout()
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
-        t_lbl = QLabel("PokeRoam  <span style='color:#4C9AFF;font-size:10px;'>Windows</span>")
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
+        t_lbl = QLabel("PokeRoam")
         t_lbl.setStyleSheet("font-size: 15px; font-weight: bold;")
+        title_row.addWidget(t_lbl)
+        self._update_btn = QPushButton("")
+        self._update_btn.setStyleSheet(
+            "background-color: rgba(34,197,94,0.22); color: #4ADE80; font-size: 10px; font-weight: bold; padding: 2px 7px; border-radius: 8px;"
+        )
+        self._update_btn.clicked.connect(lambda: webbrowser.open("https://github.com/hardwoong/PokeRoam"))
+        self._update_btn.setVisible(False)
+        title_row.addWidget(self._update_btn)
+        title_row.addStretch()
         self._sub_lbl = QLabel("")
         self._sub_lbl.setStyleSheet("font-size: 11px; color: #9AA4B2;")
-        title_box.addWidget(t_lbl)
+        title_box.addLayout(title_row)
         title_box.addWidget(self._sub_lbl)
         hdr.addLayout(title_box)
         hdr.addStretch()
@@ -700,8 +711,18 @@ class DashboardWindow(QWidget):
         self._coin_lbl.setText(f"{self.store.coins}")
         self._sub_lbl.setText(
             f"도감 {len(self.store.discovered_species_ids)} / {len(cat.all_species)} · "
-            f"바탕화면 {len(self.store.roaming_pokemon)}마리"
+            f"바탕화면 {len(self.store.roaming_pokemon) + len(self.store.visiting_guests)}마리"
         )
+        upd = self.store.available_update
+        if upd is not None:
+            self._update_btn.setText(f"⬆️ v{upd.version} pull")
+            self._update_btn.setToolTip(
+                f"새 업데이트 있음 (현재 v{self.store.local_app_version} → v{upd.version})\n"
+                f"{upd.notes}\n클릭해서 GitHub 열기 (git pull 후 재실행)"
+            )
+            self._update_btn.setVisible(True)
+        else:
+            self._update_btn.setVisible(False)
         if self.store.settings.is_hidden_by_boss_key:
             self._boss_btn.setText("🙈 숨김 중")
             self._boss_btn.setStyleSheet("background-color: #B45309; color: white; font-weight: bold;")
@@ -818,6 +839,16 @@ class DashboardWindow(QWidget):
                 sp = PokemonCatalog.shared().species(pet.species_id)
                 if sp:
                     pl.addWidget(self._make_pet_row(pet, sp))
+
+        guests = self.store.visiting_guests
+        if guests:
+            gh = QLabel(f"🤝 놀러온 친구 포켓몬 ({len(guests)}/{self.store.max_visiting_guests})")
+            gh.setStyleSheet("font-size: 11px; color: #5EEAD4; font-weight: bold; padding-top: 4px;")
+            pl.addWidget(gh)
+            for guest in guests:
+                gsp = PokemonCatalog.shared().species(guest.pet.species_id)
+                if gsp:
+                    pl.addWidget(self._make_visiting_guest_row(guest, gsp))
         self._home_layout.addWidget(party_card)
 
         # Recent Events
@@ -935,13 +966,13 @@ class DashboardWindow(QWidget):
             )
             txt = "진화 잠금" if pet.is_holding_everstone else label
         else:
-            mastery = min(pet.growth_ep / pet.max_growth_ep, 1.0)
-            bar.setValue(int(mastery * 1000))
+            lvl_prog = pet.level_progress
+            bar.setValue(int(lvl_prog * 1000))
             bar.setStyleSheet(
                 "QProgressBar { background-color: #1A1D24; border-radius: 4px; height: 8px; }"
                 "QProgressBar::chunk { background-color: #22C55E; border-radius: 4px; }"
             )
-            txt = "MAX ★" if pet.is_mastered else f"{int(mastery * 100)}%"
+            txt = "MAX ★" if pet.level >= 100 else f"Lv.{pet.level + 1} {int(lvl_prog * 100)}%"
         prog_row.addWidget(bar)
         pl = QLabel(txt)
         pl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
@@ -1073,6 +1104,43 @@ class DashboardWindow(QWidget):
             act_row.addStretch()
             outer.addLayout(act_row)
 
+        return row
+
+    def _make_visiting_guest_row(self, guest, sp: PokemonSpecies) -> QFrame:
+        sform = sp.special_form(guest.pet.active_form_id) if guest.pet.active_form_id else None
+        row = QFrame()
+        row.setStyleSheet("background: rgba(20,184,166,0.12); border-radius: 8px;")
+        hl = QHBoxLayout(row)
+        hl.setContentsMargins(8, 6, 8, 6)
+        hl.setSpacing(8)
+        hl.addWidget(
+            PokemonThumbLabel(sp, guest.pet.is_shiny, self.sprites, size=40, special_form=sform, animated=True)
+        )
+        mid = QVBoxLayout()
+        mid.setSpacing(2)
+        g_html = ""
+        if guest.pet.gender == "male":
+            g_html = " <span style='color:#60A5FA;font-weight:bold;'>♂</span>"
+        elif guest.pet.gender == "female":
+            g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
+        shiny = " ✨" if guest.pet.is_shiny else ""
+        dname = sform.name_ko if sform else sp.name_ko
+        nl = QLabel(
+            f"<span style='color:#5EEAD4;font-size:10px;'>[{guest.friend_nickname}]</span> "
+            f"<b>{dname}</b>{g_html}{shiny}"
+        )
+        nl.setStyleSheet("font-size: 12px; background: transparent;")
+        mid.addWidget(nl)
+        sl = QLabel(f"Lv.{guest.pet.level} · <span style='color:{sp.rarity_color_hex};'>{sp.rarity_label_ko}</span>")
+        sl.setStyleSheet("font-size: 10px; color: #9AA4B2; background: transparent;")
+        mid.addWidget(sl)
+        hl.addLayout(mid, 1)
+
+        fid = guest.friend_id
+        btn = QPushButton("돌려보내기")
+        btn.setStyleSheet("font-size: 10px; padding: 3px 8px; background: rgba(245,158,11,0.24); color: #F59E0B;")
+        btn.clicked.connect(lambda _c=False, k=fid: self.store.toggle_friend_visiting(k))
+        hl.addWidget(btn)
         return row
 
     def _render_shop(self) -> None:

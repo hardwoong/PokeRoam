@@ -268,15 +268,25 @@ struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     Text("PokeRoam")
                         .font(.headline)
-                    Text("로컬 전용")
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.15))
-                        .foregroundStyle(Color.accentColor)
-                        .clipShape(Capsule())
+                    if let upd = store.availableUpdate {
+                        Button {
+                            if let url = URL(string: "https://github.com/hardwoong/PokeRoam") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Text("⬆️ v\(upd.version) pull")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.22))
+                                .foregroundStyle(.green)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("새 업데이트 있음 (현재 v\(store.localAppVersion) → v\(upd.version))\n\(upd.notes)\n클릭해서 GitHub 열기 (git pull 후 재실행)")
+                    }
                 }
-                Text("도감 \(store.state.discoveredSpeciesIds.count) / \(PokemonCatalog.shared.allSpecies.count) · 바탕화면 \(store.roamingPokemon.count)마리")
+                Text("도감 \(store.state.discoveredSpeciesIds.count) / \(PokemonCatalog.shared.allSpecies.count) · 바탕화면 \(store.roamingPokemon.count + store.visitingGuests.count)마리")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -425,6 +435,7 @@ struct MenuBarPopoverView: View {
 
     private var roamingPartyCard: some View {
         let party = store.roamingPokemon
+        let guests = store.visitingGuests
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("🐾 바탕화면 활동 중 (\(party.count)/\(store.state.settings.maxRoamingCount))")
@@ -451,10 +462,89 @@ struct MenuBarPopoverView: View {
                     }
                 }
             }
+
+            if !guests.isEmpty {
+                Divider()
+                    .padding(.vertical, 2)
+                HStack {
+                    Text("🤝 놀러온 친구 포켓몬 (\(guests.count)/\(GameStore.maxVisitingGuests))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.teal)
+                    Spacer()
+                }
+                ForEach(guests) { guest in
+                    if let sp = PokemonCatalog.shared.species(id: guest.pet.speciesId) {
+                        visitingGuestRow(guest: guest, species: sp)
+                    }
+                }
+            }
         }
         .padding(12)
         .background(Color.secondary.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func visitingGuestRow(guest: VisitingGuest, species: PokemonSpecies) -> some View {
+        let sform = guest.pet.activeFormId.flatMap { species.specialForm(id: $0) }
+        return HStack(spacing: 10) {
+            PokemonThumbnailView(
+                species: species,
+                isShiny: guest.pet.isShiny,
+                specialForm: sform,
+                size: 40,
+                animated: true
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(guest.friendNickname)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.teal.opacity(0.22))
+                        .foregroundStyle(.teal)
+                        .clipShape(Capsule())
+                    Text(sform?.nameKo ?? species.nameKo)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    if guest.pet.gender != .genderless {
+                        Text(guest.pet.gender.symbol)
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(guest.pet.gender == .male ? .blue : .pink)
+                    }
+                    if guest.pet.isShiny {
+                        Text("✨").font(.caption)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text("Lv.\(guest.pet.level)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Text(species.rarity.labelKo)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(colorFromHex(species.rarity.badgeColorHex).opacity(0.18))
+                        .foregroundStyle(colorFromHex(species.rarity.badgeColorHex))
+                        .clipShape(Capsule())
+                }
+            }
+            Spacer()
+            Button {
+                store.toggleFriendVisiting(guest.friendId)
+            } label: {
+                Text("돌려보내기")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.orange.opacity(0.2))
+                    .foregroundStyle(.orange)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .background(Color.teal.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private var recentEventsCard: some View {
@@ -575,15 +665,16 @@ struct MenuBarPopoverView: View {
                                 .lineLimit(1)
                         }
                     } else {
-                        let mastery = min(pet.growthEP / pet.maxGrowthEP, 1.0)
+                        let lvlProg = pet.levelProgress
                         HStack(spacing: 6) {
-                            ProgressView(value: mastery)
+                            ProgressView(value: lvlProg)
                                 .progressViewStyle(.linear)
                                 .tint(.green)
-                            Text(pet.isMastered ? "MAX ★" : "\(Int(mastery * 100))%")
+                            Text(pet.level >= 100 ? "MAX ★" : "Lv.\(pet.level + 1) \(Int(lvlProg * 100))%")
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(pet.isMastered ? .green : .secondary)
+                                .foregroundStyle(pet.level >= 100 ? .green : .secondary)
                                 .frame(minWidth: 68, alignment: .trailing)
+                                .lineLimit(1)
                         }
                     }
                 }

@@ -23,12 +23,16 @@ from .catalog import (
     PokemonSpecies,
 )
 from .friend_sync import (
+    AppVersionInfo,
     FriendEntry,
     FriendProfile,
     FriendRoamingPet,
     FriendShareConfig,
     FriendSyncService,
     VisitingGuest,
+    fetch_remote_version,
+    is_remote_newer,
+    load_local_version,
     normalized_source,
 )
 
@@ -167,6 +171,13 @@ class OwnedPokemon:
     def level(self) -> int:
         ratio = min(max(self.growth_ep / self.max_growth_ep, 0.0), 1.0)
         return max(1, min(100, 1 + int(math.floor(ratio * 99.0))))
+
+    @property
+    def level_progress(self) -> float:
+        if self.level >= 100:
+            return 1.0
+        exact = min(max(self.growth_ep / self.max_growth_ep, 0.0), 1.0) * 99.0
+        return min(max(exact - math.floor(exact), 0.0), 1.0)
 
     @property
     def auto_evolution_display(self) -> Optional[Tuple[float, str, str]]:
@@ -381,6 +392,8 @@ class GameStore:
         self.friend_status_message: Optional[str] = None
         self.is_cloud_syncing: bool = False
         self.cloud_sync_message: Optional[str] = None
+        self.local_app_version: str = load_local_version().version
+        self.available_update: Optional[AppVersionInfo] = None
         self._last_auto_publish_ts: float = 0.0
         self.max_visiting_guests: int = 3
 
@@ -1386,3 +1399,20 @@ class GameStore:
                 self.main_thread_invoke(on_err)
 
         threading.Thread(target=worker, daemon=True, name="pokeroam-cloud-pull").start()
+
+    def check_for_app_update(self) -> None:
+        current = self.local_app_version
+
+        def worker() -> None:
+            remote = fetch_remote_version()
+
+            def on_done() -> None:
+                if remote and remote.version and is_remote_newer(remote.version, current):
+                    self.available_update = remote
+                else:
+                    self.available_update = None
+                self._emit_state_changed()
+
+            self.main_thread_invoke(on_done)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-update-check").start()

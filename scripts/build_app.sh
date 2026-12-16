@@ -24,6 +24,7 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources"
 cp "${EXECUTABLE}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 cp "${ROOT_DIR}/Sources/PokeRoam/Resources/pokemon_catalog.json" "${APP_BUNDLE}/Contents/Resources/pokemon_catalog.json"
 cp "${ROOT_DIR}/Sources/PokeRoam/Resources/gimmighoul_coin.png" "${APP_BUNDLE}/Contents/Resources/gimmighoul_coin.png"
+cp "${ROOT_DIR}/Sources/PokeRoam/Resources/version.json" "${APP_BUNDLE}/Contents/Resources/version.json"
 if [ -d "${RESOURCE_BUNDLE}" ]; then
   cp -R "${RESOURCE_BUNDLE}" "${APP_BUNDLE}/Contents/Resources/"
 fi

@@ -174,11 +174,14 @@ def run_gui() -> int:
     token_timer.timeout.connect(scan_tokens_async)
     token_timer.start()
 
-    # Refresh friends on launch & every 10 minutes
+    # Refresh friends & check app updates on launch & every 10 minutes
     store.refresh_all_friends()
+    store.check_for_app_update()
     friend_timer = QTimer()
     friend_timer.setInterval(600_000)
-    friend_timer.timeout.connect(lambda: (store.refresh_all_friends(), store.publish_my_profile(force=False)))
+    friend_timer.timeout.connect(
+        lambda: (store.refresh_all_friends(), store.publish_my_profile(force=False), store.check_for_app_update())
+    )
     friend_timer.start()
 
     return app.exec()

@@ -169,6 +169,13 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         return max(1, min(100, 1 + Int((ratio * 99.0).rounded(.down))))
     }
 
+    /// Progress (0.0 ..< 1.0) within the current level toward the next level (1.0 at Lv.100).
+    var levelProgress: Double {
+        if level >= 100 { return 1.0 }
+        let exact = min(max(growthEP / maxGrowthEP, 0), 1.0) * 99.0
+        return min(max(exact - floor(exact), 0.0), 1.0)
+    }
+
     /// Primary auto-evolution progress for display in the progress bar (level, friendship, or walk steps).
     var autoEvolutionDisplay: (progress: Double, label: String, tintKind: EvolutionKind)? {
         guard let sp = PokemonCatalog.shared.species(id: speciesId) else { return nil }
@@ -353,6 +360,8 @@ final class GameStore: ObservableObject {
     @Published var friendStatusMessage: String? = nil
     @Published var isCloudSyncing: Bool = false
     @Published var cloudSyncMessage: String? = nil
+    @Published var availableUpdate: AppVersionInfo? = nil
+    let localAppVersion: String = FriendSyncService.loadLocalVersion().version
 
     /// Callbacks for overlay animations
     var onPokemonHatched: ((OwnedPokemon, PokemonSpecies) -> Void)?
@@ -1241,6 +1250,18 @@ final class GameStore: ObservableObject {
             } catch {
                 self.isCloudSyncing = false
                 self.cloudSyncMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func checkForAppUpdate() {
+        let current = localAppVersion
+        Task {
+            guard let remote = await FriendSyncService.shared.fetchRemoteVersion() else { return }
+            if FriendSyncService.isRemoteNewer(remote: remote.version, local: current) {
+                self.availableUpdate = remote
+            } else {
+                self.availableUpdate = nil
             }
         }
     }

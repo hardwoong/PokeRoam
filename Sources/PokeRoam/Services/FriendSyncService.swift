@@ -101,12 +101,18 @@ enum FriendSyncError: LocalizedError {
     }
 }
 
-/// Handles GitHub Secret Gist publishing & friend profile fetching (no token needed to read friends).
+struct AppVersionInfo: Codable, Equatable {
+    let version: String
+    let notes: String
+}
+
+/// Handles GitHub Secret Gist publishing, friend profile fetching, and app update checks.
 final class FriendSyncService {
     static let shared = FriendSyncService()
 
     static let profileFileName = "pokeroam_profile.json"
     static let cloudSaveFileName = "pokeroam_save.json"
+    static let remoteVersionURL = "https://raw.githubusercontent.com/hardwoong/PokeRoam/main/Sources/PokeRoam/Resources/version.json"
     private let tokenURL: URL
     private let session: URLSession
 
@@ -428,5 +434,49 @@ final class FriendSyncService {
             }
         }
         return nil
+    }
+
+    // MARK: - App Update Check (version.json on GitHub main)
+
+    static func loadLocalVersion() -> AppVersionInfo {
+        let candidates: [URL?] = [
+            Bundle.main.url(forResource: "version", withExtension: "json"),
+            Bundle.main.url(forResource: "version", withExtension: "json", subdirectory: "Resources"),
+            Bundle.main.resourceURL?.appendingPathComponent("PokeRoam_PokeRoam.bundle/version.json"),
+        ]
+        for case let url? in candidates {
+            if let data = try? Data(contentsOf: url),
+               let info = try? JSONDecoder().decode(AppVersionInfo.self, from: data) {
+                return info
+            }
+        }
+        return AppVersionInfo(version: "1.5.0", notes: "")
+    }
+
+    static func isRemoteNewer(remote: String, local: String) -> Bool {
+        let rParts = remote.split(separator: ".").compactMap { Int($0) }
+        let lParts = local.split(separator: ".").compactMap { Int($0) }
+        let n = max(rParts.count, lParts.count)
+        for i in 0..<n {
+            let rv = i < rParts.count ? rParts[i] : 0
+            let lv = i < lParts.count ? lParts[i] : 0
+            if rv != lv { return rv > lv }
+        }
+        return false
+    }
+
+    func fetchRemoteVersion() async -> AppVersionInfo? {
+        guard let url = URL(string: Self.remoteVersionURL) else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return try? JSONDecoder().decode(AppVersionInfo.self, from: data)
+        } catch {
+            return nil
+        }
     }
 }
