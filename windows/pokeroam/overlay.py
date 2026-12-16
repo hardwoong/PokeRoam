@@ -45,6 +45,9 @@ class RoamingActor:
     frame_index: int = 0
     frame_elapsed: float = 0.0
     last_mouse_react: float = 0.0
+    last_petting_friendship: float = 0.0
+    walk_dist_accum: float = 0.0
+    pending_walk_steps: int = 0
     bubble_text: str = ""
     bubble_until: float = 0.0
     zzz_phase: int = 0
@@ -396,6 +399,9 @@ class RoamingOverlayWindow(QWidget):
                 actor.frame_index = 0
                 actor.frame_elapsed = 0.0
                 actor.show_bubble("✨♥" if actor.is_shiny else "♥", 1.4, now)
+                if now - actor.last_petting_friendship >= 60.0:
+                    actor.last_petting_friendship = now
+                    self.store.record_petting(actor.pet_id)
 
             if actor.state == "dragging":
                 actor.action = "Hop"
@@ -412,6 +418,16 @@ class RoamingOverlayWindow(QWidget):
                     actor.y += (dy / dist) * step
                     actor.direction = self._direction8_qt(dx, dy)
                     actor.action = "Walk"
+
+                    actor.walk_dist_accum += step
+                    if actor.walk_dist_accum >= 48.0:
+                        gained = int(actor.walk_dist_accum // 48.0)
+                        actor.walk_dist_accum -= gained * 48.0
+                        actor.pending_walk_steps += gained
+                        if actor.pending_walk_steps >= 10:
+                            flush = actor.pending_walk_steps
+                            actor.pending_walk_steps = 0
+                            self.store.record_walk_steps(actor.pet_id, flush)
             elif actor.state == "idle":
                 actor.action = "Idle"
                 if now >= actor.state_until:
@@ -584,7 +600,8 @@ class RoamingOverlayWindow(QWidget):
                 shiny = "✨ " if actor.is_shiny else ""
                 f_prefix = ("💎 " if form.kind == "mega" else "🌋 ") if form else ""
                 d_name = form.name_ko if form else actor.species.name_ko
-                tag = f"{f_prefix}{shiny}{d_name} Lv.{lvl}"
+                g_sym = f" {pet.gender_symbol}" if (pet and pet.gender_symbol) else ""
+                tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}"
                 self._draw_pill(
                     painter,
                     tag,

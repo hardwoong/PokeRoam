@@ -5,6 +5,8 @@ struct ItemInventory: Codable, Equatable {
     var maxSoups: Int = 0
     var rareCandies: Int = 0
     var everstones: Int = 0
+    /// Counts of Evolution Shop items keyed by PokéAPI item slug (e.g. "water-stone", "linking-cord")
+    var evoItems: [String: Int] = [:]
 
     init() {}
 
@@ -14,6 +16,11 @@ struct ItemInventory: Codable, Equatable {
         maxSoups = try c.decodeIfPresent(Int.self, forKey: .maxSoups) ?? 0
         rareCandies = try c.decodeIfPresent(Int.self, forKey: .rareCandies) ?? 0
         everstones = try c.decodeIfPresent(Int.self, forKey: .everstones) ?? 0
+        evoItems = try c.decodeIfPresent([String: Int].self, forKey: .evoItems) ?? [:]
+    }
+
+    func count(of evoItemId: String) -> Int {
+        evoItems[evoItemId] ?? 0
     }
 }
 
@@ -82,6 +89,9 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
     var unlockedFormIds: [String] = []
     var activeFormId: String? = nil
     var isHoldingEverstone: Bool = false
+    var gender: PokemonGender = .genderless
+    var friendship: Double = 0.0
+    var stepsWalked: Int = 0
 
     init(
         id: UUID,
@@ -92,7 +102,10 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         isRoaming: Bool,
         unlockedFormIds: [String] = [],
         activeFormId: String? = nil,
-        isHoldingEverstone: Bool = false
+        isHoldingEverstone: Bool = false,
+        gender: PokemonGender? = nil,
+        friendship: Double = 0.0,
+        stepsWalked: Int = 0
     ) {
         self.id = id
         self.speciesId = speciesId
@@ -103,6 +116,9 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         self.unlockedFormIds = unlockedFormIds
         self.activeFormId = activeFormId
         self.isHoldingEverstone = isHoldingEverstone
+        self.gender = gender ?? PokemonCatalog.shared.species(id: speciesId)?.rollGender() ?? .genderless
+        self.friendship = friendship
+        self.stepsWalked = stepsWalked
     }
 
     init(from decoder: Decoder) throws {
@@ -116,6 +132,13 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         unlockedFormIds = try c.decodeIfPresent([String].self, forKey: .unlockedFormIds) ?? []
         activeFormId = try c.decodeIfPresent(String.self, forKey: .activeFormId)
         isHoldingEverstone = try c.decodeIfPresent(Bool.self, forKey: .isHoldingEverstone) ?? false
+        if let decodedGender = try c.decodeIfPresent(PokemonGender.self, forKey: .gender) {
+            gender = decodedGender
+        } else {
+            gender = PokemonCatalog.shared.species(id: speciesId)?.rollGender() ?? .genderless
+        }
+        friendship = try c.decodeIfPresent(Double.self, forKey: .friendship) ?? 0.0
+        stepsWalked = try c.decodeIfPresent(Int.self, forKey: .stepsWalked) ?? 0
     }
 
     var activeSpecialForm: PokemonSpecialForm? {
@@ -142,18 +165,34 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         return max(1, min(100, 1 + Int((ratio * 99.0).rounded(.down))))
     }
 
-    var nextEvolutionInfo: (progress: Double, level: Int, method: String)? {
-        guard let species = PokemonCatalog.shared.species(id: speciesId),
-              let next = PokemonCatalog.shared.nextEvolution(for: species, petId: id) else {
-            return nil
+    /// Primary auto-evolution progress for display in the progress bar (level, friendship, or walk steps).
+    var autoEvolutionDisplay: (progress: Double, label: String, tintKind: EvolutionKind)? {
+        guard let sp = PokemonCatalog.shared.species(id: speciesId) else { return nil }
+        let autos = sp.eligibleAutoEvolutions(for: gender)
+        guard !autos.isEmpty else { return nil }
+
+        // Prefer level -> walk -> friendship
+        if let lvlEvo = autos.first(where: { $0.kind == .level }), let reqLvl = lvlEvo.level {
+            let threshold = PokemonCatalog.shared.epThreshold(for: speciesId, level: reqLvl)
+            let prog = threshold > 0 ? min(max(growthEP / threshold, 0), 1.0) : 1.0
+            let todPrefix = lvlEvo.timeOfDay == "day" ? "낮 " : (lvlEvo.timeOfDay == "night" ? "밤 " : "")
+            return (prog, "\(todPrefix)Lv.\(reqLvl) 진화", .level)
         }
-        let prog = next.ep > 0 ? min(max(growthEP / next.ep, 0), 1.0) : 1.0
-        return (prog, next.evo.level, next.evo.method)
+        if let walkEvo = autos.first(where: { $0.kind == .walk }), let target = walkEvo.steps {
+            let prog = target > 0 ? min(max(Double(stepsWalked) / Double(target), 0), 1.0) : 1.0
+            return (prog, "산책 \(min(stepsWalked, target))/\(target)", .walk)
+        }
+        if let frEvo = autos.first(where: { $0.kind == .friendship }) {
+            let prog = min(max(friendship / 100.0, 0), 1.0)
+            let todPrefix = frEvo.timeOfDay == "day" ? "낮 " : (frEvo.timeOfDay == "night" ? "밤 " : "")
+            return (prog, "\(todPrefix)친밀 \(Int(friendship))%", .friendship)
+        }
+        return nil
     }
 
     var isMastered: Bool {
         guard let species = PokemonCatalog.shared.species(id: speciesId) else { return false }
-        return !species.hasEvolution && growthEP >= maxGrowthEP
+        return !species.hasAnyEvolution(for: gender) && growthEP >= maxGrowthEP
     }
 }
 
@@ -270,6 +309,10 @@ enum ProgressionConfig {
     static let hatchCoinBonus: Int = 15
     static let shinyHatchCoinBonus: Int = 60
     static let evolutionCoinBonus: Int = 25
+    /// Friendship pacing (relaxed ~2-day pace): +2/hr roaming, +2/petting (60s cooldown), +15/rare candy
+    static let friendshipPerHour: Double = 2.0
+    static let friendshipPerPetting: Double = 2.0
+    static let friendshipPerRareCandy: Double = 15.0
     /// Offline catch-up cap per wake/relaunch so leaving Mac off for a month doesn't dump 20 eggs at once
     static let maxOfflineCatchupHours: Double = 16.0
 }
@@ -362,9 +405,38 @@ final class GameStore: ObservableObject {
         let hours = cappedSeconds / 3600.0
         let ep = hours * ProgressionConfig.epPerHour * state.settings.paceMultiplier
         earnCoins(hours * ProgressionConfig.coinsPerHour * state.settings.paceMultiplier)
+
+        // Roaming Pokémon slowly build friendship over time (~2/hr -> ~2 days to 100)
+        let friendGain = hours * ProgressionConfig.friendshipPerHour * state.settings.paceMultiplier
+        if friendGain > 0 {
+            for idx in state.owned.indices where state.owned[idx].isRoaming {
+                if state.owned[idx].friendship < 100.0 {
+                    state.owned[idx].friendship = min(100.0, state.owned[idx].friendship + friendGain)
+                }
+                checkEvolution(at: idx)
+            }
+        }
+
         guard ep > 0 else { return }
 
         addProgressEP(timeEP: ep, tokenEP: 0)
+    }
+
+    /// Called when the user pets a roaming Pokémon with the mouse (+2 friendship, 60s cooldown handled by overlay).
+    func recordPetting(petId: UUID) {
+        guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
+        guard state.owned[idx].friendship < 100.0 else { return }
+        state.owned[idx].friendship = min(100.0, state.owned[idx].friendship + ProgressionConfig.friendshipPerPetting)
+        checkEvolution(at: idx)
+        scheduleSave()
+    }
+
+    /// Called as a Pokémon walks across the desktop (~1 step per 48pt walked).
+    func recordWalkSteps(petId: UUID, steps: Int) {
+        guard steps > 0, let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
+        state.owned[idx].stepsWalked += steps
+        checkEvolution(at: idx)
+        scheduleSave()
     }
 
     func applyTokenSnapshot(
@@ -499,31 +571,104 @@ final class GameStore: ObservableObject {
 
     private func checkEvolution(at idx: Int) {
         guard state.owned.indices.contains(idx) else { return }
+        let now = Date()
         var hops = 0
         while hops < 3 {
             let pet = state.owned[idx]
             if pet.isHoldingEverstone { break }
-            guard let oldSpecies = PokemonCatalog.shared.species(id: pet.speciesId),
-                  let next = PokemonCatalog.shared.nextEvolution(for: oldSpecies, petId: pet.id),
-                  pet.growthEP >= next.ep,
-                  let newSpecies = PokemonCatalog.shared.species(id: next.evo.toId) else {
+            guard let oldSpecies = PokemonCatalog.shared.species(id: pet.speciesId) else { break }
+
+            let candidates = oldSpecies.eligibleAutoEvolutions(for: pet.gender).filter { evo in
+                guard evo.matchesTimeOfDay(now) else { return false }
+                switch evo.kind {
+                case .level:
+                    guard let reqLvl = evo.level else { return false }
+                    let threshold = PokemonCatalog.shared.epThreshold(for: oldSpecies.id, level: reqLvl)
+                    return pet.growthEP >= threshold
+                case .friendship:
+                    return pet.friendship >= 100.0
+                case .walk:
+                    return pet.stepsWalked >= (evo.steps ?? 1000)
+                case .item:
+                    return false
+                }
+            }
+
+            guard let chosen = candidates.randomElement(),
+                  let newSpecies = PokemonCatalog.shared.species(id: chosen.toId) else {
                 break
             }
 
-            state.owned[idx].speciesId = newSpecies.id
-            state.owned[idx].activeFormId = nil
-            state.discoveredSpeciesIds.insert(newSpecies.id)
-            if pet.isShiny {
-                state.discoveredShinyIds.insert(newSpecies.id)
-            }
-            earnCoins(Double(ProgressionConfig.evolutionCoinBonus))
-
-            pushEvent("✨ Lv.\(next.evo.level) \(oldSpecies.nameKo) → \(newSpecies.nameKo)(으)로 진화! (+🪙\(ProgressionConfig.evolutionCoinBonus))")
-            onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
-            onOverlayConfigChanged?()
-            saveNow()
+            performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: chosen.method)
             hops += 1
         }
+    }
+
+    private func performEvolution(at idx: Int, from oldSpecies: PokemonSpecies, to newSpecies: PokemonSpecies, reason: String) {
+        state.owned[idx].speciesId = newSpecies.id
+        state.owned[idx].activeFormId = nil
+        state.discoveredSpeciesIds.insert(newSpecies.id)
+        if state.owned[idx].isShiny {
+            state.discoveredShinyIds.insert(newSpecies.id)
+        }
+        earnCoins(Double(ProgressionConfig.evolutionCoinBonus))
+
+        pushEvent("✨ \(oldSpecies.nameKo) → \(newSpecies.nameKo) 진화! (\(reason), +🪙\(ProgressionConfig.evolutionCoinBonus))")
+        onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
+        onOverlayConfigChanged?()
+        saveNow()
+    }
+
+    // MARK: - Evolution Shop (Stones, Linking Cord, Dedicated Items)
+
+    @discardableResult
+    func buyEvoItem(_ itemId: String) -> Bool {
+        guard let def = PokemonCatalog.evoItemById[itemId],
+              state.coins >= def.price else {
+            return false
+        }
+        state.coins -= def.price
+        state.inventory.evoItems[itemId, default: 0] += 1
+        pushEvent("🪙 \(def.nameKo) 구매! (-\(def.price))")
+        saveNow()
+        return true
+    }
+
+    @discardableResult
+    func useEvoItem(on petId: UUID, evolution: PokemonEvolution) -> Bool {
+        guard evolution.kind == .item,
+              let itemId = evolution.itemId,
+              state.inventory.count(of: itemId) > 0,
+              let idx = state.owned.firstIndex(where: { $0.id == petId }),
+              let oldSpecies = PokemonCatalog.shared.species(id: state.owned[idx].speciesId),
+              let newSpecies = PokemonCatalog.shared.species(id: evolution.toId),
+              evolution.matchesGender(state.owned[idx].gender) else {
+            return false
+        }
+
+        state.inventory.evoItems[itemId] = max(0, state.inventory.count(of: itemId) - 1)
+        // If holding Everstone, safely return it to inventory on explicit manual item evolution
+        if state.owned[idx].isHoldingEverstone {
+            state.owned[idx].isHoldingEverstone = false
+            state.inventory.everstones += 1
+        }
+        let itemName = PokemonCatalog.evoItemById[itemId]?.nameKo ?? evolution.method
+        performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: itemName)
+        return true
+    }
+
+    /// Returns Evolution Shop items currently usable by at least one owned Pokémon (matching species + gender).
+    func recommendedEvoItemsForOwned() -> [EvoShopItemDef] {
+        var neededIds: Set<String> = []
+        for pet in state.owned {
+            guard let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { continue }
+            for evo in sp.eligibleItemEvolutions(for: pet.gender) {
+                if let itemId = evo.itemId {
+                    neededIds.insert(itemId)
+                }
+            }
+        }
+        return PokemonCatalog.allEvoItems.filter { neededIds.contains($0.id) }
     }
 
     // MARK: - Gimmighoul Coin Shop & Special Forms
@@ -605,8 +750,9 @@ final class GameStore: ObservableObject {
         state.inventory.rareCandies -= 1
         let epJump = state.owned[idx].maxGrowthEP * (5.0 / 99.0)
         state.owned[idx].growthEP = min(state.owned[idx].growthEP + epJump, state.owned[idx].maxGrowthEP)
+        state.owned[idx].friendship = min(100.0, state.owned[idx].friendship + ProgressionConfig.friendshipPerRareCandy)
         let name = state.owned[idx].displayNameKo
-        pushEvent("🍬 \(name)에게 이상한사탕 사용! (Lv.\(state.owned[idx].level))")
+        pushEvent("🍬 \(name)에게 이상한사탕 사용! (Lv.\(state.owned[idx].level), 친밀도 +\(Int(ProgressionConfig.friendshipPerRareCandy)))")
         checkEvolution(at: idx)
         onOverlayConfigChanged?()
         saveNow()

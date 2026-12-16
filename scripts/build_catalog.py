@@ -1,24 +1,82 @@
 #!/usr/bin/env python3
 """
 Builds pokemon_catalog.json by cross-referencing PMDCollab/SpriteCollab tracker.json
-with official PokéAPI CSV metadata (Korean/English names, capture rates, real evolution
-levels & triggers, legendary/mythical flags) for Generations 1-9.
+with official PokéAPI CSV metadata (Korean/English names, capture rates, gender_rate,
+full authentic evolution conditions, Mega/Gigantamax forms) for Generations 1-9.
 """
 import csv
 import io
 import json
 import os
 import urllib.request
+from collections import defaultdict
 
 TRACKER_URL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/tracker.json"
 SPECIES_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species.csv"
 NAMES_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv"
 EVOLUTION_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_evolution.csv"
+ITEMS_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/items.csv"
+
+# Canonical evolution items sold in the Evolution Shop:
+# key -> (nameKo, category, price, pokeapi_sprite_slug)
+EVO_ITEMS = {
+    # 10 Evolution Stones (300 coins)
+    "fire-stone": ("불꽃의돌", "stone", 300, "fire-stone"),
+    "water-stone": ("물의돌", "stone", 300, "water-stone"),
+    "thunder-stone": ("천둥의돌", "stone", 300, "thunder-stone"),
+    "leaf-stone": ("리프의돌", "stone", 300, "leaf-stone"),
+    "moon-stone": ("달의돌", "stone", 300, "moon-stone"),
+    "sun-stone": ("태양의돌", "stone", 300, "sun-stone"),
+    "shiny-stone": ("빛의돌", "stone", 300, "shiny-stone"),
+    "dusk-stone": ("어둠의돌", "stone", 300, "dusk-stone"),
+    "dawn-stone": ("각성의돌", "stone", 300, "dawn-stone"),
+    "ice-stone": ("얼음의돌", "stone", 300, "ice-stone"),
+    # Trade evolution (400 coins)
+    "linking-cord": ("연결의 끈", "trade", 400, "linking-cord"),
+    # Dedicated Evolution Items (350 coins)
+    "prism-scale": ("고운비늘", "special", 350, "prism-scale"),
+    "razor-claw": ("예리한손톱", "special", 350, "razor-claw"),
+    "razor-fang": ("예리한이빨", "special", 350, "razor-fang"),
+    "oval-stone": ("동글동글돌", "special", 350, "oval-stone"),
+    "strawberry-sweet": ("딸기사탕공예", "special", 350, "strawberry-sweet"),
+    "tart-apple": ("새콤한사과", "special", 350, "tart-apple"),
+    "sweet-apple": ("달콤한사과", "special", 350, "sweet-apple"),
+    "syrupy-apple": ("꿀맛사과", "special", 350, "syrupy-apple"),
+    "auspicious-armor": ("축복받은갑옷", "special", 350, "auspicious-armor"),
+    "malicious-armor": ("저주받은갑옷", "special", 350, "malicious-armor"),
+    "black-augurite": ("검은휘석", "special", 350, "black-augurite"),
+    "peat-block": ("피트블록", "special", 350, "peat-block"),
+    "cracked-pot": ("깨진포트", "special", 350, "cracked-pot"),
+    "unremarkable-teacup": ("범작찻잔", "special", 350, "unremarkable-teacup"),
+    "metal-alloy": ("복합금속", "special", 350, "metal-alloy"),
+}
+
+# Gen 8-9 modernized location evolutions -> corresponding stone
+LOCATION_TO_STONE = {
+    462: "thunder-stone",  # 레어코일 -> 자포코일
+    476: "thunder-stone",  # 코코파스 -> 대코파스
+    738: "thunder-stone",  # 전지충이 -> 투구뿌논
+    470: "leaf-stone",     # 이브이 -> 리피아
+    471: "ice-stone",      # 이브이 -> 글레이시아
+    740: "ice-stone",      # 오기지게 -> 모단단게
+}
+
+# Gen 9 "Let's Go! 1,000 steps" evolutions -> real desktop walking steps!
+WALK_STEP_EVOLUTIONS = {
+    923: 1000,  # 빠모트 -> 빠르모트
+    954: 1000,  # 구르데 -> 베라카스
+    947: 1000,  # 그푸리 -> 공푸리
+}
+
+# Gen 1-9 gender-specific evolution species (PokéAPI gender_id: 1=female, 2=male)
+GENDER_ID_MAP = {"1": "female", "2": "male"}
+
 
 def fetch_text(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "PokeRoamCatalogBuilder/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "PokeRoamCatalogBuilder/2.0"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         return resp.read().decode("utf-8")
+
 
 def has_valid_sprite(entry):
     if not isinstance(entry, dict):
@@ -33,45 +91,8 @@ def has_valid_sprite(entry):
         return True
     return False
 
-def infer_evolution_level(evo_rows, child_stage, child_has_further_evo, parent_evo_level):
-    """
-    Returns (level, is_official_level, method_ko).
-    Uses official minimum_level from PokéAPI whenever present; otherwise assigns
-    a faithful level based on trigger type (stone/item, trade, friendship, special)
-    and evolution stage.
-    """
-    # 1. Prefer any row with an explicit official minimum_level
-    levels = [int(r["minimum_level"]) for r in evo_rows if r.get("minimum_level")]
-    if levels:
-        lvl = min(levels)
-        return lvl, True, f"Lv.{lvl}"
-
-    # 2. Inspect special trigger types when minimum_level is absent
-    triggers = {int(r["evolution_trigger_id"]) for r in evo_rows if r.get("evolution_trigger_id")}
-    has_happiness = any(r.get("minimum_happiness") or r.get("minimum_affection") for r in evo_rows)
-    has_item = any(r.get("trigger_item_id") or r.get("held_item_id") for r in evo_rows)
-
-    if has_happiness:
-        lvl = 16 if child_has_further_evo else 28
-        method = "친밀도"
-    elif 3 in triggers or has_item:  # use-item / stone / held-item
-        lvl = 24 if child_has_further_evo else (38 if child_stage >= 2 else 32)
-        method = "아이템"
-    elif 2 in triggers:  # trade
-        lvl = 24 if child_has_further_evo else (38 if child_stage >= 2 else 34)
-        method = "통신교환"
-    else:
-        lvl = 20 if child_has_further_evo else (38 if child_stage >= 2 else 32)
-        method = "특수"
-
-    # Never evolve earlier than or immediately on top of parent's own evolution level
-    if parent_evo_level is not None and lvl < parent_evo_level + 10:
-        lvl = min(65, parent_evo_level + 12)
-
-    return lvl, False, f"{method}→Lv.{lvl}"
 
 def extract_special_forms(dex_id, name_ko, entry):
-    """Extracts canonical Mega Evolution, Primal Reversion, and Gigantamax forms from SpriteCollab."""
     sgs = entry.get("subgroups")
     if not isinstance(sgs, dict):
         return []
@@ -85,7 +106,6 @@ def extract_special_forms(dex_id, name_ko, entry):
             continue
         raw_name = (fe.get("name") or "").strip()
         low = raw_name.lower()
-        # Skip altcolor/fan/non-canonical variants
         if "altcolor" in low or "alt" in low or "shadow" in low or "cape" in low:
             continue
 
@@ -128,14 +148,175 @@ def extract_special_forms(dex_id, name_ko, entry):
         })
     return forms
 
+
+def build_evolution_edge(cid, evo_rows, items_by_id, child_stage, child_has_further, parent_lvl):
+    """
+    Produces a rich evolution edge:
+      toId, kind ("level" | "item" | "friendship" | "walk"),
+      level (int or null), itemId (str or null),
+      timeOfDay ("day" | "night" | null), gender ("male" | "female" | null),
+      steps (int or null), method (Korean display string)
+    """
+    # 1. Explicit desktop walk-step evolutions (Gen 9 1,000 steps)
+    if cid in WALK_STEP_EVOLUTIONS:
+        steps = WALK_STEP_EVOLUTIONS[cid]
+        return {
+            "toId": cid,
+            "kind": "walk",
+            "level": None,
+            "itemId": None,
+            "timeOfDay": None,
+            "gender": None,
+            "steps": steps,
+            "method": f"산책 {steps}보",
+        }
+
+    # 2. Modernized location -> Stone (Gen 8-9)
+    if cid in LOCATION_TO_STONE:
+        item_id = LOCATION_TO_STONE[cid]
+        return {
+            "toId": cid,
+            "kind": "item",
+            "level": None,
+            "itemId": item_id,
+            "timeOfDay": None,
+            "gender": None,
+            "steps": None,
+            "method": EVO_ITEMS[item_id][0],
+        }
+
+    # 3. Feebas -> Milotic via Prism Scale (고운비늘)
+    if cid == 350:
+        return {
+            "toId": cid,
+            "kind": "item",
+            "level": None,
+            "itemId": "prism-scale",
+            "timeOfDay": None,
+            "gender": None,
+            "steps": None,
+            "method": "고운비늘",
+        }
+
+    # Pick most relevant row
+    r = evo_rows[0] if evo_rows else {}
+    gender = GENDER_ID_MAP.get(r.get("gender_id", ""))
+    # If multiple rows exist with different genders (e.g. Meowstic/Oinkologne), don't restrict
+    genders_set = {GENDER_ID_MAP.get(x.get("gender_id", "")) for x in evo_rows} - {None}
+    if len(genders_set) > 1:
+        gender = None
+    elif len(genders_set) == 1:
+        gender = next(iter(genders_set))
+
+    # Time of day (only if consistent across rows; skip Lycanroc which has 3 forms in 1 species)
+    tods = {x.get("time_of_day", "") for x in evo_rows if x.get("time_of_day")}
+    tod = next(iter(tods)) if len(tods) == 1 and next(iter(tods)) in ("day", "night") else None
+    tod_ko = "낮 " if tod == "day" else ("밤 " if tod == "night" else "")
+    gen_ko = "♂ " if gender == "male" else ("♀ " if gender == "female" else "")
+
+    # 4. Official minimum_level (with optional timeOfDay / gender)
+    levels = [int(x["minimum_level"]) for x in evo_rows if x.get("minimum_level")]
+    if levels:
+        lvl = min(levels)
+        return {
+            "toId": cid,
+            "kind": "level",
+            "level": lvl,
+            "itemId": None,
+            "timeOfDay": tod,
+            "gender": gender,
+            "steps": None,
+            "method": f"{gen_ko}{tod_ko}Lv.{lvl}".strip(),
+        }
+
+    trig = int(r.get("evolution_trigger_id") or 0)
+    t_item_id = int(r["trigger_item_id"]) if r.get("trigger_item_id") else None
+    h_item_id = int(r["held_item_id"]) if r.get("held_item_id") else None
+    t_slug = items_by_id.get(t_item_id, "") if t_item_id else ""
+    h_slug = items_by_id.get(h_item_id, "") if h_item_id else ""
+
+    # 5. Use-Item (Stones & Dedicated items like apples, armors, peat-block, cracked-pot, etc.)
+    if trig == 3 and t_slug in EVO_ITEMS:
+        return {
+            "toId": cid,
+            "kind": "item",
+            "level": None,
+            "itemId": t_slug,
+            "timeOfDay": tod,
+            "gender": gender,
+            "steps": None,
+            "method": f"{gen_ko}{EVO_ITEMS[t_slug][0]}".strip(),
+        }
+
+    # 6. Trade evolutions (plain + held-item trades -> Linking Cord)
+    if trig == 2:
+        return {
+            "toId": cid,
+            "kind": "item",
+            "level": None,
+            "itemId": "linking-cord",
+            "timeOfDay": None,
+            "gender": gender,
+            "steps": None,
+            "method": f"{gen_ko}연결의 끈".strip(),
+        }
+
+    # 7. Held-item level-up (Sneasel->Weavile, Gligar->Gliscor, Happiny->Chansey, Milcery->Alcremie)
+    if h_slug in EVO_ITEMS:
+        return {
+            "toId": cid,
+            "kind": "item",
+            "level": None,
+            "itemId": h_slug,
+            "timeOfDay": tod,
+            "gender": gender,
+            "steps": None,
+            "method": f"{gen_ko}{tod_ko}{EVO_ITEMS[h_slug][0]}".strip(),
+        }
+
+    # 8. Friendship / Affection evolutions (Pichu, Eevee->Espeon/Umbreon/Sylveon, Riolu, Munchlax, etc.)
+    has_friendship = any(x.get("minimum_happiness") or x.get("minimum_affection") for x in evo_rows)
+    if has_friendship:
+        return {
+            "toId": cid,
+            "kind": "friendship",
+            "level": None,
+            "itemId": None,
+            "timeOfDay": tod,
+            "gender": gender,
+            "steps": None,
+            "method": f"{tod_ko}친밀도 100".strip(),
+        }
+
+    # 9. Known-move & remaining quirky gimmick evolutions -> faithful stage-appropriate level
+    lvl = 20 if child_has_further else (36 if child_stage >= 2 else 32)
+    if parent_lvl is not None and lvl < parent_lvl + 10:
+        lvl = min(65, parent_lvl + 12)
+    return {
+        "toId": cid,
+        "kind": "level",
+        "level": lvl,
+        "itemId": None,
+        "timeOfDay": tod,
+        "gender": gender,
+        "steps": None,
+        "method": f"{gen_ko}{tod_ko}Lv.{lvl}".strip(),
+    }
+
+
 def main():
     print("Fetching PMDCollab/SpriteCollab tracker.json...")
     tracker = json.loads(fetch_text(TRACKER_URL))
 
-    print("Fetching PokéAPI CSVs (species, names, evolutions)...")
+    print("Fetching PokéAPI CSVs (species, names, evolutions, items)...")
     species_csv = fetch_text(SPECIES_CSV_URL)
     names_csv = fetch_text(NAMES_CSV_URL)
     evo_csv = fetch_text(EVOLUTION_CSV_URL)
+    items_csv = fetch_text(ITEMS_CSV_URL)
+
+    items_by_id = {}
+    for row in csv.DictReader(io.StringIO(items_csv)):
+        items_by_id[int(row["id"])] = row["identifier"]
 
     species_by_id = {}
     for row in csv.DictReader(io.StringIO(species_csv)):
@@ -148,6 +329,7 @@ def main():
             "generation": int(row["generation_id"]) if row["generation_id"] else 1,
             "evolves_from": int(row["evolves_from_species_id"]) if row["evolves_from_species_id"] else None,
             "capture_rate": int(row["capture_rate"]) if row["capture_rate"] else 45,
+            "gender_rate": int(row["gender_rate"]) if row.get("gender_rate") not in (None, "") else -1,
             "is_legendary": row["is_legendary"] == "1",
             "is_mythical": row["is_mythical"] == "1",
         }
@@ -162,10 +344,10 @@ def main():
         elif lang == 9:
             names_en[sid] = row["name"]
 
-    evo_rows_by_child = {}
+    evo_rows_by_child = defaultdict(list)
     for row in csv.DictReader(io.StringIO(evo_csv)):
         cid = int(row["evolved_species_id"])
-        evo_rows_by_child.setdefault(cid, []).append(row)
+        evo_rows_by_child[cid].append(row)
 
     valid_ids = set()
     sprite_meta = {}
@@ -199,10 +381,8 @@ def main():
             "trackerEntry": entry,
         }
 
-    # Build evolution graph restricted to valid sprite IDs
     evolves_to_map = {sid: [] for sid in valid_ids}
     evolves_from_map = {}
-
     for sid in sorted(valid_ids):
         s = species_by_id.get(sid)
         if not s:
@@ -223,26 +403,26 @@ def main():
             cur = evolves_from_map.get(cur)
         return st
 
-    # Compute evolution level per child in stage order (stage 1 before stage 2)
-    child_evo_info = {}
+    # Compute evolution edges in stage order
+    child_edge = {}
     for stage_target in (1, 2, 3):
         for sid in sorted(valid_ids):
             if get_stage(sid) != stage_target:
                 continue
             parent = evolves_from_map.get(sid)
-            parent_lvl = child_evo_info[parent][0] if parent in child_evo_info else None
+            parent_lvl = child_edge[parent].get("level") if parent in child_edge else None
             has_further = len(evolves_to_map.get(sid, [])) > 0
-            lvl, is_official, method = infer_evolution_level(
+            child_edge[sid] = build_evolution_edge(
+                sid,
                 evo_rows_by_child.get(sid, []),
+                items_by_id,
                 child_stage=stage_target,
-                child_has_further_evo=has_further,
-                parent_evo_level=parent_lvl,
+                child_has_further=has_further,
+                parent_lvl=parent_lvl,
             )
-            child_evo_info[sid] = (lvl, is_official, method)
 
     catalog = []
-    official_count = 0
-    custom_count = 0
+    kind_counts = defaultdict(int)
     for sid in sorted(valid_ids):
         s = species_by_id.get(sid)
         if not s:
@@ -265,16 +445,9 @@ def main():
 
         evolutions = []
         for cid in sorted(evolves_to_map.get(sid, [])):
-            lvl, is_official, method = child_evo_info.get(cid, (32, False, "특수→Lv.32"))
-            if is_official:
-                official_count += 1
-            else:
-                custom_count += 1
-            evolutions.append({
-                "toId": cid,
-                "level": lvl,
-                "method": method,
-            })
+            edge = child_edge[cid]
+            kind_counts[edge["kind"]] += 1
+            evolutions.append(edge)
 
         special_forms = extract_special_forms(sid, name_ko, meta["trackerEntry"])
 
@@ -285,6 +458,7 @@ def main():
             "nameEn": name_en,
             "generation": s["generation"],
             "captureRate": capture_rate,
+            "genderRate": s["gender_rate"],
             "isLegendary": is_legendary,
             "isMythical": is_mythical,
             "rarity": rarity,
@@ -303,19 +477,15 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
 
-    mega_total = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "mega")
-    mega_custom = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "mega" and f["hasCustomSprite"])
-    gmax_total = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "gmax")
-    gmax_custom = sum(1 for c in catalog for f in c["specialForms"] if f["kind"] == "gmax" and f["hasCustomSprite"])
     print(f"Wrote {len(catalog)} Pokémon to {out_path}")
-    print(f"Evolution edges: {official_count} official level-based, {custom_count} special-trigger mapped")
-    print(f"Special forms: Mega={mega_total} (custom 8-way sprites: {mega_custom}), Gmax={gmax_total} (custom sprites: {gmax_custom})")
+    print(f"Evolution kinds: {dict(kind_counts)}")
     by_id = {c["id"]: c for c in catalog}
-    for sample_id in [1, 4, 10, 11, 25, 90, 92, 93, 133, 147, 148, 172, 447, 633, 634, 906]:
-        if sample_id in by_id:
-            sp = by_id[sample_id]
-            ev_str = ", ".join(f"{by_id[e['toId']]['nameKo']}({e['method']})" for e in sp["evolutions"])
-            print(f"  {sp['nameKo']} -> {ev_str}")
+    for sid in [25, 90, 93, 133, 281, 349, 361, 447, 840, 922, 935]:
+        if sid in by_id:
+            sp = by_id[sid]
+            evs = ", ".join(f"{by_id[e['toId']]['nameKo']}({e['kind']}:{e['method']})" for e in sp["evolutions"])
+            print(f"  {sp['nameKo']} (genderRate={sp['genderRate']}) -> {evs}")
+
 
 if __name__ == "__main__":
     main()

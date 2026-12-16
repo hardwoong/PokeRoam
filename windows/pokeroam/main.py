@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .catalog import PokemonCatalog
+from .catalog import ALL_EVO_ITEMS, PokemonCatalog
 from .game_state import GameStore, ProgressionConfig
 from .sprite_manager import parse_anim_data_xml
 from .token_tracker import TokenTracker
@@ -22,7 +22,13 @@ def run_self_test() -> int:
     assert cat.species(10) and cat.species(10).evolutions[0].level == 7
     assert cat.species(1) and cat.species(1).evolutions[0].level == 16
     assert cat.species(148) and cat.species(148).evolutions[0].level == 55
-    assert cat.species(90) and cat.species(90).evolutions[0].level == 32
+    assert cat.species(90) and cat.species(90).evolutions[0].kind == "item" and cat.species(90).evolutions[0].item_id == "water-stone"
+    assert cat.species(93) and cat.species(93).evolutions[0].item_id == "linking-cord"
+    kirlia = cat.species(281)
+    assert kirlia and any(e.to_id == 475 and e.item_id == "dawn-stone" and e.gender == "male" for e in kirlia.evolutions)
+    pawmo = cat.species(922)
+    assert pawmo and pawmo.evolutions[0].kind == "walk" and pawmo.evolutions[0].steps == 1000
+    assert len(ALL_EVO_ITEMS) == 26
     charizard = cat.species(6)
     assert charizard and any(f.kind == "mega" for f in charizard.special_forms)
     assert any(f.kind == "gmax" for f in charizard.special_forms)

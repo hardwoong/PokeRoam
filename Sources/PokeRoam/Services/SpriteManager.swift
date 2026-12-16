@@ -169,6 +169,7 @@ actor SpriteManager {
     private let itemCacheDir: URL
     private var memoryCache: [String: PokemonSpriteSet] = [:]
     private var itemMemoryCache: [ItemSpriteKind: NSImage] = [:]
+    private var evoItemMemoryCache: [String: NSImage] = [:]
     private var inFlight: [String: Task<PokemonSpriteSet?, Never>] = [:]
     private let session: URLSession
 
@@ -265,6 +266,37 @@ actor SpriteManager {
         let processed = Self.processItemCGImage(rawCG, stripWhiteHalo: kind == .maxSoup)
         let nsImg = NSImage(cgImage: processed, size: NSSize(width: processed.width, height: processed.height))
         itemMemoryCache[kind] = nsImg
+        return nsImg
+    }
+
+    func evoItemImage(slug: String) async -> NSImage? {
+        if let cached = evoItemMemoryCache[slug] {
+            return cached
+        }
+        let local = itemCacheDir.appendingPathComponent("evo_\(slug).png")
+        let fm = FileManager.default
+        var imgData: Data?
+        if fm.fileExists(atPath: local.path), let d = try? Data(contentsOf: local), !d.isEmpty {
+            imgData = d
+        } else if let url = URL(string: "\(pokeAPISpriteBase)/items/\(slug).png") {
+            do {
+                let (data, response) = try await session.data(from: url)
+                if let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty {
+                    try? data.write(to: local, options: .atomic)
+                    imgData = data
+                }
+            } catch {
+                return nil
+            }
+        }
+        guard let imgData,
+              let source = CGImageSourceCreateWithData(imgData as CFData, nil),
+              let rawCG = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        let processed = Self.processItemCGImage(rawCG, stripWhiteHalo: false)
+        let nsImg = NSImage(cgImage: processed, size: NSSize(width: processed.width, height: processed.height))
+        evoItemMemoryCache[slug] = nsImg
         return nsImg
     }
 

@@ -9,9 +9,15 @@ enum MainTab: String, CaseIterable {
     case settings = "설정"
 }
 
+enum ShopSubTab: String, CaseIterable {
+    case general = "일반 상점"
+    case evolution = "진화 상점"
+}
+
 @MainActor
 final class PopoverUIState: ObservableObject {
     @Published var selectedTab: MainTab = .home
+    @Published var shopSubTab: ShopSubTab = .general
     @Published var dexSearch: String = ""
     @Published var selectedGen: Int = 0
 }
@@ -21,8 +27,10 @@ final class ThumbnailCache: ObservableObject {
     static let shared = ThumbnailCache()
     @Published var images: [String: NSImage] = [:]
     @Published var itemImages: [ItemSpriteKind: NSImage] = [:]
+    @Published var evoItemImages: [String: NSImage] = [:]
     private var loadingKeys: Set<String> = []
     private var loadingItems: Set<ItemSpriteKind> = []
+    private var loadingEvoItems: Set<String> = []
 
     func image(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) -> NSImage? {
         images[key(for: species, isShiny: isShiny, specialForm: specialForm)]
@@ -30,6 +38,10 @@ final class ThumbnailCache: ObservableObject {
 
     func itemImage(for kind: ItemSpriteKind) -> NSImage? {
         itemImages[kind]
+    }
+
+    func evoItemImage(for slug: String) -> NSImage? {
+        evoItemImages[slug]
     }
 
     func loadItemIfNeeded(_ kind: ItemSpriteKind) {
@@ -40,6 +52,18 @@ final class ThumbnailCache: ObservableObject {
             self.loadingItems.remove(kind)
             if let img {
                 self.itemImages[kind] = img
+            }
+        }
+    }
+
+    func loadEvoItemIfNeeded(_ slug: String) {
+        guard evoItemImages[slug] == nil, !loadingEvoItems.contains(slug) else { return }
+        loadingEvoItems.insert(slug)
+        Task {
+            let img = await SpriteManager.shared.evoItemImage(slug: slug)
+            self.loadingEvoItems.remove(slug)
+            if let img {
+                self.evoItemImages[slug] = img
             }
         }
     }
@@ -88,6 +112,31 @@ struct ItemSpriteView: View {
         }
         .task(id: kind) {
             cache.loadItemIfNeeded(kind)
+        }
+    }
+}
+
+struct EvoItemSpriteView: View {
+    let slug: String
+    var size: CGFloat = 24
+
+    @ObservedObject private var cache = ThumbnailCache.shared
+
+    var body: some View {
+        Group {
+            if let image = cache.evoItemImage(for: slug) {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+            } else {
+                Color.clear
+                    .frame(width: size, height: size)
+            }
+        }
+        .task(id: slug) {
+            cache.loadEvoItemIfNeeded(slug)
         }
     }
 }
@@ -429,6 +478,11 @@ struct MenuBarPopoverView: View {
                         Text(pet.displayNameKo)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
+                        if pet.gender != .genderless {
+                            Text(pet.gender.symbol)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(pet.gender == .male ? .blue : .pink)
+                        }
                         if pet.isShiny {
                             Text("✨")
                                 .font(.caption)
@@ -446,15 +500,19 @@ struct MenuBarPopoverView: View {
                             .clipShape(Capsule())
                     }
 
-                    if let evo = pet.nextEvolutionInfo {
+                    if let evo = pet.autoEvolutionDisplay {
+                        let barTint: Color = pet.isHoldingEverstone
+                            ? .gray
+                            : (evo.tintKind == .friendship ? .pink : (evo.tintKind == .walk ? .teal : .accentColor))
                         HStack(spacing: 6) {
                             ProgressView(value: evo.progress)
                                 .progressViewStyle(.linear)
-                                .tint(pet.isHoldingEverstone ? .gray : .accentColor)
-                            Text(pet.isHoldingEverstone ? "진화 잠금" : "Lv.\(evo.level) 진화")
+                                .tint(barTint)
+                            Text(pet.isHoldingEverstone ? "진화 잠금" : evo.label)
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(pet.isHoldingEverstone ? .orange : .secondary)
-                                .frame(width: 64, alignment: .trailing)
+                                .frame(minWidth: 68, alignment: .trailing)
+                                .lineLimit(1)
                         }
                     } else {
                         let mastery = min(pet.growthEP / pet.maxGrowthEP, 1.0)
@@ -465,7 +523,7 @@ struct MenuBarPopoverView: View {
                             Text(pet.isMastered ? "MAX ★" : "\(Int(mastery * 100))%")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(pet.isMastered ? .green : .secondary)
-                                .frame(width: 64, alignment: .trailing)
+                                .frame(minWidth: 68, alignment: .trailing)
                         }
                     }
                 }
@@ -484,9 +542,11 @@ struct MenuBarPopoverView: View {
                 .buttonStyle(.plain)
             }
 
-            // Item usage, Everstone & Mega/Gigantamax form controls
-            let canEquipEverstone = species.hasEvolution && !pet.isHoldingEverstone && store.state.inventory.everstones > 0
-            let hasActions = !species.specialForms.isEmpty
+            // Item usage, Evolution Items, Everstone & Mega/Gigantamax form controls
+            let itemEvos = species.eligibleItemEvolutions(for: pet.gender)
+            let canEquipEverstone = species.hasAnyEvolution(for: pet.gender) && !pet.isHoldingEverstone && store.state.inventory.everstones > 0
+            let hasActions = !itemEvos.isEmpty
+                || !species.specialForms.isEmpty
                 || (store.state.inventory.rareCandies > 0 && !pet.isMastered)
                 || pet.isHoldingEverstone
                 || canEquipEverstone
@@ -494,6 +554,31 @@ struct MenuBarPopoverView: View {
             if hasActions {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        ForEach(Array(itemEvos.enumerated()), id: \.offset) { _, evo in
+                            if let itemId = evo.itemId,
+                               let itemDef = PokemonCatalog.evoItemById[itemId],
+                               let targetSp = PokemonCatalog.shared.species(id: evo.toId) {
+                                let ownedQty = store.state.inventory.count(of: itemId)
+                                let canUse = ownedQty > 0
+                                Button {
+                                    store.useEvoItem(on: pet.id, evolution: evo)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        EvoItemSpriteView(slug: itemId, size: 12)
+                                        Text("\(itemDef.nameKo) → \(targetSp.nameKo)")
+                                    }
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(canUse ? Color.mint.opacity(0.24) : Color.secondary.opacity(0.1))
+                                    .foregroundStyle(canUse ? Color.teal : .secondary)
+                                    .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!canUse)
+                                .help(canUse ? "클릭해서 \(targetSp.nameKo)(으)로 진화 (보유 \(ownedQty)개)" : "[상점 > 진화 상점]에서 \(itemDef.nameKo) 구매 후 사용 가능")
+                            }
+                        }
                         if pet.isHoldingEverstone || canEquipEverstone {
                             Button {
                                 store.toggleEverstone(on: pet.id)
@@ -677,61 +762,205 @@ struct MenuBarPopoverView: View {
                 .background(Color.yellow.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                // Shop Items
-                ForEach(ShopItem.allCases) { item in
-                    let alreadyActive = (item == .shinyCharm && store.state.nextEggShinyBoost)
-                        || (item == .rareEggCharm && store.state.nextEggRareBoost)
-                    let canAfford = store.state.coins >= item.price && !alreadyActive
-
-                    HStack(spacing: 10) {
-                        ItemSpriteView(kind: itemSpriteKind(for: item), size: 24)
-                            .frame(width: 36, height: 36)
-                            .background(Color.primary.opacity(0.05))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.nameKo)
-                                .font(.subheadline.weight(.semibold))
-                            Text(item.descriptionKo)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer()
-
-                        Button {
-                            store.buyItem(item)
-                        } label: {
-                            HStack(spacing: 3) {
-                                if !alreadyActive {
-                                    ItemSpriteView(kind: .gimmighoulCoin, size: 13)
-                                }
-                                Text(alreadyActive ? "적용중" : "\(item.price)")
-                            }
-                            .font(.caption.monospacedDigit().weight(.bold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
-                            .foregroundStyle(canAfford ? .orange : .secondary)
-                            .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canAfford)
+                // Sub-tab Picker: 일반 상점 vs 진화 상점
+                Picker("", selection: $uiState.shopSubTab) {
+                    ForEach(ShopSubTab.allCases, id: \.self) { sub in
+                        Text(sub.rawValue).tag(sub)
                     }
-                    .padding(10)
-                    .background(Color.secondary.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
+                .pickerStyle(.segmented)
 
-                Text("구매한 메가스톤·다이수프·이상한사탕은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 먹일 수 있어요.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                if uiState.shopSubTab == .general {
+                    // General Shop Items
+                    ForEach(ShopItem.allCases) { item in
+                        let alreadyActive = (item == .shinyCharm && store.state.nextEggShinyBoost)
+                            || (item == .rareEggCharm && store.state.nextEggRareBoost)
+                        let canAfford = store.state.coins >= item.price && !alreadyActive
+
+                        HStack(spacing: 10) {
+                            ItemSpriteView(kind: itemSpriteKind(for: item), size: 24)
+                                .frame(width: 36, height: 36)
+                                .background(Color.primary.opacity(0.05))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.nameKo)
+                                    .font(.subheadline.weight(.semibold))
+                                Text(item.descriptionKo)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Spacer()
+
+                            Button {
+                                store.buyItem(item)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    if !alreadyActive {
+                                        ItemSpriteView(kind: .gimmighoulCoin, size: 13)
+                                    }
+                                    Text(alreadyActive ? "적용중" : "\(item.price)")
+                                }
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                                .foregroundStyle(canAfford ? .orange : .secondary)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canAfford)
+                        }
+                        .padding(10)
+                        .background(Color.secondary.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+
+                    Text("구매한 메가스톤·다이수프·이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 사용할 수 있어요.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                } else {
+                    evolutionShopContent
+                }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }
+    }
+
+    @ViewBuilder
+    private var evolutionShopContent: some View {
+        let recommended = store.recommendedEvoItemsForOwned()
+
+        // Recommended section for currently owned Pokémon
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text("⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.teal)
+                Spacer()
+                if !recommended.isEmpty {
+                    Text("\(recommended.count)종")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if recommended.isEmpty {
+                Text("현재 보유한 포켓몬 중 진화 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(recommended) { item in
+                    let targetNames = ownedNamesUsingEvoItem(item.id)
+                    evoShopRow(item: item, subtitleOverride: "사용 가능: \(targetNames.joined(separator: ", "))", highlight: true)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.teal.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+        // Full 26 Evolution Items grouped by category
+        ForEach(EvoItemCategory.allCases, id: \.self) { category in
+            let items = PokemonCatalog.allEvoItems.filter { $0.category == category }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(category.titleKo)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
+
+                ForEach(items) { item in
+                    evoShopRow(item: item, subtitleOverride: nil, highlight: false)
+                }
+            }
+        }
+    }
+
+    private func ownedNamesUsingEvoItem(_ itemId: String) -> [String] {
+        var names: [String] = []
+        for pet in store.state.owned {
+            guard let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { continue }
+            if sp.eligibleItemEvolutions(for: pet.gender).contains(where: { $0.itemId == itemId }) {
+                if !names.contains(sp.nameKo) {
+                    names.append(sp.nameKo)
+                }
+            }
+        }
+        return names
+    }
+
+    private func sampleTargetsText(for item: EvoShopItemDef) -> String {
+        var names: [String] = []
+        for sp in PokemonCatalog.shared.allSpecies {
+            if sp.evolutions.contains(where: { $0.kind == .item && $0.itemId == item.id }) {
+                names.append(sp.nameKo)
+            }
+        }
+        if names.isEmpty { return item.category.titleKo }
+        if names.count <= 3 {
+            return names.joined(separator: ", ") + " 진화"
+        }
+        return names.prefix(3).joined(separator: ", ") + " 등 \(names.count)종"
+    }
+
+    private func evoShopRow(item: EvoShopItemDef, subtitleOverride: String?, highlight: Bool) -> some View {
+        let canAfford = store.state.coins >= item.price
+        let ownedCount = store.state.inventory.count(of: item.id)
+
+        return HStack(spacing: 10) {
+            EvoItemSpriteView(slug: item.id, size: 24)
+                .frame(width: 36, height: 36)
+                .background(Color.primary.opacity(0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(item.nameKo)
+                        .font(.subheadline.weight(.semibold))
+                    if ownedCount > 0 {
+                        Text("보유 x\(ownedCount)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.teal.opacity(0.18))
+                            .foregroundStyle(.teal)
+                            .clipShape(Capsule())
+                    }
+                }
+                Text(subtitleOverride ?? sampleTargetsText(for: item))
+                    .font(.caption2)
+                    .foregroundStyle(highlight ? .teal : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer()
+
+            Button {
+                store.buyEvoItem(item.id)
+            } label: {
+                HStack(spacing: 3) {
+                    ItemSpriteView(kind: .gimmighoulCoin, size: 13)
+                    Text("\(item.price)")
+                }
+                .font(.caption.monospacedDigit().weight(.bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                .foregroundStyle(canAfford ? .orange : .secondary)
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canAfford)
+        }
+        .padding(9)
+        .background(highlight ? Color.primary.opacity(0.05) : Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private func itemSpriteKind(for item: ShopItem) -> ItemSpriteKind {

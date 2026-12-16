@@ -117,6 +117,29 @@ class SpriteDiskCache:
         except Exception:
             return None
 
+    def fetch_evo_item_png(self, slug: str) -> Optional[bytes]:
+        local = self.item_cache_dir / f"evo_{slug}.png"
+        if local.is_file():
+            try:
+                data = local.read_bytes()
+                if data:
+                    return data
+            except OSError:
+                pass
+        url = f"{POKEAPI_SPRITE_BASE}/items/{slug}.png"
+        req = urllib.request.Request(url, headers={"User-Agent": "PokeRoam-Win/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if resp.status != 200:
+                    return None
+                data = resp.read()
+                if not data:
+                    return None
+                local.write_bytes(data)
+                return data
+        except Exception:
+            return None
+
     def fetch_file(self, remote_subpath: str) -> Optional[bytes]:
         local = self.cache_dir / remote_subpath
         if local.is_file():
@@ -278,6 +301,41 @@ class QtSpriteManager:
 
     def get_cached_item(self, item_key: str):
         return self._item_memory.get(item_key)
+
+    def get_cached_evo_item(self, slug: str):
+        return self._item_memory.get(f"evo:{slug}")
+
+    def load_evo_item_async(self, slug: str, callback: Callable[[Optional[object]], None]) -> None:
+        key = f"evo:{slug}"
+        if key in self._item_memory:
+            callback(self._item_memory[key])
+            return
+        if key in self._item_pending:
+            self._item_pending[key].append(callback)
+            return
+        self._item_pending[key] = [callback]
+
+        def worker() -> None:
+            raw = self._disk.fetch_evo_item_png(slug)
+
+            def on_main() -> None:
+                pm = None
+                if raw:
+                    from PySide6.QtGui import QImage, QPixmap
+
+                    img = QImage()
+                    if img.loadFromData(raw, "PNG"):
+                        img = self._process_item_qimage(img, strip_white_halo=False)
+                        pm = QPixmap.fromImage(img)
+                if pm is not None:
+                    self._item_memory[key] = pm
+                cbs = self._item_pending.pop(key, [])
+                for cb in cbs:
+                    cb(pm)
+
+            self._invoker(on_main)
+
+        self._executor.submit(worker)
 
     def load_item_async(self, item_key: str, callback: Callable[[Optional[object]], None]) -> None:
         if item_key in self._item_memory:

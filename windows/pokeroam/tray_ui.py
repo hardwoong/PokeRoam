@@ -27,7 +27,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .catalog import PokemonCatalog, PokemonSpecialForm, PokemonSpecies
+from .catalog import (
+    ALL_EVO_ITEMS,
+    EVO_CATEGORY_TITLE_KO,
+    EVO_ITEM_BY_ID,
+    EvoShopItemDef,
+    PokemonCatalog,
+    PokemonSpecialForm,
+    PokemonSpecies,
+)
 from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 
@@ -133,6 +141,32 @@ class ItemIconLabel(QLabel):
         self.setPixmap(scaled)
 
 
+class EvoItemIconLabel(QLabel):
+    def __init__(self, slug: str, sprites: QtSpriteManager, size: int = 24) -> None:
+        super().__init__()
+        self._slug = slug
+        self._size = size
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cached = sprites.get_cached_evo_item(slug)
+        if cached:
+            self._apply(cached)
+        else:
+            sprites.load_evo_item_async(slug, self._on_loaded)
+
+    def _on_loaded(self, pm) -> None:
+        if pm is not None:
+            self._apply(pm)
+
+    def _apply(self, pm: QPixmap) -> None:
+        scaled = pm.scaled(
+            QSize(self._size, self._size),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
+        self.setPixmap(scaled)
+
+
 class PokemonThumbLabel(QLabel):
     def __init__(
         self,
@@ -178,6 +212,32 @@ class PokemonThumbLabel(QLabel):
         self.setPixmap(scaled)
 
 
+class EvoItemIconLabel(QLabel):
+    def __init__(self, slug: str, sprites: QtSpriteManager, size: int = 24) -> None:
+        super().__init__()
+        self._slug = slug
+        self._size = size
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cached = sprites.get_cached_evo_item(slug)
+        if cached:
+            self._apply(cached)
+        else:
+            sprites.load_evo_item_async(slug, self._on_loaded)
+
+    def _on_loaded(self, pm) -> None:
+        if pm is not None:
+            self._apply(pm)
+
+    def _apply(self, pm: QPixmap) -> None:
+        scaled = pm.scaled(
+            QSize(self._size, self._size),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
+        self.setPixmap(scaled)
+
+
 class DashboardWindow(QWidget):
     def __init__(
         self,
@@ -193,6 +253,7 @@ class DashboardWindow(QWidget):
         self.on_quit = on_quit
         self._selected_gen = 0
         self._dex_query = ""
+        self._shop_sub_tab = "general"
 
         self.setWindowTitle("PokeRoam")
         self.setWindowIcon(build_pokeball_icon(64))
@@ -625,8 +686,13 @@ class DashboardWindow(QWidget):
         top = QHBoxLayout()
         shiny = " ✨" if pet.is_shiny else ""
         f_icon = ("💎 " if active_form.kind == "mega" else "🌋 ") if active_form else ""
+        g_html = ""
+        if pet.gender == "male":
+            g_html = " <span style='color:#60A5FA;font-weight:bold;'>♂</span>"
+        elif pet.gender == "female":
+            g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
         name_lbl = QLabel(
-            f"<b>{f_icon}{pet.display_name_ko}{shiny}</b>  <span style='color:#9AA4B2;'>Lv.{pet.level}</span>"
+            f"<b>{f_icon}{pet.display_name_ko}</b>{g_html}{shiny}  <span style='color:#9AA4B2;'>Lv.{pet.level}</span>"
         )
         name_lbl.setStyleSheet("font-size: 12px;")
         rarity_lbl = QLabel(sp.rarity_label_ko)
@@ -642,11 +708,23 @@ class DashboardWindow(QWidget):
         bar = QProgressBar()
         bar.setRange(0, 1000)
         bar.setTextVisible(False)
-        evo = pet.next_evolution_info
-        if evo is not None:
-            prog, lvl, _method = evo
+        auto_evo = pet.auto_evolution_display
+        if auto_evo is not None:
+            prog, label, kind = auto_evo
             bar.setValue(int(prog * 1000))
-            txt = "진화 잠금" if pet.is_holding_everstone else f"Lv.{lvl} 진화"
+            if pet.is_holding_everstone:
+                chunk_color = "#6B7280"
+            elif kind == "friendship":
+                chunk_color = "#F472B6"
+            elif kind == "walk":
+                chunk_color = "#14B8A6"
+            else:
+                chunk_color = "#4C9AFF"
+            bar.setStyleSheet(
+                "QProgressBar { background-color: #1A1D24; border-radius: 4px; height: 8px; }"
+                f"QProgressBar::chunk {{ background-color: {chunk_color}; border-radius: 4px; }}"
+            )
+            txt = "진화 잠금" if pet.is_holding_everstone else label
         else:
             mastery = min(pet.growth_ep / pet.max_growth_ep, 1.0)
             bar.setValue(int(mastery * 1000))
@@ -658,7 +736,7 @@ class DashboardWindow(QWidget):
         prog_row.addWidget(bar)
         pl = QLabel(txt)
         pl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-        pl.setFixedWidth(56)
+        pl.setMinimumWidth(68)
         pl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         prog_row.addWidget(pl)
         mid.addLayout(prog_row)
@@ -673,14 +751,17 @@ class DashboardWindow(QWidget):
         hl.addWidget(btn)
         outer.addLayout(hl)
 
-        # Item usage, Everstone & Mega/Gigantamax form controls
+        # Item usage, Evolution Items, Everstone & Mega/Gigantamax form controls
+        pet_gender = pet.gender or "genderless"
+        item_evos = sp.eligible_item_evolutions(pet_gender)
         can_equip_everstone = (
-            sp.has_evolution
+            sp.has_any_evolution(pet_gender)
             and not pet.is_holding_everstone
             and self.store.inventory.everstones > 0
         )
         has_actions = (
-            bool(sp.special_forms)
+            bool(item_evos)
+            or bool(sp.special_forms)
             or (self.store.inventory.rare_candies > 0 and not pet.is_mastered)
             or pet.is_holding_everstone
             or can_equip_everstone
@@ -689,6 +770,31 @@ class DashboardWindow(QWidget):
         if has_actions:
             act_row = QHBoxLayout()
             act_row.setSpacing(5)
+
+            cat = PokemonCatalog.shared()
+            for evo in item_evos:
+                if not evo.item_id or evo.item_id not in EVO_ITEM_BY_ID:
+                    continue
+                item_def = EVO_ITEM_BY_ID[evo.item_id]
+                target_sp = cat.species(evo.to_id)
+                if target_sp is None:
+                    continue
+                qty = self.store.inventory.count(evo.item_id)
+                can_use = qty > 0
+                evbtn = QPushButton(f"{item_def.name_ko} → {target_sp.name_ko}")
+                evbtn.setEnabled(can_use)
+                evbtn.setToolTip(
+                    f"클릭해서 {target_sp.name_ko}(으)로 진화 (보유 {qty}개)"
+                    if can_use
+                    else f"[상점 > 진화 상점]에서 {item_def.name_ko} 구매 후 사용 가능"
+                )
+                evbtn.setStyleSheet(
+                    "font-size: 10px; padding: 3px 7px; background: rgba(20,184,166,0.25); color: #5EEAD4;"
+                    if can_use
+                    else "font-size: 10px; padding: 3px 7px; color: #7C8596;"
+                )
+                evbtn.clicked.connect(lambda _c=False, p=pid, e=evo: self.store.use_evo_item(p, e))
+                act_row.addWidget(evbtn)
 
             if pet.is_holding_everstone or can_equip_everstone:
                 ebtn = QPushButton("진화 잠금 해제" if pet.is_holding_everstone else "변함없는돌 장착")
@@ -816,55 +922,184 @@ class DashboardWindow(QWidget):
 
         self._shop_layout.addWidget(bal)
 
-        for item in SHOP_ITEMS:
-            already = (
-                (item.item_id == "shinyCharm" and self.store.next_egg_shiny_boost)
-                or (item.item_id == "rareEggCharm" and self.store.next_egg_rare_boost)
+        # Sub-tab switcher: 일반 상점 vs 진화 상점
+        sub_row = QHBoxLayout()
+        sub_row.setSpacing(6)
+        for sub_key, sub_label in [("general", "일반 상점"), ("evolution", "진화 상점")]:
+            sbtn = QPushButton(sub_label)
+            active = self._shop_sub_tab == sub_key
+            sbtn.setStyleSheet(
+                "background-color: #4C9AFF; color: white; font-weight: bold; padding: 5px;"
+                if active
+                else "background-color: #252932; color: #A0A8B8; padding: 5px;"
             )
-            can_buy = self.store.coins >= item.price and not already
-            card = QFrame()
-            card.setObjectName("card")
-            hl = QHBoxLayout(card)
-            hl.setContentsMargins(10, 8, 10, 8)
-            hl.setSpacing(10)
+            sbtn.clicked.connect(lambda _c=False, k=sub_key: self._set_shop_sub_tab(k))
+            sub_row.addWidget(sbtn, 1)
+        sub_wrap = QWidget()
+        sub_wrap.setLayout(sub_row)
+        sub_row.setContentsMargins(0, 0, 0, 0)
+        self._shop_layout.addWidget(sub_wrap)
 
-            icon_box = QFrame()
-            icon_box.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
-            icon_box.setFixedSize(36, 36)
-            il = QVBoxLayout(icon_box)
-            il.setContentsMargins(3, 3, 3, 3)
-            il.addWidget(
-                ItemIconLabel(SHOP_ITEM_SPRITE_KEY[item.item_id], self.sprites, size=24),
-                alignment=Qt.AlignmentFlag.AlignCenter,
-            )
-            hl.addWidget(icon_box)
+        if self._shop_sub_tab == "general":
+            for item in SHOP_ITEMS:
+                already = (
+                    (item.item_id == "shinyCharm" and self.store.next_egg_shiny_boost)
+                    or (item.item_id == "rareEggCharm" and self.store.next_egg_rare_boost)
+                )
+                can_buy = self.store.coins >= item.price and not already
+                card = QFrame()
+                card.setObjectName("card")
+                hl = QHBoxLayout(card)
+                hl.setContentsMargins(10, 8, 10, 8)
+                hl.setSpacing(10)
 
-            info = QVBoxLayout()
-            info.setSpacing(2)
-            nl = QLabel(f"<b>{item.name_ko}</b>")
-            nl.setStyleSheet("font-size: 12px;")
-            dl = QLabel(item.desc_ko)
-            dl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-            dl.setWordWrap(True)
-            info.addWidget(nl)
-            info.addWidget(dl)
-            hl.addLayout(info, 1)
+                icon_box = QFrame()
+                icon_box.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
+                icon_box.setFixedSize(36, 36)
+                il = QVBoxLayout(icon_box)
+                il.setContentsMargins(3, 3, 3, 3)
+                il.addWidget(
+                    ItemIconLabel(SHOP_ITEM_SPRITE_KEY[item.item_id], self.sprites, size=24),
+                    alignment=Qt.AlignmentFlag.AlignCenter,
+                )
+                hl.addWidget(icon_box)
 
-            bbtn = QPushButton("적용중" if already else f"{item.price} 코인")
-            bbtn.setEnabled(can_buy)
-            bbtn.setFixedWidth(74)
-            if can_buy:
-                bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
-            iid = item.item_id
-            bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_item(k))
-            hl.addWidget(bbtn)
-            self._shop_layout.addWidget(card)
+                info = QVBoxLayout()
+                info.setSpacing(2)
+                nl = QLabel(f"<b>{item.name_ko}</b>")
+                nl.setStyleSheet("font-size: 12px;")
+                dl = QLabel(item.desc_ko)
+                dl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+                dl.setWordWrap(True)
+                info.addWidget(nl)
+                info.addWidget(dl)
+                hl.addLayout(info, 1)
 
-        tip = QLabel("구매한 메가스톤·다이수프·이상한사탕은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 먹일 수 있어요.")
-        tip.setStyleSheet("font-size: 10px; color: #9AA4B2; padding: 2px;")
-        tip.setWordWrap(True)
-        self._shop_layout.addWidget(tip)
+                bbtn = QPushButton("적용중" if already else f"{item.price} 코인")
+                bbtn.setEnabled(can_buy)
+                bbtn.setFixedWidth(74)
+                if can_buy:
+                    bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
+                iid = item.item_id
+                bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_item(k))
+                hl.addWidget(bbtn)
+                self._shop_layout.addWidget(card)
+
+            tip = QLabel("구매한 메가스톤·다이수프·이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 사용할 수 있어요.")
+            tip.setStyleSheet("font-size: 10px; color: #9AA4B2; padding: 2px;")
+            tip.setWordWrap(True)
+            self._shop_layout.addWidget(tip)
+        else:
+            self._render_evolution_shop()
+
         self._shop_layout.addStretch()
+
+    def _set_shop_sub_tab(self, sub_key: str) -> None:
+        if self._shop_sub_tab != sub_key:
+            self._shop_sub_tab = sub_key
+            self._render_shop()
+
+    def _owned_names_using_evo_item(self, item_id: str) -> List[str]:
+        cat = PokemonCatalog.shared()
+        names: List[str] = []
+        for pet in self.store.owned:
+            sp = cat.species(pet.species_id)
+            if sp is None:
+                continue
+            if any(e.item_id == item_id for e in sp.eligible_item_evolutions(pet.gender or "genderless")):
+                if sp.name_ko not in names:
+                    names.append(sp.name_ko)
+        return names
+
+    def _sample_targets_text(self, item: EvoShopItemDef) -> str:
+        names: List[str] = []
+        for sp in PokemonCatalog.shared().all_species:
+            if any(e.kind == "item" and e.item_id == item.item_id for e in sp.evolutions):
+                names.append(sp.name_ko)
+        if not names:
+            return EVO_CATEGORY_TITLE_KO.get(item.category, item.category)
+        if len(names) <= 3:
+            return ", ".join(names) + " 진화"
+        return ", ".join(names[:3]) + f" 등 {len(names)}종"
+
+    def _make_evo_shop_row(
+        self, item: EvoShopItemDef, subtitle: Optional[str] = None, highlight: bool = False
+    ) -> QFrame:
+        can_buy = self.store.coins >= item.price
+        owned_cnt = self.store.inventory.count(item.item_id)
+
+        card = QFrame()
+        card.setObjectName("petRow" if highlight else "card")
+        hl = QHBoxLayout(card)
+        hl.setContentsMargins(10, 7, 10, 7)
+        hl.setSpacing(10)
+
+        icon_box = QFrame()
+        icon_box.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
+        icon_box.setFixedSize(36, 36)
+        il = QVBoxLayout(icon_box)
+        il.setContentsMargins(3, 3, 3, 3)
+        il.addWidget(
+            EvoItemIconLabel(item.item_id, self.sprites, size=24),
+            alignment=Qt.AlignmentFlag.AlignCenter,
+        )
+        hl.addWidget(icon_box)
+
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        qty_html = (
+            f"  <span style='color:#5EEAD4;font-size:10px;'>보유 x{owned_cnt}</span>"
+            if owned_cnt > 0
+            else ""
+        )
+        nl = QLabel(f"<b>{item.name_ko}</b>{qty_html}")
+        nl.setStyleSheet("font-size: 12px;")
+        dl = QLabel(subtitle or self._sample_targets_text(item))
+        dl.setStyleSheet(f"font-size: 10px; color: {'#5EEAD4' if highlight else '#9AA4B2'};")
+        dl.setWordWrap(True)
+        info.addWidget(nl)
+        info.addWidget(dl)
+        hl.addLayout(info, 1)
+
+        bbtn = QPushButton(f"{item.price} 코인")
+        bbtn.setEnabled(can_buy)
+        bbtn.setFixedWidth(74)
+        if can_buy:
+            bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
+        iid = item.item_id
+        bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_evo_item(k))
+        hl.addWidget(bbtn)
+        return card
+
+    def _render_evolution_shop(self) -> None:
+        recommended = self.store.recommended_evo_items_for_owned()
+        rec_box = QFrame()
+        rec_box.setStyleSheet("background: rgba(20,184,166,0.10); border-radius: 10px;")
+        rl = QVBoxLayout(rec_box)
+        rl.setContentsMargins(10, 8, 10, 8)
+        rl.setSpacing(6)
+        rh = QLabel(f"<b>⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템</b> ({len(recommended)}종)")
+        rh.setStyleSheet("font-size: 11px; color: #5EEAD4; background: transparent;")
+        rl.addWidget(rh)
+
+        if not recommended:
+            empty = QLabel("현재 보유한 포켓몬 중 진화 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
+            empty.setStyleSheet("font-size: 10px; color: #9AA4B2; background: transparent;")
+            empty.setWordWrap(True)
+            rl.addWidget(empty)
+        else:
+            for item in recommended:
+                targets = ", ".join(self._owned_names_using_evo_item(item.item_id))
+                rl.addWidget(self._make_evo_shop_row(item, subtitle=f"사용 가능: {targets}", highlight=True))
+        self._shop_layout.addWidget(rec_box)
+
+        for cat_key in ("stone", "trade", "special"):
+            hdr = QLabel(f"<b>{EVO_CATEGORY_TITLE_KO[cat_key]}</b>")
+            hdr.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 4px 2px 0px 2px;")
+            self._shop_layout.addWidget(hdr)
+            for item in ALL_EVO_ITEMS:
+                if item.category == cat_key:
+                    self._shop_layout.addWidget(self._make_evo_shop_row(item))
 
     def _render_dex(self) -> None:
         self._clear_layout(self._dex_grid)

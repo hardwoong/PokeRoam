@@ -1,6 +1,7 @@
 """Gen 1-9 Pokémon catalog, weighted hatcher, and official evolution level rules."""
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import random
@@ -9,6 +10,62 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+
+GENDER_SYMBOL: Dict[str, str] = {
+    "male": "♂",
+    "female": "♀",
+    "genderless": "",
+}
+
+EVO_CATEGORY_TITLE_KO: Dict[str, str] = {
+    "stone": "진화의 돌",
+    "trade": "통신교환",
+    "special": "전용 진화 도구",
+}
+
+
+@dataclass(frozen=True)
+class EvoShopItemDef:
+    item_id: str
+    name_ko: str
+    category: str  # "stone" | "trade" | "special"
+    price: int
+
+
+ALL_EVO_ITEMS: Tuple[EvoShopItemDef, ...] = (
+    # 10 Evolution Stones (300 coins)
+    EvoShopItemDef("fire-stone", "불꽃의돌", "stone", 300),
+    EvoShopItemDef("water-stone", "물의돌", "stone", 300),
+    EvoShopItemDef("thunder-stone", "천둥의돌", "stone", 300),
+    EvoShopItemDef("leaf-stone", "리프의돌", "stone", 300),
+    EvoShopItemDef("moon-stone", "달의돌", "stone", 300),
+    EvoShopItemDef("sun-stone", "태양의돌", "stone", 300),
+    EvoShopItemDef("shiny-stone", "빛의돌", "stone", 300),
+    EvoShopItemDef("dusk-stone", "어둠의돌", "stone", 300),
+    EvoShopItemDef("dawn-stone", "각성의돌", "stone", 300),
+    EvoShopItemDef("ice-stone", "얼음의돌", "stone", 300),
+    # Trade Evolution (400 coins)
+    EvoShopItemDef("linking-cord", "연결의 끈", "trade", 400),
+    # Dedicated Evolution Items (350 coins)
+    EvoShopItemDef("prism-scale", "고운비늘", "special", 350),
+    EvoShopItemDef("razor-claw", "예리한손톱", "special", 350),
+    EvoShopItemDef("razor-fang", "예리한이빨", "special", 350),
+    EvoShopItemDef("oval-stone", "동글동글돌", "special", 350),
+    EvoShopItemDef("strawberry-sweet", "딸기사탕공예", "special", 350),
+    EvoShopItemDef("tart-apple", "새콤한사과", "special", 350),
+    EvoShopItemDef("sweet-apple", "달콤한사과", "special", 350),
+    EvoShopItemDef("syrupy-apple", "꿀맛사과", "special", 350),
+    EvoShopItemDef("auspicious-armor", "축복받은갑옷", "special", 350),
+    EvoShopItemDef("malicious-armor", "저주받은갑옷", "special", 350),
+    EvoShopItemDef("black-augurite", "검은휘석", "special", 350),
+    EvoShopItemDef("peat-block", "피트블록", "special", 350),
+    EvoShopItemDef("cracked-pot", "깨진포트", "special", 350),
+    EvoShopItemDef("unremarkable-teacup", "범작찻잔", "special", 350),
+    EvoShopItemDef("metal-alloy", "복합금속", "special", 350),
+)
+
+EVO_ITEM_BY_ID: Dict[str, EvoShopItemDef] = {item.item_id: item for item in ALL_EVO_ITEMS}
 
 
 RARITY_LABEL_KO: Dict[str, str] = {
@@ -46,8 +103,29 @@ class PokemonSpecialForm:
 @dataclass(frozen=True)
 class PokemonEvolution:
     to_id: int
-    level: int
+    kind: str  # "level" | "item" | "friendship" | "walk"
+    level: Optional[int]
+    item_id: Optional[str]
+    time_of_day: Optional[str]  # "day" | "night" | None
+    gender: Optional[str]  # "male" | "female" | None
+    steps: Optional[int]
     method: str
+
+    def matches_gender(self, pet_gender: str) -> bool:
+        if not self.gender:
+            return True
+        return self.gender == pet_gender
+
+    def matches_time_of_day(self, now: Optional[datetime.datetime] = None) -> bool:
+        if not self.time_of_day:
+            return True
+        hour = (now or datetime.datetime.now()).hour
+        is_day = 6 <= hour < 19
+        if self.time_of_day == "day":
+            return is_day
+        if self.time_of_day == "night":
+            return not is_day
+        return True
 
 
 @dataclass(frozen=True)
@@ -58,6 +136,7 @@ class PokemonSpecies:
     name_en: str
     generation: int
     capture_rate: int
+    gender_rate: int
     is_legendary: bool
     is_mythical: bool
     rarity: str
@@ -81,6 +160,24 @@ class PokemonSpecies:
                 return f
         return None
 
+    def roll_gender(self) -> str:
+        if self.gender_rate < 0:
+            return "genderless"
+        if self.gender_rate == 0:
+            return "male"
+        if self.gender_rate >= 8:
+            return "female"
+        return "female" if random.random() * 8.0 < float(self.gender_rate) else "male"
+
+    def eligible_auto_evolutions(self, gender: str) -> List[PokemonEvolution]:
+        return [e for e in self.evolutions if e.kind != "item" and e.matches_gender(gender)]
+
+    def eligible_item_evolutions(self, gender: str) -> List[PokemonEvolution]:
+        return [e for e in self.evolutions if e.kind == "item" and e.matches_gender(gender)]
+
+    def has_any_evolution(self, gender: str) -> bool:
+        return any(e.matches_gender(gender) for e in self.evolutions)
+
     @property
     def rarity_label_ko(self) -> str:
         return RARITY_LABEL_KO.get(self.rarity, self.rarity)
@@ -100,8 +197,13 @@ class PokemonCatalog:
             evos = tuple(
                 PokemonEvolution(
                     to_id=int(e["toId"]),
-                    level=int(e["level"]),
-                    method=str(e.get("method", f"Lv.{e['level']}")),
+                    kind=str(e.get("kind", "level")),
+                    level=int(e["level"]) if e.get("level") is not None else None,
+                    item_id=e.get("itemId"),
+                    time_of_day=e.get("timeOfDay"),
+                    gender=e.get("gender"),
+                    steps=int(e["steps"]) if e.get("steps") is not None else None,
+                    method=str(e.get("method", "")),
                 )
                 for e in item.get("evolutions", [])
             )
@@ -124,6 +226,7 @@ class PokemonCatalog:
                     name_en=str(item["nameEn"]),
                     generation=int(item["generation"]),
                     capture_rate=int(item.get("captureRate", 45)),
+                    gender_rate=int(item.get("genderRate", -1)),
                     is_legendary=bool(item.get("isLegendary", False)),
                     is_mythical=bool(item.get("isMythical", False)),
                     rarity=str(item.get("rarity", "common")),
@@ -208,12 +311,16 @@ class PokemonCatalog:
             return RARITY_MAX_EP["common"]
         return RARITY_MAX_EP.get(current.rarity, RARITY_MAX_EP["common"])
 
-    def target_evolution(self, species: PokemonSpecies, pet_id: str) -> Optional[PokemonEvolution]:
-        if not species.evolutions:
+    def ep_threshold(self, species_id: int, level: int) -> float:
+        max_ep = self.line_max_growth_ep(species_id)
+        lvl = max(2, min(100, level))
+        return max_ep * float(lvl - 1) / 99.0
+
+    def deterministic_pick(self, options: List[PokemonEvolution], pet_id: str) -> Optional[PokemonEvolution]:
+        if not options:
             return None
-        if len(species.evolutions) == 1:
-            return species.evolutions[0]
-        # Deterministic FNV-1a over UUID bytes (matches macOS PokeRoam)
+        if len(options) == 1:
+            return options[0]
         try:
             raw = uuid.UUID(pet_id).bytes
         except Exception:
@@ -222,15 +329,4 @@ class PokemonCatalog:
         for b in raw:
             h ^= b
             h = (h * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-        return species.evolutions[h % len(species.evolutions)]
-
-    def next_evolution(
-        self, species: PokemonSpecies, pet_id: str
-    ) -> Optional[Tuple[float, PokemonEvolution]]:
-        evo = self.target_evolution(species, pet_id)
-        if evo is None:
-            return None
-        max_ep = self.line_max_growth_ep(species.id)
-        lvl = max(2, min(100, evo.level))
-        threshold_ep = max_ep * float(lvl - 1) / 99.0
-        return threshold_ep, evo
+        return options[h % len(options)]

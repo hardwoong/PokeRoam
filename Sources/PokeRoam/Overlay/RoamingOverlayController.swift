@@ -34,6 +34,9 @@ private final class RoamingActor {
     var frameIndex: Int = 0
     var frameElapsed: TimeInterval = 0
     var lastMouseReactTime: TimeInterval = 0
+    var lastPettingFriendshipTime: TimeInterval = 0
+    var walkDistanceAccumulator: CGFloat = 0
+    var pendingWalkSteps: Int = 0
     var bubbleHideTime: TimeInterval = 0
     var zzzPhase: Int = 0
     var lastZzzUpdate: TimeInterval = 0
@@ -556,7 +559,8 @@ final class RoamingOverlayController {
                     formPrefix = ""
                 }
                 let displayName = actor.activeForm?.nameKo ?? actor.species.nameKo
-                let labelText = "\(formPrefix)\(shinyMark)\(displayName) Lv.\(petLevel)"
+                let genderSuffix = (pet?.gender.symbol.isEmpty == false) ? " \(pet!.gender.symbol)" : ""
+                let labelText = "\(formPrefix)\(shinyMark)\(displayName)\(genderSuffix) Lv.\(petLevel)"
                 actor.nameLayer.string = labelText
                 let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
                 let sz = (labelText as NSString).size(withAttributes: attr)
@@ -574,6 +578,10 @@ final class RoamingOverlayController {
                 actor.frameIndex = 0
                 actor.frameElapsed = 0
                 actor.showBubble(actor.isShiny ? "✨♥" : "♥", duration: 1.4, now: now)
+                if now - actor.lastPettingFriendshipTime >= 60.0 {
+                    actor.lastPettingFriendshipTime = now
+                    GameStore.shared.recordPetting(petId: actor.petId)
+                }
             }
 
             // Update behavior state machine
@@ -594,6 +602,19 @@ final class RoamingOverlayController {
                     actor.position.y += (dy / dist) * step
                     actor.direction = Self.direction8(dx: dx, dy: dy)
                     actor.currentAction = .walk
+
+                    // Track real desktop walk steps (~1 step per 48pt, batched every 10 steps)
+                    actor.walkDistanceAccumulator += step
+                    if actor.walkDistanceAccumulator >= 48.0 {
+                        let gained = Int(actor.walkDistanceAccumulator / 48.0)
+                        actor.walkDistanceAccumulator -= CGFloat(gained) * 48.0
+                        actor.pendingWalkSteps += gained
+                        if actor.pendingWalkSteps >= 10 {
+                            let flush = actor.pendingWalkSteps
+                            actor.pendingWalkSteps = 0
+                            GameStore.shared.recordWalkSteps(petId: actor.petId, steps: flush)
+                        }
+                    }
                 }
 
             case .idle(let until):

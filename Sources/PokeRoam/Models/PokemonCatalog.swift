@@ -1,5 +1,19 @@
 import Foundation
 
+enum PokemonGender: String, Codable, Hashable {
+    case male
+    case female
+    case genderless
+
+    var symbol: String {
+        switch self {
+        case .male: return "♂"
+        case .female: return "♀"
+        case .genderless: return ""
+        }
+    }
+}
+
 enum PokemonRarity: String, Codable, CaseIterable {
     case common
     case uncommon
@@ -24,7 +38,7 @@ enum PokemonRarity: String, Codable, CaseIterable {
         }
     }
 
-    /// Total EP needed to reach max evolution / Lv.100 mastery (heavy long-term pacing)
+    /// Total EP needed to reach Lv.100 mastery (heavy long-term pacing)
     var maxGrowthEP: Double {
         switch self {
         case .common: return 220_000
@@ -58,10 +72,59 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     var id: String { formId }
 }
 
-struct PokemonEvolution: Codable, Hashable {
+enum EvolutionKind: String, Codable, Hashable {
+    case level
+    case item
+    case friendship
+    case walk
+}
+
+struct PokemonEvolution: Codable, Hashable, Identifiable {
     let toId: Int
-    let level: Int
+    let kind: EvolutionKind
+    let level: Int?
+    let itemId: String?
+    let timeOfDay: String? // "day" | "night" | nil
+    let gender: String?    // "male" | "female" | nil
+    let steps: Int?
     let method: String
+
+    var id: String { "\(toId)-\(kind.rawValue)-\(itemId ?? "")" }
+
+    func matchesGender(_ g: PokemonGender) -> Bool {
+        guard let req = gender else { return true }
+        return req == g.rawValue
+    }
+
+    func matchesTimeOfDay(_ date: Date = Date()) -> Bool {
+        guard let req = timeOfDay else { return true }
+        let hour = Calendar.current.component(.hour, from: date)
+        let isDay = (6..<19).contains(hour)
+        if req == "day" { return isDay }
+        if req == "night" { return !isDay }
+        return true
+    }
+}
+
+enum EvoItemCategory: String, CaseIterable {
+    case stone
+    case trade
+    case special
+
+    var titleKo: String {
+        switch self {
+        case .stone: return "진화의 돌"
+        case .trade: return "통신교환"
+        case .special: return "전용 진화 도구"
+        }
+    }
+}
+
+struct EvoShopItemDef: Identifiable, Hashable {
+    let id: String       // PokéAPI item slug (e.g. "fire-stone", "linking-cord")
+    let nameKo: String
+    let category: EvoItemCategory
+    let price: Int
 }
 
 struct PokemonSpecies: Codable, Identifiable, Hashable {
@@ -71,6 +134,7 @@ struct PokemonSpecies: Codable, Identifiable, Hashable {
     let nameEn: String
     let generation: Int
     let captureRate: Int
+    let genderRate: Int
     let isLegendary: Bool
     let isMythical: Bool
     let rarity: PokemonRarity
@@ -89,29 +153,65 @@ struct PokemonSpecies: Codable, Identifiable, Hashable {
         specialForms.first { $0.formId == formId }
     }
 
-    /// 0 for base, 1 for stage 1, 2 for stage 2
-    func evolutionStage(in catalog: PokemonCatalog) -> Int {
-        var stage = 0
-        var curr = evolvesFrom
-        var guardCount = 0
-        while let parentId = curr, guardCount < 4 {
-            stage += 1
-            curr = catalog.species(id: parentId)?.evolvesFrom
-            guardCount += 1
-        }
-        return stage
+    /// Rolls canonical gender from PokéAPI gender_rate (-1: genderless, 0: 100% M, 8: 100% F, 1..7: N/8 F).
+    func rollGender() -> PokemonGender {
+        if genderRate < 0 { return .genderless }
+        if genderRate == 0 { return .male }
+        if genderRate >= 8 { return .female }
+        return Double.random(in: 0..<8.0) < Double(genderRate) ? .female : .male
     }
 
-    /// Total remaining stages including self (e.g. Bulbasaur -> 3, Ivysaur -> 2, Venusaur -> 1)
-    func maxChainLengthFromHere(in catalog: PokemonCatalog) -> Int {
-        if evolvesTo.isEmpty { return 1 }
-        let childMax = evolvesTo.compactMap { catalog.species(id: $0)?.maxChainLengthFromHere(in: catalog) }.max() ?? 0
-        return 1 + childMax
+    func eligibleAutoEvolutions(for gender: PokemonGender) -> [PokemonEvolution] {
+        evolutions.filter { $0.kind != .item && $0.matchesGender(gender) }
+    }
+
+    func eligibleItemEvolutions(for gender: PokemonGender) -> [PokemonEvolution] {
+        evolutions.filter { $0.kind == .item && $0.matchesGender(gender) }
+    }
+
+    func hasAnyEvolution(for gender: PokemonGender) -> Bool {
+        evolutions.contains { $0.matchesGender(gender) }
     }
 }
 
 final class PokemonCatalog {
     static let shared = PokemonCatalog()
+
+    static let allEvoItems: [EvoShopItemDef] = [
+        // 10 Evolution Stones (300 coins)
+        EvoShopItemDef(id: "fire-stone", nameKo: "불꽃의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "water-stone", nameKo: "물의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "thunder-stone", nameKo: "천둥의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "leaf-stone", nameKo: "리프의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "moon-stone", nameKo: "달의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "sun-stone", nameKo: "태양의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "shiny-stone", nameKo: "빛의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "dusk-stone", nameKo: "어둠의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "dawn-stone", nameKo: "각성의돌", category: .stone, price: 300),
+        EvoShopItemDef(id: "ice-stone", nameKo: "얼음의돌", category: .stone, price: 300),
+        // Trade Evolution (400 coins)
+        EvoShopItemDef(id: "linking-cord", nameKo: "연결의 끈", category: .trade, price: 400),
+        // Dedicated Evolution Items (350 coins)
+        EvoShopItemDef(id: "prism-scale", nameKo: "고운비늘", category: .special, price: 350),
+        EvoShopItemDef(id: "razor-claw", nameKo: "예리한손톱", category: .special, price: 350),
+        EvoShopItemDef(id: "razor-fang", nameKo: "예리한이빨", category: .special, price: 350),
+        EvoShopItemDef(id: "oval-stone", nameKo: "동글동글돌", category: .special, price: 350),
+        EvoShopItemDef(id: "strawberry-sweet", nameKo: "딸기사탕공예", category: .special, price: 350),
+        EvoShopItemDef(id: "tart-apple", nameKo: "새콤한사과", category: .special, price: 350),
+        EvoShopItemDef(id: "sweet-apple", nameKo: "달콤한사과", category: .special, price: 350),
+        EvoShopItemDef(id: "syrupy-apple", nameKo: "꿀맛사과", category: .special, price: 350),
+        EvoShopItemDef(id: "auspicious-armor", nameKo: "축복받은갑옷", category: .special, price: 350),
+        EvoShopItemDef(id: "malicious-armor", nameKo: "저주받은갑옷", category: .special, price: 350),
+        EvoShopItemDef(id: "black-augurite", nameKo: "검은휘석", category: .special, price: 350),
+        EvoShopItemDef(id: "peat-block", nameKo: "피트블록", category: .special, price: 350),
+        EvoShopItemDef(id: "cracked-pot", nameKo: "깨진포트", category: .special, price: 350),
+        EvoShopItemDef(id: "unremarkable-teacup", nameKo: "범작찻잔", category: .special, price: 350),
+        EvoShopItemDef(id: "metal-alloy", nameKo: "복합금속", category: .special, price: 350),
+    ]
+
+    static let evoItemById: [String: EvoShopItemDef] = Dictionary(
+        uniqueKeysWithValues: allEvoItems.map { ($0.id, $0) }
+    )
 
     let allSpecies: [PokemonSpecies]
     let baseSpecies: [PokemonSpecies]
@@ -130,7 +230,6 @@ final class PokemonCatalog {
                 break
             }
         }
-        // Only touch SwiftPM's Bundle.module if running via `swift run` outside an .app bundle
         if loaded.isEmpty {
             let spmBundleURL = Bundle.main.resourceURL?.appendingPathComponent("PokeRoam_PokeRoam.bundle")
             if let spmBundleURL,
@@ -150,10 +249,6 @@ final class PokemonCatalog {
         byId[id]
     }
 
-    /// Weighted random hatch across all Gen 1-9 base lines.
-    /// Non-legendary/mythical lines use official PokéAPI captureRate as weight,
-    /// while legendary/mythical lines are scaled so total legendary/mythical chance is ~0.85% (~1 in 118).
-    /// `rareBoost` restricts non-legendaries to rare+ and increases legendary/mythical odds 4x.
     func rollRandomHatch(shinyOdds: Int = 256, rareBoost: Bool = false) -> (species: PokemonSpecies, isShiny: Bool) {
         let nonLegendariesAll = baseSpecies.filter { !$0.isLegendary && !$0.isMythical }
         let nonLegendaries = rareBoost
@@ -167,7 +262,7 @@ final class PokemonCatalog {
         guard !pool.isEmpty else {
             let fallback = allSpecies.first ?? PokemonSpecies(
                 id: 25, dex: "0025", nameKo: "피카츄", nameEn: "Pikachu",
-                generation: 1, captureRate: 190, isLegendary: false, isMythical: false,
+                generation: 1, captureRate: 190, genderRate: 4, isLegendary: false, isMythical: false,
                 rarity: .common, evolvesFrom: nil, evolvesTo: [], evolutions: [],
                 shinyPath: "0025/0000/0001", specialForms: []
             )
@@ -203,27 +298,9 @@ final class PokemonCatalog {
         return current?.rarity.maxGrowthEP ?? PokemonRarity.common.maxGrowthEP
     }
 
-    /// Deterministically picks a fair evolution branch for a given pet UUID
-    /// so branching species (e.g. Eevee) have an equal chance for every branch.
-    func targetEvolution(for species: PokemonSpecies, petId: UUID) -> PokemonEvolution? {
-        guard !species.evolutions.isEmpty else { return nil }
-        if species.evolutions.count == 1 { return species.evolutions[0] }
-        let bytes = withUnsafeBytes(of: petId.uuid) { Array($0) }
-        var hash: UInt64 = 14695981039346656037
-        for b in bytes {
-            hash ^= UInt64(b)
-            hash &*= 1099511628211
-        }
-        let idx = Int(hash % UInt64(species.evolutions.count))
-        return species.evolutions[idx]
-    }
-
-    /// Computes the exact EP threshold matching the official (or mapped) evolution level.
-    func nextEvolution(for species: PokemonSpecies, petId: UUID) -> (ep: Double, evo: PokemonEvolution)? {
-        guard let evo = targetEvolution(for: species, petId: petId) else { return nil }
-        let maxEP = lineMaxGrowthEP(for: species.id)
-        let lvl = max(2, min(100, evo.level))
-        let thresholdEP = maxEP * Double(lvl - 1) / 99.0
-        return (thresholdEP, evo)
+    func epThreshold(for speciesId: Int, level: Int) -> Double {
+        let maxEP = lineMaxGrowthEP(for: speciesId)
+        let lvl = max(2, min(100, level))
+        return maxEP * Double(lvl - 1) / 99.0
     }
 }

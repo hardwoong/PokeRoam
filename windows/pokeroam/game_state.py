@@ -9,9 +9,18 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from .catalog import PokemonCatalog, PokemonSpecialForm, PokemonSpecies
+from .catalog import (
+    ALL_EVO_ITEMS,
+    EVO_ITEM_BY_ID,
+    GENDER_SYMBOL,
+    EvoShopItemDef,
+    PokemonCatalog,
+    PokemonEvolution,
+    PokemonSpecialForm,
+    PokemonSpecies,
+)
 
 # Apple NSDate reference epoch (2001-01-01 00:00:00 UTC) for cross-compatibility with macOS state.json
 APPLE_EPOCH_OFFSET = 978307200.0
@@ -27,6 +36,9 @@ class ProgressionConfig:
     SHINY_HATCH_COIN_BONUS: int = 60
     EVOLUTION_COIN_BONUS: int = 25
     MAX_OFFLINE_CATCHUP_HOURS: float = 16.0
+    FRIENDSHIP_PER_HOUR: float = 2.0
+    FRIENDSHIP_PER_PETTING: float = 2.0
+    FRIENDSHIP_PER_RARE_CANDY: float = 15.0
 
 
 @dataclass
@@ -35,6 +47,10 @@ class ItemInventory:
     max_soups: int = 0
     rare_candies: int = 0
     everstones: int = 0
+    evo_items: Dict[str, int] = field(default_factory=dict)
+
+    def count(self, item_id: str) -> int:
+        return int(self.evo_items.get(item_id, 0))
 
     def to_dict(self) -> dict:
         return {
@@ -42,15 +58,19 @@ class ItemInventory:
             "maxSoups": self.max_soups,
             "rareCandies": self.rare_candies,
             "everstones": self.everstones,
+            "evoItems": {k: v for k, v in self.evo_items.items() if v > 0},
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "ItemInventory":
+        raw_evos = d.get("evoItems") or {}
+        evo_items = {str(k): int(v) for k, v in raw_evos.items() if int(v) > 0}
         return cls(
             mega_stones=int(d.get("megaStones", 0)),
             max_soups=int(d.get("maxSoups", 0)),
             rare_candies=int(d.get("rareCandies", 0)),
             everstones=int(d.get("everstones", 0)),
+            evo_items=evo_items,
         )
 
 
@@ -100,6 +120,18 @@ class OwnedPokemon:
     unlocked_form_ids: List[str] = field(default_factory=list)
     active_form_id: Optional[str] = None
     is_holding_everstone: bool = False
+    gender: Optional[str] = None
+    friendship: float = 0.0
+    steps_walked: int = 0
+
+    def __post_init__(self) -> None:
+        if self.gender is None:
+            sp = PokemonCatalog.shared().species(self.species_id)
+            self.gender = sp.roll_gender() if sp else "genderless"
+
+    @property
+    def gender_symbol(self) -> str:
+        return GENDER_SYMBOL.get(self.gender or "genderless", "")
 
     @property
     def active_special_form(self) -> Optional[PokemonSpecialForm]:
@@ -126,24 +158,48 @@ class OwnedPokemon:
         return max(1, min(100, 1 + int(math.floor(ratio * 99.0))))
 
     @property
-    def next_evolution_info(self) -> Optional[Tuple[float, int, str]]:
+    def auto_evolution_display(self) -> Optional[Tuple[float, str, str]]:
+        """Returns (progress 0..1, label, kind) for primary auto-evolution (level/walk/friendship)."""
         cat = PokemonCatalog.shared()
         sp = cat.species(self.species_id)
         if sp is None:
             return None
-        nxt = cat.next_evolution(sp, self.id)
-        if nxt is None:
+        autos = sp.eligible_auto_evolutions(self.gender or "genderless")
+        if not autos:
             return None
-        ep_needed, evo = nxt
-        prog = min(max(self.growth_ep / ep_needed, 0.0), 1.0) if ep_needed > 0 else 1.0
-        return prog, evo.level, evo.method
+
+        lvl_evo = next((e for e in autos if e.kind == "level" and e.level is not None), None)
+        if lvl_evo is not None and lvl_evo.level is not None:
+            ep_needed = cat.ep_threshold(sp.id, lvl_evo.level)
+            prog = min(max(self.growth_ep / ep_needed, 0.0), 1.0) if ep_needed > 0 else 1.0
+            tod = ""
+            if lvl_evo.time_of_day == "day":
+                tod = "낮 "
+            elif lvl_evo.time_of_day == "night":
+                tod = "밤 "
+            return prog, f"{tod}Lv.{lvl_evo.level} 진화", "level"
+
+        walk_evo = next((e for e in autos if e.kind == "walk"), None)
+        if walk_evo is not None:
+            req = walk_evo.steps or 1000
+            prog = min(max(float(self.steps_walked) / float(req), 0.0), 1.0)
+            return prog, f"산책 {min(self.steps_walked, req)}/{req}", "walk"
+
+        fr_evo = next((e for e in autos if e.kind == "friendship"), None)
+        if fr_evo is not None:
+            prog = min(max(self.friendship / 100.0, 0.0), 1.0)
+            return prog, f"♥ 친밀 {int(self.friendship)}%", "friendship"
+
+        return None
 
     @property
     def is_mastered(self) -> bool:
         sp = PokemonCatalog.shared().species(self.species_id)
         if sp is None:
             return False
-        return (not sp.has_evolution) and (self.growth_ep >= self.max_growth_ep)
+        return (not sp.has_any_evolution(self.gender or "genderless")) and (
+            self.growth_ep >= self.max_growth_ep
+        )
 
     def to_dict(self) -> dict:
         d = {
@@ -155,6 +211,9 @@ class OwnedPokemon:
             "isRoaming": self.is_roaming,
             "unlockedFormIds": list(self.unlocked_form_ids),
             "isHoldingEverstone": self.is_holding_everstone,
+            "gender": self.gender or "genderless",
+            "friendship": self.friendship,
+            "stepsWalked": self.steps_walked,
         }
         if self.active_form_id is not None:
             d["activeFormId"] = self.active_form_id
@@ -172,6 +231,9 @@ class OwnedPokemon:
             unlocked_form_ids=[str(x) for x in d.get("unlockedFormIds", [])],
             active_form_id=d.get("activeFormId"),
             is_holding_everstone=bool(d.get("isHoldingEverstone", False)),
+            gender=d.get("gender"),
+            friendship=float(d.get("friendship", 0.0)),
+            steps_walked=int(d.get("stepsWalked", 0)),
         )
 
 
@@ -387,8 +449,37 @@ class GameStore:
         hours = capped / 3600.0
         ep = hours * ProgressionConfig.EP_PER_HOUR * self.settings.pace_multiplier
         self._earn_coins(hours * ProgressionConfig.COINS_PER_HOUR * self.settings.pace_multiplier)
+
+        # Roaming Pokémon passively build friendship over time (+2/hr)
+        fr_gain = hours * ProgressionConfig.FRIENDSHIP_PER_HOUR * self.settings.pace_multiplier
+        if fr_gain > 0:
+            for pet in self.owned:
+                if pet.is_roaming and pet.friendship < 100.0:
+                    pet.friendship = min(100.0, pet.friendship + fr_gain)
+                    self._check_evolution(pet)
+
         if ep > 0:
             self._add_progress_ep(time_ep=ep, token_ep=0.0)
+
+    def record_petting(self, pet_id: str) -> None:
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None or pet.friendship >= 100.0:
+            return
+        pet.friendship = min(100.0, pet.friendship + ProgressionConfig.FRIENDSHIP_PER_PETTING)
+        self._check_evolution(pet)
+        self.save_now()
+        self._emit_state_changed()
+
+    def record_walk_steps(self, pet_id: str, steps: int) -> None:
+        if steps <= 0:
+            return
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None:
+            return
+        pet.steps_walked += steps
+        self._check_evolution(pet)
+        self.save_now()
+        self._emit_state_changed()
 
     def apply_token_snapshot(
         self, day_key: str, claude_today: int, antigravity_today: int
@@ -516,30 +607,106 @@ class GameStore:
             old_sp = cat.species(pet.species_id)
             if old_sp is None:
                 break
-            nxt = cat.next_evolution(old_sp, pet.id)
-            if nxt is None:
+            autos = old_sp.eligible_auto_evolutions(pet.gender or "genderless")
+            if not autos:
                 break
-            ep_needed, evo = nxt
-            if pet.growth_ep < ep_needed:
+
+            ready: List[Tuple[PokemonEvolution, str]] = []
+            for evo in autos:
+                if not evo.matches_time_of_day():
+                    continue
+                if evo.kind == "level" and evo.level is not None:
+                    if pet.growth_ep >= cat.ep_threshold(old_sp.id, evo.level):
+                        ready.append((evo, f"Lv.{evo.level}"))
+                elif evo.kind == "friendship":
+                    if pet.friendship >= 100.0:
+                        ready.append((evo, "친밀도"))
+                elif evo.kind == "walk":
+                    req = evo.steps or 1000
+                    if pet.steps_walked >= req:
+                        ready.append((evo, f"산책 {req}걸음"))
+
+            if not ready:
                 break
-            new_sp = cat.species(evo.to_id)
+
+            picked = cat.deterministic_pick([r[0] for r in ready], pet.id)
+            if picked is None:
+                break
+            reason = next((r[1] for r in ready if r[0] == picked), picked.method)
+            new_sp = cat.species(picked.to_id)
             if new_sp is None:
                 break
+            self._perform_evolution(pet, old_sp, new_sp, reason)
 
-            pet.species_id = new_sp.id
-            pet.active_form_id = None
-            self.discovered_species_ids.add(new_sp.id)
-            if pet.is_shiny:
-                self.discovered_shiny_ids.add(new_sp.id)
-            self._earn_coins(float(ProgressionConfig.EVOLUTION_COIN_BONUS))
+    def _perform_evolution(
+        self,
+        pet: OwnedPokemon,
+        old_sp: PokemonSpecies,
+        new_sp: PokemonSpecies,
+        reason: str,
+    ) -> None:
+        pet.species_id = new_sp.id
+        pet.active_form_id = None
+        self.discovered_species_ids.add(new_sp.id)
+        if pet.is_shiny:
+            self.discovered_shiny_ids.add(new_sp.id)
+        self._earn_coins(float(ProgressionConfig.EVOLUTION_COIN_BONUS))
 
-            self.push_event(
-                f"✨ Lv.{evo.level} {old_sp.name_ko} → {new_sp.name_ko}(으)로 진화! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})"
-            )
-            if self.on_pokemon_evolved:
-                self.on_pokemon_evolved(pet, old_sp, new_sp)
-            if self.on_overlay_config_changed:
-                self.on_overlay_config_changed()
+        self.push_event(
+            f"✨ [{reason}] {old_sp.name_ko} → {new_sp.name_ko}(으)로 진화! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})"
+        )
+        self.save_now()
+        if self.on_pokemon_evolved:
+            self.on_pokemon_evolved(pet, old_sp, new_sp)
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self._emit_state_changed()
+
+    def buy_evo_item(self, item_id: str) -> bool:
+        item = EVO_ITEM_BY_ID.get(item_id)
+        if item is None or self.coins < item.price:
+            return False
+        self.coins -= item.price
+        self.inventory.evo_items[item_id] = self.inventory.count(item_id) + 1
+        self.push_event(f"🪙 {item.name_ko} 구매! (-{item.price})")
+        self.save_now()
+        self._emit_state_changed()
+        return True
+
+    def use_evo_item(self, pet_id: str, evolution: PokemonEvolution) -> bool:
+        if evolution.kind != "item" or not evolution.item_id:
+            return False
+        item_id = evolution.item_id
+        if self.inventory.count(item_id) <= 0:
+            return False
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None or not evolution.matches_gender(pet.gender or "genderless"):
+            return False
+        cat = PokemonCatalog.shared()
+        old_sp = cat.species(pet.species_id)
+        new_sp = cat.species(evolution.to_id)
+        if old_sp is None or new_sp is None:
+            return False
+
+        self.inventory.evo_items[item_id] = max(0, self.inventory.count(item_id) - 1)
+        if pet.is_holding_everstone:
+            pet.is_holding_everstone = False
+            self.inventory.everstones += 1
+        item_name = EVO_ITEM_BY_ID[item_id].name_ko if item_id in EVO_ITEM_BY_ID else evolution.method
+        self._perform_evolution(pet, old_sp, new_sp, item_name)
+        return True
+
+    def recommended_evo_items_for_owned(self) -> List[EvoShopItemDef]:
+        cat = PokemonCatalog.shared()
+        needed: Set[str] = set()
+        for pet in self.owned:
+            sp = cat.species(pet.species_id)
+            if sp is None:
+                continue
+            for evo in sp.eligible_item_evolutions(pet.gender or "genderless"):
+                if evo.item_id:
+                    needed.add(evo.item_id)
+        return [item for item in ALL_EVO_ITEMS if item.item_id in needed]
 
     # MARK: - Gimmighoul Coin Shop & Special Forms
 
@@ -627,7 +794,10 @@ class GameStore:
         self.inventory.rare_candies -= 1
         ep_jump = pet.max_growth_ep * (5.0 / 99.0)
         pet.growth_ep = min(pet.growth_ep + ep_jump, pet.max_growth_ep)
-        self.push_event(f"🍬 {pet.display_name_ko}에게 이상한사탕 사용! (Lv.{pet.level})")
+        pet.friendship = min(100.0, pet.friendship + ProgressionConfig.FRIENDSHIP_PER_RARE_CANDY)
+        self.push_event(
+            f"🍬 {pet.display_name_ko}에게 이상한사탕 사용! (Lv.{pet.level}, 친밀도 +{int(ProgressionConfig.FRIENDSHIP_PER_RARE_CANDY)})"
+        )
         self._check_evolution(pet)
         self.save_now()
         if self.on_overlay_config_changed:
