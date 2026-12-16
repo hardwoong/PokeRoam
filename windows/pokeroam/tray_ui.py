@@ -425,6 +425,15 @@ class DashboardWindow(QWidget):
         self._friend_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self._friend_token_edit.setPlaceholderText("GitHub PAT (gist 권한만 필요)")
         r_tok.addWidget(self._friend_token_edit, 1)
+        self._tok_eye_btn = QPushButton("👁")
+        self._tok_eye_btn.setFixedWidth(28)
+        self._tok_eye_btn.setToolTip("토큰 표시/숨기기")
+        self._tok_eye_btn.clicked.connect(self._toggle_token_visibility)
+        r_tok.addWidget(self._tok_eye_btn)
+        paste_tok_btn = QPushButton("붙여넣기")
+        paste_tok_btn.setStyleSheet("font-size: 10px; padding: 3px 6px;")
+        paste_tok_btn.clicked.connect(self._paste_token_from_clipboard)
+        r_tok.addWidget(paste_tok_btn)
         sl.addLayout(r_tok)
 
         self._chk_auto_pub = QCheckBox("부화·진화 시 비공개 Gist 자동 갱신")
@@ -1184,6 +1193,21 @@ class DashboardWindow(QWidget):
             for item in ALL_EVO_ITEMS:
                 if item.category == cat_key:
                     self._shop_layout.addWidget(self._make_evo_shop_row(item))
+
+    def _toggle_token_visibility(self) -> None:
+        if self._friend_token_edit.echoMode() == QLineEdit.EchoMode.Password:
+            self._friend_token_edit.setEchoMode(QLineEdit.EchoMode.Normal)
+            self._tok_eye_btn.setText("🙈")
+        else:
+            self._friend_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+            self._tok_eye_btn.setText("👁")
+
+    def _paste_token_from_clipboard(self) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            txt = cb.text().strip()
+            if txt:
+                self._friend_token_edit.setText(txt)
 
     def _on_publish_profile(self) -> None:
         self.store.update_friend_share_config(

@@ -25,6 +25,7 @@ final class PopoverUIState: ObservableObject {
     @Published var friendTokenInput: String = FriendSyncService.shared.loadToken()
     @Published var friendSourceInput: String = ""
     @Published var showShareSetup: Bool = (GameStore.shared.state.friendShare.gistId == nil)
+    @Published var showFriendToken: Bool = false
 }
 
 @MainActor
@@ -1007,13 +1008,38 @@ struct MenuBarPopoverView: View {
                                     .textFieldStyle(.roundedBorder)
                                     .font(.caption)
                             }
-                            HStack(spacing: 6) {
+                            HStack(spacing: 4) {
                                 Text("토큰")
                                     .font(.caption)
-                                    .frame(width: 44, alignment: .leading)
-                                SecureField("GitHub PAT (gist 권한만 필요)", text: $uiState.friendTokenInput)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.caption)
+                                    .frame(width: 40, alignment: .leading)
+                                if uiState.showFriendToken {
+                                    TextField("GitHub PAT (gist 권한만 필요)", text: $uiState.friendTokenInput)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.caption)
+                                } else {
+                                    SecureField("GitHub PAT (gist 권한만 필요)", text: $uiState.friendTokenInput)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.caption)
+                                }
+                                Button {
+                                    uiState.showFriendToken.toggle()
+                                } label: {
+                                    Image(systemName: uiState.showFriendToken ? "eye.slash" : "eye")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(uiState.showFriendToken ? "토큰 숨기기" : "토큰 표시 (오타 확인)")
+
+                                Button {
+                                    if let clip = NSPasteboard.general.string(forType: .string) {
+                                        uiState.friendTokenInput = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    }
+                                } label: {
+                                    Image(systemName: "doc.on.clipboard")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("클립보드에서 붙여넣기")
                             }
                             HStack {
                                 Toggle(
@@ -1102,10 +1128,20 @@ struct MenuBarPopoverView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 // 2. Add Friend Bar
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     TextField("친구 Gist 주소 또는 ID 붙여넣기", text: $uiState.friendSourceInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption)
+                    Button {
+                        if let clip = NSPasteboard.general.string(forType: .string) {
+                            uiState.friendSourceInput = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    } label: {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("클립보드에서 붙여넣기")
                     Button("추가") {
                         let input = uiState.friendSourceInput
                         uiState.friendSourceInput = ""
