@@ -972,13 +972,14 @@ class DashboardWindow(QWidget):
                 "QProgressBar { background-color: #1A1D24; border-radius: 4px; height: 8px; }"
                 "QProgressBar::chunk { background-color: #22C55E; border-radius: 4px; }"
             )
-            txt = "MAX ★" if pet.level >= 100 else f"Lv.{pet.level + 1} {int(lvl_prog * 100)}%"
+            txt = "MAX ★" if pet.level >= 100 else ""
         prog_row.addWidget(bar)
-        pl = QLabel(txt)
-        pl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-        pl.setMinimumWidth(68)
-        pl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        prog_row.addWidget(pl)
+        if txt:
+            pl = QLabel(txt)
+            pl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+            pl.setMinimumWidth(52)
+            pl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            prog_row.addWidget(pl)
         mid.addLayout(prog_row)
         hl.addLayout(mid, 1)
 

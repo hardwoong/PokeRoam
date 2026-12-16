@@ -670,11 +670,11 @@ struct MenuBarPopoverView: View {
                             ProgressView(value: lvlProg)
                                 .progressViewStyle(.linear)
                                 .tint(.green)
-                            Text(pet.level >= 100 ? "MAX ★" : "Lv.\(pet.level + 1) \(Int(lvlProg * 100))%")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(pet.level >= 100 ? .green : .secondary)
-                                .frame(minWidth: 68, alignment: .trailing)
-                                .lineLimit(1)
+                            if pet.level >= 100 {
+                                Text("MAX ★")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.green)
+                            }
                         }
                     }
                 }
