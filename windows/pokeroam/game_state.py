@@ -371,6 +371,7 @@ class GameStore:
         self.save_path: Path = save_path or (get_app_data_dir() / "state.json")
         self.owned: List[OwnedPokemon] = []
         self.discovered_species_ids: Set[int] = set()
+        self.seen_species_ids: Set[int] = set()
         self.discovered_shiny_ids: Set[int] = set()
         self.egg: EggState = EggState()
         self.settings: AppSettings = AppSettings()
@@ -425,6 +426,7 @@ class GameStore:
                     d = json.load(f)
                 self.owned = [OwnedPokemon.from_dict(x) for x in d.get("owned", [])]
                 self.discovered_species_ids = {int(x) for x in d.get("discoveredSpeciesIds", [])}
+                self.seen_species_ids = {int(x) for x in d.get("seenSpeciesIds", [])}
                 self.discovered_shiny_ids = {int(x) for x in d.get("discoveredShinyIds", [])}
                 self.egg = EggState.from_dict(d.get("egg", {}))
                 self.settings = AppSettings.from_dict(d.get("settings", {}))
@@ -440,6 +442,10 @@ class GameStore:
                 self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
                 self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
                 self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
+                for f in self.friends:
+                    if f.cached_profile:
+                        for rpet in f.cached_profile.roaming:
+                            self.seen_species_ids.add(rpet.species_id)
                 if self.total_coins_earned == 0 and self.total_tokens_tracked > 0:
                     retro = int(
                         (self.total_tokens_tracked / 1_000_000.0)
@@ -999,6 +1005,7 @@ class GameStore:
             "version": 1,
             "owned": [p.to_dict() for p in self.owned],
             "discoveredSpeciesIds": sorted(self.discovered_species_ids),
+            "seenSpeciesIds": sorted(self.seen_species_ids),
             "discoveredShinyIds": sorted(self.discovered_shiny_ids),
             "egg": self.egg.to_dict(),
             "settings": self.settings.to_dict(),
@@ -1217,6 +1224,7 @@ class GameStore:
                     cur.cached_profile = prof
                     cur.last_fetched_at = time.time()
                     cur.last_error = None
+                    self._record_seen_from_profile(prof)
                     self.friend_status_message = f"{prof.nickname}님의 파티를 불러왔어요!"
                     self.save_now()
                     if cur.is_visiting and self.on_overlay_config_changed:
@@ -1263,6 +1271,7 @@ class GameStore:
                         cur.cached_profile = prof
                         cur.last_fetched_at = time.time()
                         cur.last_error = None
+                        self._record_seen_from_profile(prof)
                         if cur.is_visiting:
                             any_visiting = True
                     elif err is not None:
@@ -1284,6 +1293,7 @@ class GameStore:
             "version": 1,
             "owned": [p.to_dict() for p in self.owned],
             "discoveredSpeciesIds": sorted(self.discovered_species_ids),
+            "seenSpeciesIds": sorted(self.seen_species_ids),
             "discoveredShinyIds": sorted(self.discovered_shiny_ids),
             "egg": self.egg.to_dict(),
             "settings": self.settings.to_dict(),
@@ -1364,6 +1374,7 @@ class GameStore:
                     # Preserve THIS PC's local token baseline & display settings
                     self.owned = [OwnedPokemon.from_dict(x) for x in d.get("owned", [])]
                     self.discovered_species_ids = {int(x) for x in d.get("discoveredSpeciesIds", [])}
+                    self.seen_species_ids = {int(x) for x in d.get("seenSpeciesIds", [])}
                     self.discovered_shiny_ids = {int(x) for x in d.get("discoveredShinyIds", [])}
                     self.egg = EggState.from_dict(d.get("egg", {}))
                     self.total_time_seconds = float(d.get("totalTimeSeconds", 0.0))
@@ -1416,3 +1427,19 @@ class GameStore:
             self.main_thread_invoke(on_done)
 
         threading.Thread(target=worker, daemon=True, name="pokeroam-update-check").start()
+
+    def _record_seen_from_profile(self, profile: FriendProfile) -> None:
+        cat = PokemonCatalog.shared()
+        newly_seen: List[str] = []
+        for rpet in profile.roaming:
+            sid = rpet.species_id
+            if sid not in self.discovered_species_ids and sid not in self.seen_species_ids:
+                self.seen_species_ids.add(sid)
+                sp = cat.species(sid)
+                if sp is not None:
+                    newly_seen.append(sp.name_ko)
+            else:
+                self.seen_species_ids.add(sid)
+        if newly_seen:
+            summary = newly_seen[0] if len(newly_seen) == 1 else f"{newly_seen[0]} 외 {len(newly_seen) - 1}종"
+            self.push_event(f"👀 {profile.nickname}의 {summary} 도감에 '본 포켓몬' 등록!")

@@ -269,6 +269,7 @@ struct PersistedState: Codable {
     var version: Int = 1
     var owned: [OwnedPokemon] = []
     var discoveredSpeciesIds: Set<Int> = []
+    var seenSpeciesIds: Set<Int> = []
     var discoveredShinyIds: Set<Int> = []
     var egg: EggState = .fresh()
     var settings: AppSettings = AppSettings()
@@ -294,6 +295,7 @@ struct PersistedState: Codable {
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         owned = try c.decodeIfPresent([OwnedPokemon].self, forKey: .owned) ?? []
         discoveredSpeciesIds = try c.decodeIfPresent(Set<Int>.self, forKey: .discoveredSpeciesIds) ?? []
+        seenSpeciesIds = try c.decodeIfPresent(Set<Int>.self, forKey: .seenSpeciesIds) ?? []
         discoveredShinyIds = try c.decodeIfPresent(Set<Int>.self, forKey: .discoveredShinyIds) ?? []
         egg = try c.decodeIfPresent(EggState.self, forKey: .egg) ?? .fresh()
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
@@ -391,6 +393,14 @@ final class GameStore: ObservableObject {
                 if retro > 0 {
                     migrated.coins += retro
                     migrated.totalCoinsEarned += retro
+                }
+            }
+            // Backfill Seen Pokédex entries from already-cached friend parties
+            for f in migrated.friends {
+                if let prof = f.cachedProfile {
+                    for rpet in prof.roaming {
+                        migrated.seenSpeciesIds.insert(rpet.speciesId)
+                    }
                 }
             }
             self.state = migrated
@@ -1122,6 +1132,7 @@ final class GameStore: ObservableObject {
                     self.state.friends[idx].cachedProfile = prof
                     self.state.friends[idx].lastFetchedAt = Date().timeIntervalSince1970
                     self.state.friends[idx].lastError = nil
+                    self.recordSeenFromFriendProfile(prof)
                     self.friendStatusMessage = "\(prof.nickname)님의 파티를 불러왔어요!"
                     self.saveNow()
                     if self.state.friends[idx].isVisiting {
@@ -1154,6 +1165,7 @@ final class GameStore: ObservableObject {
                         self.state.friends[idx].cachedProfile = prof
                         self.state.friends[idx].lastFetchedAt = Date().timeIntervalSince1970
                         self.state.friends[idx].lastError = nil
+                        self.recordSeenFromFriendProfile(prof)
                         if self.state.friends[idx].isVisiting {
                             anyVisitingChanged = true
                         }
@@ -1263,6 +1275,27 @@ final class GameStore: ObservableObject {
             } else {
                 self.availableUpdate = nil
             }
+        }
+    }
+
+    private func recordSeenFromFriendProfile(_ profile: FriendProfile) {
+        var newlySeenNames: [String] = []
+        for rpet in profile.roaming {
+            let sid = rpet.speciesId
+            if !state.discoveredSpeciesIds.contains(sid) && !state.seenSpeciesIds.contains(sid) {
+                state.seenSpeciesIds.insert(sid)
+                if let sp = PokemonCatalog.shared.species(id: sid) {
+                    newlySeenNames.append(sp.nameKo)
+                }
+            } else {
+                state.seenSpeciesIds.insert(sid)
+            }
+        }
+        if !newlySeenNames.isEmpty {
+            let summary = newlySeenNames.count == 1
+                ? newlySeenNames[0]
+                : "\(newlySeenNames[0]) 외 \(newlySeenNames.count - 1)종"
+            pushEvent("👀 \(profile.nickname)의 \(summary) 도감에 '본 포켓몬' 등록!")
         }
     }
 }

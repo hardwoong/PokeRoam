@@ -1511,9 +1511,17 @@ struct MenuBarPopoverView: View {
 
             HStack {
                 let discoveredInFilter = filtered.filter { store.state.discoveredSpeciesIds.contains($0.id) }.count
-                Text("발견 \(discoveredInFilter) / \(filtered.count)종")
+                let seenOnlyInFilter = filtered.filter {
+                    !store.state.discoveredSpeciesIds.contains($0.id) && store.state.seenSpeciesIds.contains($0.id)
+                }.count
+                Text("잡음 \(discoveredInFilter) / \(filtered.count)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if seenOnlyInFilter > 0 {
+                    Text("· 👀 봄 \(seenOnlyInFilter)")
+                        .font(.caption)
+                        .foregroundStyle(.teal)
+                }
                 Spacer()
                 Text("✨ 이로치 \(store.state.discoveredShinyIds.count)종")
                     .font(.caption)
@@ -1525,33 +1533,44 @@ struct MenuBarPopoverView: View {
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(filtered) { sp in
                         let discovered = store.state.discoveredSpeciesIds.contains(sp.id)
+                        let seenOnly = !discovered && store.state.seenSpeciesIds.contains(sp.id)
                         let shinyFound = store.state.discoveredShinyIds.contains(sp.id)
+                        let nameText = (discovered || seenOnly) ? sp.nameKo : "???"
+                        let nameColor: Color = discovered ? .primary : (seenOnly ? .teal : .secondary)
+                        let cardBg: Color = discovered
+                            ? Color.accentColor.opacity(0.08)
+                            : (seenOnly ? Color.teal.opacity(0.08) : Color.secondary.opacity(0.06))
                         VStack(spacing: 4) {
                             ZStack(alignment: .topTrailing) {
                                 PokemonThumbnailView(
                                     species: sp,
                                     isShiny: shinyFound,
                                     size: 46,
-                                    dimmed: !discovered
+                                    dimmed: !(discovered || seenOnly)
                                 )
+                                .opacity(seenOnly ? 0.68 : 1.0)
                                 if shinyFound {
                                     Text("✨")
                                         .font(.caption2)
+                                } else if seenOnly {
+                                    Text("👀")
+                                        .font(.system(size: 10))
                                 }
                             }
                             Text("#\(sp.dex)")
                                 .font(.system(size: 9, design: .monospaced))
                                 .foregroundStyle(.secondary)
-                            Text(discovered ? sp.nameKo : "???")
+                            Text(nameText)
                                 .font(.caption2.weight(.medium))
                                 .lineLimit(1)
-                                .foregroundStyle(discovered ? .primary : .secondary)
+                                .foregroundStyle(nameColor)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .padding(.horizontal, 4)
-                        .background(discovered ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.06))
+                        .background(cardBg)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .help(seenOnly ? "친구 파티에서 본 포켓몬 (미포획)" : "")
                     }
                 }
                 .padding(.horizontal, 12)

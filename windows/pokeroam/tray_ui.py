@@ -1569,31 +1569,53 @@ class DashboardWindow(QWidget):
         ]
 
         disc_count = sum(1 for sp in filtered if sp.id in self.store.discovered_species_ids)
+        seen_only_count = sum(
+            1
+            for sp in filtered
+            if sp.id not in self.store.discovered_species_ids and sp.id in self.store.seen_species_ids
+        )
+        seen_part = f" · 👀 {seen_only_count}" if seen_only_count > 0 else ""
         self._dex_stat_lbl.setText(
-            f"발견 {disc_count}/{len(filtered)} · ✨ {len(self.store.discovered_shiny_ids)}"
+            f"잡음 {disc_count}/{len(filtered)}{seen_part} · ✨ {len(self.store.discovered_shiny_ids)}"
         )
 
-        # Render discovered first when unfiltered, or cap grid to 120 items per view for snappy scroll
+        # Render discovered first when unfiltered, or cap grid to 160 items per view for snappy scroll
         display_list = filtered[:160]
         for i, sp in enumerate(display_list):
             r, c = divmod(i, 4)
             discovered = sp.id in self.store.discovered_species_ids
+            seen_only = (not discovered) and (sp.id in self.store.seen_species_ids)
             shiny = sp.id in self.store.discovered_shiny_ids
             cell = QFrame()
-            cell.setObjectName("petRow" if discovered else "card")
+            if discovered:
+                cell.setObjectName("petRow")
+            elif seen_only:
+                cell.setStyleSheet("background: rgba(20,184,166,0.12); border-radius: 8px;")
+                cell.setToolTip("친구 파티에서 본 포켓몬 (미포획)")
+            else:
+                cell.setObjectName("card")
             cl = QVBoxLayout(cell)
             cl.setContentsMargins(4, 6, 4, 6)
             cl.setSpacing(2)
             cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            thumb = PokemonThumbLabel(sp, shiny, self.sprites, size=42, dimmed=not discovered)
+            thumb = PokemonThumbLabel(sp, shiny, self.sprites, size=42, dimmed=not (discovered or seen_only))
             cl.addWidget(thumb, alignment=Qt.AlignmentFlag.AlignCenter)
             num = QLabel(f"#{sp.dex}")
-            num.setStyleSheet("font-size: 9px; color: #7C8596;")
+            num.setStyleSheet("font-size: 9px; color: #7C8596; background: transparent;")
             num.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cl.addWidget(num)
-            nm = QLabel((f"✨{sp.name_ko}" if shiny else sp.name_ko) if discovered else "???")
-            nm.setStyleSheet("font-size: 10px;")
+            if discovered:
+                label_txt = f"✨{sp.name_ko}" if shiny else sp.name_ko
+                nm_style = "font-size: 10px; background: transparent;"
+            elif seen_only:
+                label_txt = f"👀{sp.name_ko}"
+                nm_style = "font-size: 10px; color: #5EEAD4; background: transparent;"
+            else:
+                label_txt = "???"
+                nm_style = "font-size: 10px; color: #7C8596; background: transparent;"
+            nm = QLabel(label_txt)
+            nm.setStyleSheet(nm_style)
             nm.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cl.addWidget(nm)
             self._dex_grid.addWidget(cell, r, c)
