@@ -124,7 +124,8 @@ python3 windows/main.py --self-test                # Windows 로직 검증
 
 ---
 
-## Credits & Disclaimer
+## Credits & License
+- 소스 코드 라이선스: [MIT License](LICENSE)
 - 본 프로젝트는 비상업 개인 팬 프로젝트이며 Nintendo / Creatures Inc. / GAME FREAK inc.와 무관합니다.
 - 포켓몬 8방향 스프라이트: [PMDCollab/SpriteCollab](https://github.com/PMDCollab/SpriteCollab) (CC BY-NC 4.0)
 - 포켓몬 메타데이터·진화 정보·아이템 도트: [PokéAPI](https://github.com/PokeAPI/pokeapi) & [PokeAPI/sprites](https://github.com/PokeAPI/sprites)
