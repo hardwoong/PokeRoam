@@ -42,6 +42,8 @@ struct FriendProfile: Codable, Equatable {
     var shinyCount: Int
     var totalOwned: Int
     var roaming: [FriendRoamingPet]
+    var todayTokens: Int64? = nil
+    var totalTokens: Int64? = nil
 }
 
 struct FriendShareConfig: Codable, Equatable {
@@ -49,7 +51,24 @@ struct FriendShareConfig: Codable, Equatable {
     var gistId: String? = nil
     var shareUrl: String? = nil
     var autoPublish: Bool = true
+    var shareTokens: Bool = false
     var lastPublishedAt: Double? = nil
+    var cloudSaveGistId: String? = nil
+    var lastCloudSyncAt: Double? = nil
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        nickname = try c.decodeIfPresent(String.self, forKey: .nickname) ?? "트레이너"
+        gistId = try c.decodeIfPresent(String.self, forKey: .gistId)
+        shareUrl = try c.decodeIfPresent(String.self, forKey: .shareUrl)
+        autoPublish = try c.decodeIfPresent(Bool.self, forKey: .autoPublish) ?? true
+        shareTokens = try c.decodeIfPresent(Bool.self, forKey: .shareTokens) ?? false
+        lastPublishedAt = try c.decodeIfPresent(Double.self, forKey: .lastPublishedAt)
+        cloudSaveGistId = try c.decodeIfPresent(String.self, forKey: .cloudSaveGistId)
+        lastCloudSyncAt = try c.decodeIfPresent(Double.self, forKey: .lastCloudSyncAt)
+    }
 }
 
 struct FriendEntry: Codable, Identifiable, Equatable {
@@ -87,6 +106,7 @@ final class FriendSyncService {
     static let shared = FriendSyncService()
 
     static let profileFileName = "pokeroam_profile.json"
+    static let cloudSaveFileName = "pokeroam_save.json"
     private let tokenURL: URL
     private let session: URLSession
 
@@ -285,5 +305,128 @@ final class FriendSyncService {
             throw FriendSyncError.invalidProfile
         }
         return profile
+    }
+
+    // MARK: - Private Cloud Save Sync (Dedicated Secret Gist, separate from Friend Gist)
+
+    func pushCloudSave(
+        stateData: Data,
+        existingGistId: String?,
+        token: String
+    ) async throws -> String {
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanToken.isEmpty else { throw FriendSyncError.missingToken }
+        guard let jsonStr = String(data: stateData, encoding: .utf8) else {
+            throw FriendSyncError.invalidProfile
+        }
+
+        var targetGistId = (existingGistId?.isEmpty == false) ? existingGistId : nil
+        if targetGistId == nil {
+            targetGistId = try await findCloudSaveGistId(token: cleanToken)
+        }
+
+        let isUpdate = (targetGistId != nil)
+        let endpoint = isUpdate
+            ? "https://api.github.com/gists/\(targetGistId!)"
+            : "https://api.github.com/gists"
+        guard let url = URL(string: endpoint) else { throw FriendSyncError.invalidSource }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = isUpdate ? "PATCH" : "POST"
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
+
+        var body: [String: Any] = [
+            "description": "PokeRoam Cloud Save (Private)",
+            "files": [Self.cloudSaveFileName: ["content": jsonStr]]
+        ]
+        if !isUpdate {
+            body["public"] = false
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw FriendSyncError.networkFailed("응답 없음")
+        }
+        if http.statusCode == 404 && isUpdate {
+            return try await pushCloudSave(stateData: stateData, existingGistId: nil, token: cleanToken)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw FriendSyncError.networkFailed("HTTP \(http.statusCode)")
+        }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let gid = obj["id"] as? String else {
+            throw FriendSyncError.invalidProfile
+        }
+        return gid
+    }
+
+    func pullCloudSave(
+        existingGistId: String?,
+        token: String
+    ) async throws -> (gistId: String, stateData: Data) {
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanToken.isEmpty else { throw FriendSyncError.missingToken }
+
+        var targetGistId = (existingGistId?.isEmpty == false) ? existingGistId : nil
+        if targetGistId == nil {
+            targetGistId = try await findCloudSaveGistId(token: cleanToken)
+        }
+        guard let gid = targetGistId else {
+            throw FriendSyncError.networkFailed("클라우드에 저장된 백업(pokeroam_save.json)이 없습니다.")
+        }
+
+        guard let url = URL(string: "https://api.github.com/gists/\(gid)") else {
+            throw FriendSyncError.invalidSource
+        }
+        var req = URLRequest(url: url)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw FriendSyncError.networkFailed("백업 다운로드 실패")
+        }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let files = obj["files"] as? [String: Any],
+              let fileObj = files[Self.cloudSaveFileName] as? [String: Any] else {
+            throw FriendSyncError.invalidProfile
+        }
+        if let content = fileObj["content"] as? String,
+           !(fileObj["truncated"] as? Bool ?? false),
+           let contentData = content.data(using: .utf8) {
+            return (gid, contentData)
+        }
+        if let rawStr = fileObj["raw_url"] as? String, let rawURL = URL(string: rawStr) {
+            let (rawData, _) = try await session.data(from: rawURL)
+            return (gid, rawData)
+        }
+        throw FriendSyncError.invalidProfile
+    }
+
+    private func findCloudSaveGistId(token: String) async throws -> String? {
+        guard let url = URL(string: "https://api.github.com/gists?per_page=100") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return nil
+        }
+        for item in arr {
+            if let files = item["files"] as? [String: Any],
+               files[Self.cloudSaveFileName] != nil,
+               let gid = item["id"] as? String {
+                return gid
+            }
+        }
+        return nil
     }
 }

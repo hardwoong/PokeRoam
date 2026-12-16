@@ -376,6 +376,8 @@ class GameStore:
         self.is_publishing_profile: bool = False
         self.is_refreshing_friends: bool = False
         self.friend_status_message: Optional[str] = None
+        self.is_cloud_syncing: bool = False
+        self.cloud_sync_message: Optional[str] = None
         self._last_auto_publish_ts: float = 0.0
         self.max_visiting_guests: int = 3
 
@@ -1004,13 +1006,21 @@ class GameStore:
             shiny_count=len(self.discovered_shiny_ids),
             total_owned=len(self.owned),
             roaming=roaming,
+            today_tokens=self.today_total_tokens if self.friend_share.share_tokens else None,
+            total_tokens=self.total_tokens_tracked if self.friend_share.share_tokens else None,
         )
 
     def update_friend_share_config(
-        self, nickname: str, auto_publish: bool, token: Optional[str] = None
+        self,
+        nickname: str,
+        auto_publish: bool,
+        share_tokens: Optional[bool] = None,
+        token: Optional[str] = None,
     ) -> None:
         self.friend_share.nickname = nickname.strip() or "트레이너"
         self.friend_share.auto_publish = auto_publish
+        if share_tokens is not None:
+            self.friend_share.share_tokens = share_tokens
         if token is not None:
             self.friend_sync.save_token(token)
         self.save_now()
@@ -1208,3 +1218,126 @@ class GameStore:
             self.main_thread_invoke(on_done)
 
         threading.Thread(target=worker, daemon=True, name="pokeroam-gist-sync").start()
+
+    # MARK: - Cross-Device Cloud Save Sync (Dedicated Private Secret Gist)
+
+    def _serialize_state_dict(self) -> dict:
+        return {
+            "version": 1,
+            "owned": [p.to_dict() for p in self.owned],
+            "discoveredSpeciesIds": sorted(self.discovered_species_ids),
+            "discoveredShinyIds": sorted(self.discovered_shiny_ids),
+            "egg": self.egg.to_dict(),
+            "settings": self.settings.to_dict(),
+            "tokenBaseline": self.token_baseline.to_dict(),
+            "totalTimeSeconds": self.total_time_seconds,
+            "totalTokensTracked": self.total_tokens_tracked,
+            "lastTickDate": self.last_tick_ts,
+            "coins": self.coins,
+            "totalCoinsEarned": self.total_coins_earned,
+            "coinRemainder": self.coin_remainder,
+            "inventory": self.inventory.to_dict(),
+            "nextEggShinyBoost": self.next_egg_shiny_boost,
+            "nextEggRareBoost": self.next_egg_rare_boost,
+            "friendShare": self.friend_share.to_dict(),
+            "friends": [f.to_dict() for f in self.friends],
+        }
+
+    def push_cloud_save(self) -> None:
+        token = self.friend_sync.load_token()
+        if not token:
+            self.cloud_sync_message = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            self._emit_state_changed()
+            return
+        if self.is_cloud_syncing:
+            return
+        self.apply_time_tick()
+        self.is_cloud_syncing = True
+        self.cloud_sync_message = "클라우드에 백업하는 중…"
+        self._emit_state_changed()
+
+        state_json = json.dumps(self._serialize_state_dict(), ensure_ascii=False, separators=(",", ":"))
+        existing_gid = self.friend_share.cloud_save_gist_id
+
+        def worker() -> None:
+            try:
+                gid = self.friend_sync.push_cloud_save(state_json, existing_gid, token)
+
+                def on_ok() -> None:
+                    self.friend_share.cloud_save_gist_id = gid
+                    self.friend_share.last_cloud_sync_at = time.time()
+                    self.is_cloud_syncing = False
+                    self.cloud_sync_message = "백업 완료! 다른 기기에서 [불러오기]로 이어할 수 있어요."
+                    self.save_now()
+                    self._emit_state_changed()
+
+                self.main_thread_invoke(on_ok)
+            except Exception as e:
+                err = str(e)
+
+                def on_err() -> None:
+                    self.is_cloud_syncing = False
+                    self.cloud_sync_message = err
+                    self._emit_state_changed()
+
+                self.main_thread_invoke(on_err)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-cloud-push").start()
+
+    def pull_cloud_save(self) -> None:
+        token = self.friend_sync.load_token()
+        if not token:
+            self.cloud_sync_message = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            self._emit_state_changed()
+            return
+        if self.is_cloud_syncing:
+            return
+        self.is_cloud_syncing = True
+        self.cloud_sync_message = "클라우드 백업을 찾는 중…"
+        self._emit_state_changed()
+
+        existing_gid = self.friend_share.cloud_save_gist_id
+
+        def worker() -> None:
+            try:
+                gid, d = self.friend_sync.pull_cloud_save(existing_gid, token)
+
+                def on_ok() -> None:
+                    # Preserve THIS PC's local token baseline & display settings
+                    self.owned = [OwnedPokemon.from_dict(x) for x in d.get("owned", [])]
+                    self.discovered_species_ids = {int(x) for x in d.get("discoveredSpeciesIds", [])}
+                    self.discovered_shiny_ids = {int(x) for x in d.get("discoveredShinyIds", [])}
+                    self.egg = EggState.from_dict(d.get("egg", {}))
+                    self.total_time_seconds = float(d.get("totalTimeSeconds", 0.0))
+                    self.total_tokens_tracked = int(d.get("totalTokensTracked", 0))
+                    self.last_tick_ts = _now_apple_ts()
+                    self.coins = int(d.get("coins", 0))
+                    self.total_coins_earned = int(d.get("totalCoinsEarned", 0))
+                    self.coin_remainder = float(d.get("coinRemainder", 0.0))
+                    self.inventory = ItemInventory.from_dict(d.get("inventory", {}))
+                    self.next_egg_shiny_boost = bool(d.get("nextEggShinyBoost", False))
+                    self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
+                    self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
+                    self.friend_share.cloud_save_gist_id = gid
+                    self.friend_share.last_cloud_sync_at = time.time()
+                    self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
+                    self.is_cloud_syncing = False
+                    self.cloud_sync_message = f"불러오기 완료! ({len(self.owned)}마리 · {self.coins}코인)"
+                    self.push_event(f"☁️ 클라우드 세이브 동기화 완료 ({len(self.owned)}마리)")
+                    self.save_now()
+                    if self.on_overlay_config_changed:
+                        self.on_overlay_config_changed()
+                    self._emit_state_changed()
+
+                self.main_thread_invoke(on_ok)
+            except Exception as e:
+                err = str(e)
+
+                def on_err() -> None:
+                    self.is_cloud_syncing = False
+                    self.cloud_sync_message = err
+                    self._emit_state_changed()
+
+                self.main_thread_invoke(on_err)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-cloud-pull").start()

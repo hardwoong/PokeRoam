@@ -12,6 +12,7 @@ from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
 PROFILE_FILE_NAME = "pokeroam_profile.json"
+CLOUD_SAVE_FILE_NAME = "pokeroam_save.json"
 _HEX_RE = re.compile(r"^[0-9a-fA-F]{20,40}$")
 
 
@@ -54,10 +55,12 @@ class FriendProfile:
     shiny_count: int
     total_owned: int
     roaming: List[FriendRoamingPet] = field(default_factory=list)
+    today_tokens: Optional[int] = None
+    total_tokens: Optional[int] = None
     version: int = 1
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "version": self.version,
             "nickname": self.nickname,
             "platform": self.platform,
@@ -67,6 +70,11 @@ class FriendProfile:
             "totalOwned": self.total_owned,
             "roaming": [p.to_dict() for p in self.roaming],
         }
+        if self.today_tokens is not None:
+            d["todayTokens"] = self.today_tokens
+        if self.total_tokens is not None:
+            d["totalTokens"] = self.total_tokens
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "FriendProfile":
@@ -79,6 +87,8 @@ class FriendProfile:
             shiny_count=int(d.get("shinyCount", 0)),
             total_owned=int(d.get("totalOwned", 0)),
             roaming=[FriendRoamingPet.from_dict(x) for x in d.get("roaming", [])],
+            today_tokens=int(d["todayTokens"]) if d.get("todayTokens") is not None else None,
+            total_tokens=int(d["totalTokens"]) if d.get("totalTokens") is not None else None,
         )
 
 
@@ -88,12 +98,16 @@ class FriendShareConfig:
     gist_id: Optional[str] = None
     share_url: Optional[str] = None
     auto_publish: bool = True
+    share_tokens: bool = False
     last_published_at: Optional[float] = None
+    cloud_save_gist_id: Optional[str] = None
+    last_cloud_sync_at: Optional[float] = None
 
     def to_dict(self) -> dict:
         d = {
             "nickname": self.nickname,
             "autoPublish": self.auto_publish,
+            "shareTokens": self.share_tokens,
         }
         if self.gist_id is not None:
             d["gistId"] = self.gist_id
@@ -101,6 +115,10 @@ class FriendShareConfig:
             d["shareUrl"] = self.share_url
         if self.last_published_at is not None:
             d["lastPublishedAt"] = self.last_published_at
+        if self.cloud_save_gist_id is not None:
+            d["cloudSaveGistId"] = self.cloud_save_gist_id
+        if self.last_cloud_sync_at is not None:
+            d["lastCloudSyncAt"] = self.last_cloud_sync_at
         return d
 
     @classmethod
@@ -110,7 +128,10 @@ class FriendShareConfig:
             gist_id=d.get("gistId"),
             share_url=d.get("shareUrl"),
             auto_publish=bool(d.get("autoPublish", True)),
+            share_tokens=bool(d.get("shareTokens", False)),
             last_published_at=float(d["lastPublishedAt"]) if d.get("lastPublishedAt") is not None else None,
+            cloud_save_gist_id=d.get("cloudSaveGistId"),
+            last_cloud_sync_at=float(d["lastCloudSyncAt"]) if d.get("lastCloudSyncAt") is not None else None,
         )
 
 
@@ -318,3 +339,112 @@ class FriendSyncService:
                 return FriendProfile.from_dict(json.loads(resp.read().decode("utf-8")))
         except Exception as e:
             raise RuntimeError(f"URL 로드 실패: {e}") from e
+
+    # MARK: - Private Cloud Save Sync (Dedicated Secret Gist)
+
+    def _find_cloud_save_gist_id(self, token: str) -> Optional[str]:
+        req = urllib.request.Request(
+            "https://api.github.com/gists?per_page=100",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "User-Agent": "PokeRoam-Win/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                arr = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+        if not isinstance(arr, list):
+            return None
+        for item in arr:
+            files = item.get("files") if isinstance(item, dict) else None
+            if isinstance(files, dict) and CLOUD_SAVE_FILE_NAME in files and item.get("id"):
+                return str(item["id"])
+        return None
+
+    def push_cloud_save(
+        self, state_json: str, existing_gist_id: Optional[str], token: str
+    ) -> str:
+        clean_token = token.strip()
+        if not clean_token:
+            raise ValueError("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.")
+
+        target_gid = existing_gist_id or self._find_cloud_save_gist_id(clean_token)
+        is_update = bool(target_gid)
+        url = (
+            f"https://api.github.com/gists/{target_gid}"
+            if is_update
+            else "https://api.github.com/gists"
+        )
+        payload: dict = {
+            "description": "PokeRoam Cloud Save (Private)",
+            "files": {CLOUD_SAVE_FILE_NAME: {"content": state_json}},
+        }
+        if not is_update:
+            payload["public"] = False
+
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            method="PATCH" if is_update else "POST",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {clean_token}",
+                "Content-Type": "application/json",
+                "User-Agent": "PokeRoam-Win/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                obj = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and is_update:
+                return self.push_cloud_save(state_json, None, clean_token)
+            raise RuntimeError(f"네트워크 오류: HTTP {e.code}") from e
+        except Exception as e:
+            raise RuntimeError(f"네트워크 오류: {e}") from e
+
+        gid = obj.get("id")
+        if not gid:
+            raise RuntimeError("클라우드 백업 응답이 올바르지 않습니다.")
+        return str(gid)
+
+    def pull_cloud_save(
+        self, existing_gist_id: Optional[str], token: str
+    ) -> Tuple[str, dict]:
+        clean_token = token.strip()
+        if not clean_token:
+            raise ValueError("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.")
+
+        gid = existing_gist_id or self._find_cloud_save_gist_id(clean_token)
+        if not gid:
+            raise RuntimeError("클라우드에 저장된 백업(pokeroam_save.json)이 없습니다.")
+
+        req = urllib.request.Request(
+            f"https://api.github.com/gists/{gid}",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {clean_token}",
+                "User-Agent": "PokeRoam-Win/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                obj = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            raise RuntimeError(f"백업 다운로드 실패: {e}") from e
+
+        files = obj.get("files") or {}
+        file_obj = files.get(CLOUD_SAVE_FILE_NAME)
+        if not isinstance(file_obj, dict):
+            raise RuntimeError("백업 파일 형식이 올바르지 않습니다.")
+        content = file_obj.get("content")
+        if isinstance(content, str) and not file_obj.get("truncated"):
+            return gid, json.loads(content)
+        raw_url = file_obj.get("raw_url")
+        if isinstance(raw_url, str):
+            with urllib.request.urlopen(raw_url, timeout=20) as r:
+                return gid, json.loads(r.read().decode("utf-8"))
+        raise RuntimeError("백업 파일 형식이 올바르지 않습니다.")

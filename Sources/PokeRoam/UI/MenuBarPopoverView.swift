@@ -1104,7 +1104,22 @@ struct MenuBarPopoverView: View {
                                 .font(.caption2)
                                 .buttonStyle(.link)
                             }
-                            Text("※ 비공개 Gist에 닉네임·활동 포켓몬·도감 수만 올라가며, 토큰 사용량이나 개인정보는 전송되지 않습니다.")
+                            Toggle(
+                                "오늘·누적 토큰 사용량도 친구에게 공유",
+                                isOn: Binding(
+                                    get: { store.state.friendShare.shareTokens },
+                                    set: { val in
+                                        store.updateFriendShareConfig(
+                                            nickname: uiState.friendNicknameInput,
+                                            autoPublish: store.state.friendShare.autoPublish,
+                                            shareTokens: val,
+                                            token: nil
+                                        )
+                                    }
+                                )
+                            )
+                            .font(.caption2)
+                            Text("※ 비공개 Gist에 닉네임·활동 포켓몬·도감 수만 올라갑니다. (토큰 사용량은 위 옵션을 켠 경우에만 포함)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -1292,6 +1307,13 @@ struct MenuBarPopoverView: View {
                     Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: prof.updatedAt)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+
+                if let todayTok = prof.todayTokens {
+                    let totalPart = prof.totalTokens.map { " · 누적 \(formatTokens($0))" } ?? ""
+                    Text("⚡ 오늘 \(formatTokens(todayTok))\(totalPart)")
+                        .font(.caption2.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.orange)
                 }
 
                 if prof.roaming.isEmpty {
@@ -1550,6 +1572,62 @@ struct MenuBarPopoverView: View {
                     Text("• 모든 토큰 통계는 로컬 파일만 읽기 전용으로 확인하며 외부 서버로 전송하지 않습니다. 스프라이트만 GitHub(PMDCollab)에서 캐시합니다.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if let ts = store.state.friendShare.lastCloudSyncAt {
+                            Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Text("친구 공유 Gist와 분리된 전용 비공개 Gist(pokeroam_save.json)에 포켓몬·도감·코인·알 진행도를 백업합니다. 다른 PC에서 같은 GitHub 토큰으로 불러오면 로컬 토큰 기준선과 화면 설정은 유지한 채 이어할 수 있어요.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            store.pushCloudSave()
+                        } label: {
+                            Text(store.isCloudSyncing ? "동기화 중…" : "☁️ 클라우드에 백업")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.accentColor.opacity(0.22))
+                                .foregroundStyle(Color.accentColor)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isCloudSyncing)
+
+                        Button {
+                            store.pullCloudSave()
+                        } label: {
+                            Text("⬇️ 클라우드에서 불러오기")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.teal.opacity(0.22))
+                                .foregroundStyle(.teal)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isCloudSyncing)
+                    }
+
+                    if let msg = store.cloudSyncMessage {
+                        Text(msg)
+                            .font(.caption2)
+                            .foregroundStyle(.teal)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(12)
                 .background(Color.secondary.opacity(0.08))

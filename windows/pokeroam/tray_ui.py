@@ -486,6 +486,11 @@ class DashboardWindow(QWidget):
         self._chk_auto_pub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         sl.addWidget(self._chk_auto_pub)
 
+        self._chk_share_tokens = QCheckBox("오늘·누적 토큰 사용량도 친구에게 공유")
+        self._chk_share_tokens.setChecked(self.store.friend_share.share_tokens)
+        self._chk_share_tokens.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        sl.addWidget(self._chk_share_tokens)
+
         btn_row = QHBoxLayout()
         self._pub_btn = QPushButton("내 파티 공유 / 갱신")
         self._pub_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
@@ -639,6 +644,39 @@ class DashboardWindow(QWidget):
         cl.addWidget(self._chk_top)
 
         lay.addWidget(card)
+
+        # Cloud Save Sync Card (macOS <-> Windows)
+        cloud_card = QFrame()
+        cloud_card.setObjectName("card")
+        ccl = QVBoxLayout(cloud_card)
+        ccl.setSpacing(6)
+        ccl.addWidget(QLabel("<b>☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)</b>"))
+        cdesc = QLabel(
+            "전용 비공개 Gist(pokeroam_save.json)에 포켓몬·도감·코인·알 진행도를 백업합니다. "
+            "다른 PC에서 같은 GitHub 토큰으로 불러오면 로컬 토큰 기준선과 화면 설정은 유지한 채 이어할 수 있어요."
+        )
+        cdesc.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        cdesc.setWordWrap(True)
+        ccl.addWidget(cdesc)
+
+        crow = QHBoxLayout()
+        self._cloud_push_btn = QPushButton("☁️ 클라우드에 백업")
+        self._cloud_push_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
+        self._cloud_push_btn.clicked.connect(self.store.push_cloud_save)
+        crow.addWidget(self._cloud_push_btn)
+
+        self._cloud_pull_btn = QPushButton("⬇️ 클라우드에서 불러오기")
+        self._cloud_pull_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
+        self._cloud_pull_btn.clicked.connect(self.store.pull_cloud_save)
+        crow.addWidget(self._cloud_pull_btn)
+        crow.addStretch()
+        ccl.addLayout(crow)
+
+        self._cloud_status_lbl = QLabel("")
+        self._cloud_status_lbl.setStyleSheet("font-size: 10px; color: #5EEAD4;")
+        self._cloud_status_lbl.setWordWrap(True)
+        ccl.addWidget(self._cloud_status_lbl)
+        lay.addWidget(cloud_card)
 
         info = QLabel(
             "• 보스 키 (전체 숨기기/보이기): Ctrl + Alt + Shift + P\n"
@@ -1262,6 +1300,7 @@ class DashboardWindow(QWidget):
         self.store.update_friend_share_config(
             nickname=self._friend_nick_edit.text(),
             auto_publish=self._chk_auto_pub.isChecked(),
+            share_tokens=self._chk_share_tokens.isChecked(),
             token=self._friend_token_edit.text(),
         )
         self.store.publish_my_profile(force=True)
@@ -1368,6 +1407,12 @@ class DashboardWindow(QWidget):
             )
             stat.setStyleSheet("font-size: 10px; color: #9AA4B2;")
             vl.addWidget(stat)
+
+            if prof.today_tokens is not None:
+                total_part = f" · 누적 {format_tokens(prof.total_tokens)}" if prof.total_tokens is not None else ""
+                tlbl = QLabel(f"⚡ 오늘 {format_tokens(prof.today_tokens)}{total_part}")
+                tlbl.setStyleSheet("font-size: 10px; color: #F59E0B; font-weight: bold;")
+                vl.addWidget(tlbl)
 
             if prof.roaming:
                 cat = PokemonCatalog.shared()
@@ -1504,6 +1549,15 @@ class DashboardWindow(QWidget):
             chk.blockSignals(True)
             chk.setChecked(val)
             chk.blockSignals(False)
+
+        self._cloud_push_btn.setEnabled(not self.store.is_cloud_syncing)
+        self._cloud_pull_btn.setEnabled(not self.store.is_cloud_syncing)
+        cmsg = self.store.cloud_sync_message or ""
+        if not cmsg and self.store.friend_share.last_cloud_sync_at:
+            ts = datetime.datetime.fromtimestamp(self.store.friend_share.last_cloud_sync_at).strftime("%H:%M")
+            cmsg = f"마지막 동기화 {ts}"
+        self._cloud_status_lbl.setText(cmsg)
+        self._cloud_status_lbl.setVisible(bool(cmsg))
 
     def _on_scale_changed(self, val: int) -> None:
         self.store.settings.sprite_scale = val * 0.25

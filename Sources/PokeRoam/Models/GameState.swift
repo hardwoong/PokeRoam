@@ -347,6 +347,8 @@ final class GameStore: ObservableObject {
     @Published var isPublishingProfile: Bool = false
     @Published var isRefreshingFriends: Bool = false
     @Published var friendStatusMessage: String? = nil
+    @Published var isCloudSyncing: Bool = false
+    @Published var cloudSyncMessage: String? = nil
 
     /// Callbacks for overlay animations
     var onPokemonHatched: ((OwnedPokemon, PokemonSpecies) -> Void)?
@@ -917,14 +919,24 @@ final class GameStore: ObservableObject {
             discoveredCount: state.discoveredSpeciesIds.count,
             shinyCount: state.discoveredShinyIds.count,
             totalOwned: state.owned.count,
-            roaming: roamingList
+            roaming: roamingList,
+            todayTokens: state.friendShare.shareTokens ? todayTotalTokens : nil,
+            totalTokens: state.friendShare.shareTokens ? state.totalTokensTracked : nil
         )
     }
 
-    func updateFriendShareConfig(nickname: String, autoPublish: Bool, token: String?) {
+    func updateFriendShareConfig(
+        nickname: String,
+        autoPublish: Bool,
+        shareTokens: Bool? = nil,
+        token: String?
+    ) {
         let cleanNick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         state.friendShare.nickname = cleanNick.isEmpty ? "트레이너" : cleanNick
         state.friendShare.autoPublish = autoPublish
+        if let shareTokens {
+            state.friendShare.shareTokens = shareTokens
+        }
         if let token {
             FriendSyncService.shared.saveToken(token)
         }
@@ -1098,6 +1110,88 @@ final class GameStore: ObservableObject {
             self.saveNow()
             if anyVisitingChanged {
                 self.onOverlayConfigChanged?()
+            }
+        }
+    }
+
+    // MARK: - Cross-Device Cloud Save Sync (Dedicated Private Secret Gist)
+
+    func pushCloudSave() {
+        let token = FriendSyncService.shared.loadToken()
+        guard !token.isEmpty else {
+            cloudSyncMessage = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            return
+        }
+        guard !isCloudSyncing else { return }
+        applyTimeTick()
+        isCloudSyncing = true
+        cloudSyncMessage = "클라우드에 백업하는 중…"
+
+        guard let encoded = try? JSONEncoder().encode(state) else {
+            isCloudSyncing = false
+            cloudSyncMessage = "세이브 인코딩 실패"
+            return
+        }
+        let existingId = state.friendShare.cloudSaveGistId
+
+        Task {
+            do {
+                let gid = try await FriendSyncService.shared.pushCloudSave(
+                    stateData: encoded,
+                    existingGistId: existingId,
+                    token: token
+                )
+                self.state.friendShare.cloudSaveGistId = gid
+                self.state.friendShare.lastCloudSyncAt = Date().timeIntervalSince1970
+                self.isCloudSyncing = false
+                self.cloudSyncMessage = "백업 완료! 다른 기기에서 [불러오기]로 이어할 수 있어요."
+                self.saveNow()
+            } catch {
+                self.isCloudSyncing = false
+                self.cloudSyncMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func pullCloudSave() {
+        let token = FriendSyncService.shared.loadToken()
+        guard !token.isEmpty else {
+            cloudSyncMessage = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            return
+        }
+        guard !isCloudSyncing else { return }
+        isCloudSyncing = true
+        cloudSyncMessage = "클라우드 백업을 찾는 중…"
+
+        let existingId = state.friendShare.cloudSaveGistId
+
+        Task {
+            do {
+                let (gid, data) = try await FriendSyncService.shared.pullCloudSave(
+                    existingGistId: existingId,
+                    token: token
+                )
+                guard var remote = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+                    self.isCloudSyncing = false
+                    self.cloudSyncMessage = "백업 파일 형식이 올바르지 않습니다."
+                    return
+                }
+                // Keep THIS machine's local token baseline & display settings so tokens from both PCs add up cleanly!
+                remote.tokenBaseline = self.state.tokenBaseline
+                remote.settings = self.state.settings
+                remote.lastTickDate = Date()
+                remote.friendShare.cloudSaveGistId = gid
+                remote.friendShare.lastCloudSyncAt = Date().timeIntervalSince1970
+
+                self.state = remote
+                self.isCloudSyncing = false
+                self.cloudSyncMessage = "불러오기 완료! (\(remote.owned.count)마리 · \(remote.coins)코인)"
+                self.pushEvent("☁️ 클라우드 세이브 동기화 완료 (\(remote.owned.count)마리)")
+                self.saveNow()
+                self.onOverlayConfigChanged?()
+            } catch {
+                self.isCloudSyncing = false
+                self.cloudSyncMessage = error.localizedDescription
             }
         }
     }
