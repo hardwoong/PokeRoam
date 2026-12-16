@@ -1011,17 +1011,6 @@ class DashboardWindow(QWidget):
                     names.append(sp.name_ko)
         return names
 
-    def _sample_targets_text(self, item: EvoShopItemDef) -> str:
-        names: List[str] = []
-        for sp in PokemonCatalog.shared().all_species:
-            if any(e.kind == "item" and e.item_id == item.item_id for e in sp.evolutions):
-                names.append(sp.name_ko)
-        if not names:
-            return EVO_CATEGORY_TITLE_KO.get(item.category, item.category)
-        if len(names) <= 3:
-            return ", ".join(names) + " 진화"
-        return ", ".join(names[:3]) + f" 등 {len(names)}종"
-
     def _make_evo_shop_row(
         self, item: EvoShopItemDef, subtitle: Optional[str] = None, highlight: bool = False
     ) -> QFrame:
@@ -1054,7 +1043,7 @@ class DashboardWindow(QWidget):
         )
         nl = QLabel(f"<b>{item.name_ko}</b>{qty_html}")
         nl.setStyleSheet("font-size: 12px;")
-        dl = QLabel(subtitle or self._sample_targets_text(item))
+        dl = QLabel(subtitle or item.desc_ko)
         dl.setStyleSheet(f"font-size: 10px; color: {'#5EEAD4' if highlight else '#9AA4B2'};")
         dl.setWordWrap(True)
         info.addWidget(nl)

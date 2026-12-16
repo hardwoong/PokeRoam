@@ -895,20 +895,6 @@ struct MenuBarPopoverView: View {
         return names
     }
 
-    private func sampleTargetsText(for item: EvoShopItemDef) -> String {
-        var names: [String] = []
-        for sp in PokemonCatalog.shared.allSpecies {
-            if sp.evolutions.contains(where: { $0.kind == .item && $0.itemId == item.id }) {
-                names.append(sp.nameKo)
-            }
-        }
-        if names.isEmpty { return item.category.titleKo }
-        if names.count <= 3 {
-            return names.joined(separator: ", ") + " 진화"
-        }
-        return names.prefix(3).joined(separator: ", ") + " 등 \(names.count)종"
-    }
-
     private func evoShopRow(item: EvoShopItemDef, subtitleOverride: String?, highlight: Bool) -> some View {
         let canAfford = store.state.coins >= item.price
         let ownedCount = store.state.inventory.count(of: item.id)
@@ -933,7 +919,7 @@ struct MenuBarPopoverView: View {
                             .clipShape(Capsule())
                     }
                 }
-                Text(subtitleOverride ?? sampleTargetsText(for: item))
+                Text(subtitleOverride ?? item.descriptionKo)
                     .font(.caption2)
                     .foregroundStyle(highlight ? .teal : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
