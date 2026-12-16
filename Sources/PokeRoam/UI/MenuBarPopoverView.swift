@@ -941,54 +941,13 @@ struct MenuBarPopoverView: View {
                 .pickerStyle(.segmented)
 
                 if uiState.shopSubTab == .general {
-                    // General Shop Items
-                    ForEach(ShopItem.allCases) { item in
-                        let alreadyActive = (item == .shinyCharm && store.state.nextEggShinyBoost)
-                            || (item == .rareEggCharm && store.state.nextEggRareBoost)
-                        let canAfford = store.state.coins >= item.price && !alreadyActive
-
-                        HStack(spacing: 10) {
-                            ItemSpriteView(kind: itemSpriteKind(for: item), size: 24)
-                                .frame(width: 36, height: 36)
-                                .background(Color.primary.opacity(0.05))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.nameKo)
-                                    .font(.subheadline.weight(.semibold))
-                                Text(item.descriptionKo)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-
-                            Spacer()
-
-                            Button {
-                                store.buyItem(item)
-                            } label: {
-                                HStack(spacing: 3) {
-                                    if !alreadyActive {
-                                        ItemSpriteView(kind: .gimmighoulCoin, size: 13)
-                                    }
-                                    Text(alreadyActive ? "적용중" : "\(item.price)")
-                                }
-                                .font(.caption.monospacedDigit().weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
-                                .foregroundStyle(canAfford ? .orange : .secondary)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!canAfford)
-                        }
-                        .padding(10)
-                        .background(Color.secondary.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    // General Shop Items (growth & egg boosters; Mega/Gmax live in Evolution Shop)
+                    let generalItems: [ShopItem] = [.rareCandy, .everstone, .rareEggCharm, .shinyCharm]
+                    ForEach(generalItems) { item in
+                        generalShopRow(item: item, subtitleOverride: nil, highlight: false)
                     }
 
-                    Text("구매한 메가스톤·다이수프·이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 사용할 수 있어요.")
+                    Text("구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 사용할 수 있어요.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
@@ -1001,31 +960,112 @@ struct MenuBarPopoverView: View {
         }
     }
 
+    private func generalShopRow(item: ShopItem, subtitleOverride: String?, highlight: Bool) -> some View {
+        let alreadyActive = (item == .shinyCharm && store.state.nextEggShinyBoost)
+            || (item == .rareEggCharm && store.state.nextEggRareBoost)
+        let canAfford = store.state.coins >= item.price && !alreadyActive
+        let ownedSpecialCount: Int = {
+            switch item {
+            case .megaStone: return store.state.inventory.megaStones
+            case .maxSoup: return store.state.inventory.maxSoups
+            default: return 0
+            }
+        }()
+
+        return HStack(spacing: 10) {
+            ItemSpriteView(kind: itemSpriteKind(for: item), size: 24)
+                .frame(width: 36, height: 36)
+                .background(Color.primary.opacity(0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(item.nameKo)
+                        .font(.subheadline.weight(.semibold))
+                    if ownedSpecialCount > 0 {
+                        Text("보유 x\(ownedSpecialCount)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.teal.opacity(0.18))
+                            .foregroundStyle(.teal)
+                            .clipShape(Capsule())
+                    }
+                }
+                Text(subtitleOverride ?? item.descriptionKo)
+                    .font(.caption2)
+                    .foregroundStyle(highlight ? .teal : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer()
+
+            Button {
+                store.buyItem(item)
+            } label: {
+                HStack(spacing: 3) {
+                    if !alreadyActive {
+                        ItemSpriteView(kind: .gimmighoulCoin, size: 13)
+                    }
+                    Text(alreadyActive ? "적용중" : "\(item.price)")
+                }
+                .font(.caption.monospacedDigit().weight(.bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                .foregroundStyle(canAfford ? .orange : .secondary)
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canAfford)
+        }
+        .padding(highlight ? 9 : 10)
+        .background(highlight ? Color.primary.opacity(0.05) : Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
     @ViewBuilder
     private var evolutionShopContent: some View {
-        let recommended = store.recommendedEvoItemsForOwned()
+        let recommendedEvo = store.recommendedEvoItemsForOwned()
+        let megaTargets = ownedNamesNeedingSpecialForm(.mega)
+        let gmaxTargets = ownedNamesNeedingSpecialForm(.gmax)
+        let totalRecommended = recommendedEvo.count + (megaTargets.isEmpty ? 0 : 1) + (gmaxTargets.isEmpty ? 0 : 1)
 
-        // Recommended section for currently owned Pokémon
+        // Recommended section for currently owned Pokémon (includes Mega Stone, Max Soup, and 26 Evo Items!)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text("⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.teal)
                 Spacer()
-                if !recommended.isEmpty {
-                    Text("\(recommended.count)종")
+                if totalRecommended > 0 {
+                    Text("\(totalRecommended)종")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            if recommended.isEmpty {
-                Text("현재 보유한 포켓몬 중 진화 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
+            if totalRecommended == 0 {
+                Text("현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
             } else {
-                ForEach(recommended) { item in
+                if !megaTargets.isEmpty {
+                    generalShopRow(
+                        item: .megaStone,
+                        subtitleOverride: "사용 가능: \(megaTargets.joined(separator: ", "))",
+                        highlight: true
+                    )
+                }
+                if !gmaxTargets.isEmpty {
+                    generalShopRow(
+                        item: .maxSoup,
+                        subtitleOverride: "사용 가능: \(gmaxTargets.joined(separator: ", "))",
+                        highlight: true
+                    )
+                }
+                ForEach(recommendedEvo) { item in
                     let targetNames = ownedNamesUsingEvoItem(item.id)
                     evoShopRow(item: item, subtitleOverride: "사용 가능: \(targetNames.joined(separator: ", "))", highlight: true)
                 }
@@ -1034,6 +1074,17 @@ struct MenuBarPopoverView: View {
         .padding(10)
         .background(Color.teal.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+
+        // Special Forms (Mega Stone & Max Soup)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("특수 진화 (메가진화 · 거다이맥스)")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
+            generalShopRow(item: .megaStone, subtitleOverride: nil, highlight: false)
+            generalShopRow(item: .maxSoup, subtitleOverride: nil, highlight: false)
+        }
 
         // Full 26 Evolution Items grouped by category
         ForEach(EvoItemCategory.allCases, id: \.self) { category in
@@ -1050,6 +1101,18 @@ struct MenuBarPopoverView: View {
                 }
             }
         }
+    }
+
+    private func ownedNamesNeedingSpecialForm(_ kind: SpecialFormKind) -> [String] {
+        var names: [String] = []
+        for pet in store.state.owned {
+            guard let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { continue }
+            let hasLocked = sp.specialForms.contains { $0.kind == kind && !pet.unlockedFormIds.contains($0.formId) }
+            if hasLocked && !names.contains(sp.nameKo) {
+                names.append(sp.nameKo)
+            }
+        }
+        return names
     }
 
     private func ownedNamesUsingEvoItem(_ itemId: String) -> [String] {

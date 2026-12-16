@@ -1224,50 +1224,11 @@ class DashboardWindow(QWidget):
 
         if self._shop_sub_tab == "general":
             for item in SHOP_ITEMS:
-                already = (
-                    (item.item_id == "shinyCharm" and self.store.next_egg_shiny_boost)
-                    or (item.item_id == "rareEggCharm" and self.store.next_egg_rare_boost)
-                )
-                can_buy = self.store.coins >= item.price and not already
-                card = QFrame()
-                card.setObjectName("card")
-                hl = QHBoxLayout(card)
-                hl.setContentsMargins(10, 8, 10, 8)
-                hl.setSpacing(10)
+                if item.item_id in ("megaStone", "maxSoup"):
+                    continue
+                self._shop_layout.addWidget(self._make_general_shop_row(item))
 
-                icon_box = QFrame()
-                icon_box.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
-                icon_box.setFixedSize(36, 36)
-                il = QVBoxLayout(icon_box)
-                il.setContentsMargins(3, 3, 3, 3)
-                il.addWidget(
-                    ItemIconLabel(SHOP_ITEM_SPRITE_KEY[item.item_id], self.sprites, size=24),
-                    alignment=Qt.AlignmentFlag.AlignCenter,
-                )
-                hl.addWidget(icon_box)
-
-                info = QVBoxLayout()
-                info.setSpacing(2)
-                nl = QLabel(f"<b>{item.name_ko}</b>")
-                nl.setStyleSheet("font-size: 12px;")
-                dl = QLabel(item.desc_ko)
-                dl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-                dl.setWordWrap(True)
-                info.addWidget(nl)
-                info.addWidget(dl)
-                hl.addLayout(info, 1)
-
-                bbtn = QPushButton("적용중" if already else f"{item.price} 코인")
-                bbtn.setEnabled(can_buy)
-                bbtn.setFixedWidth(74)
-                if can_buy:
-                    bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
-                iid = item.item_id
-                bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_item(k))
-                hl.addWidget(bbtn)
-                self._shop_layout.addWidget(card)
-
-            tip = QLabel("구매한 메가스톤·다이수프·이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 사용할 수 있어요.")
+            tip = QLabel("구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 사용할 수 있어요.")
             tip.setStyleSheet("font-size: 10px; color: #9AA4B2; padding: 2px;")
             tip.setWordWrap(True)
             self._shop_layout.addWidget(tip)
@@ -1276,10 +1237,81 @@ class DashboardWindow(QWidget):
 
         self._shop_layout.addStretch()
 
+    def _make_general_shop_row(
+        self, item, subtitle: Optional[str] = None, highlight: bool = False
+    ) -> QFrame:
+        already = (
+            (item.item_id == "shinyCharm" and self.store.next_egg_shiny_boost)
+            or (item.item_id == "rareEggCharm" and self.store.next_egg_rare_boost)
+        )
+        can_buy = self.store.coins >= item.price and not already
+        owned_cnt = 0
+        if item.item_id == "megaStone":
+            owned_cnt = self.store.inventory.mega_stones
+        elif item.item_id == "maxSoup":
+            owned_cnt = self.store.inventory.max_soups
+
+        card = QFrame()
+        card.setObjectName("petRow" if highlight else "card")
+        hl = QHBoxLayout(card)
+        hl.setContentsMargins(10, 8, 10, 8)
+        hl.setSpacing(10)
+
+        icon_box = QFrame()
+        icon_box.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
+        icon_box.setFixedSize(36, 36)
+        il = QVBoxLayout(icon_box)
+        il.setContentsMargins(3, 3, 3, 3)
+        il.addWidget(
+            ItemIconLabel(SHOP_ITEM_SPRITE_KEY[item.item_id], self.sprites, size=24),
+            alignment=Qt.AlignmentFlag.AlignCenter,
+        )
+        hl.addWidget(icon_box)
+
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        qty_html = (
+            f"  <span style='color:#5EEAD4;font-size:10px;'>보유 x{owned_cnt}</span>"
+            if owned_cnt > 0
+            else ""
+        )
+        nl = QLabel(f"<b>{item.name_ko}</b>{qty_html}")
+        nl.setStyleSheet("font-size: 12px;")
+        dl = QLabel(subtitle or item.desc_ko)
+        dl.setStyleSheet(f"font-size: 10px; color: {'#5EEAD4' if highlight else '#9AA4B2'};")
+        dl.setWordWrap(True)
+        info.addWidget(nl)
+        info.addWidget(dl)
+        hl.addLayout(info, 1)
+
+        bbtn = QPushButton("적용중" if already else f"{item.price} 코인")
+        bbtn.setEnabled(can_buy)
+        bbtn.setFixedWidth(74)
+        if can_buy:
+            bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
+        iid = item.item_id
+        bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_item(k))
+        hl.addWidget(bbtn)
+        return card
+
     def _set_shop_sub_tab(self, sub_key: str) -> None:
         if self._shop_sub_tab != sub_key:
             self._shop_sub_tab = sub_key
             self._render_shop()
+
+    def _owned_names_needing_special_form(self, kind: str) -> List[str]:
+        cat = PokemonCatalog.shared()
+        names: List[str] = []
+        for pet in self.store.owned:
+            sp = cat.species(pet.species_id)
+            if sp is None:
+                continue
+            has_locked = any(
+                f.kind == kind and f.form_id not in pet.unlocked_form_ids for f in sp.special_forms
+            )
+            if has_locked and sp.name_ko not in names:
+                names.append(sp.name_ko)
+        return names
 
     def _owned_names_using_evo_item(self, item_id: str) -> List[str]:
         cat = PokemonCatalog.shared()
@@ -1344,25 +1376,49 @@ class DashboardWindow(QWidget):
 
     def _render_evolution_shop(self) -> None:
         recommended = self.store.recommended_evo_items_for_owned()
+        mega_targets = self._owned_names_needing_special_form("mega")
+        gmax_targets = self._owned_names_needing_special_form("gmax")
+        mega_item = next(x for x in SHOP_ITEMS if x.item_id == "megaStone")
+        gmax_item = next(x for x in SHOP_ITEMS if x.item_id == "maxSoup")
+        total_rec = len(recommended) + (1 if mega_targets else 0) + (1 if gmax_targets else 0)
+
         rec_box = QFrame()
         rec_box.setStyleSheet("background: rgba(20,184,166,0.10); border-radius: 10px;")
         rl = QVBoxLayout(rec_box)
         rl.setContentsMargins(10, 8, 10, 8)
         rl.setSpacing(6)
-        rh = QLabel(f"<b>⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템</b> ({len(recommended)}종)")
+        rh = QLabel(f"<b>⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템</b> ({total_rec}종)")
         rh.setStyleSheet("font-size: 11px; color: #5EEAD4; background: transparent;")
         rl.addWidget(rh)
 
-        if not recommended:
-            empty = QLabel("현재 보유한 포켓몬 중 진화 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
+        if total_rec == 0:
+            empty = QLabel("현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
             empty.setStyleSheet("font-size: 10px; color: #9AA4B2; background: transparent;")
             empty.setWordWrap(True)
             rl.addWidget(empty)
         else:
+            if mega_targets:
+                rl.addWidget(
+                    self._make_general_shop_row(
+                        mega_item, subtitle=f"사용 가능: {', '.join(mega_targets)}", highlight=True
+                    )
+                )
+            if gmax_targets:
+                rl.addWidget(
+                    self._make_general_shop_row(
+                        gmax_item, subtitle=f"사용 가능: {', '.join(gmax_targets)}", highlight=True
+                    )
+                )
             for item in recommended:
                 targets = ", ".join(self._owned_names_using_evo_item(item.item_id))
                 rl.addWidget(self._make_evo_shop_row(item, subtitle=f"사용 가능: {targets}", highlight=True))
         self._shop_layout.addWidget(rec_box)
+
+        shdr = QLabel("<b>특수 진화 (메가진화 · 거다이맥스)</b>")
+        shdr.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 4px 2px 0px 2px;")
+        self._shop_layout.addWidget(shdr)
+        self._shop_layout.addWidget(self._make_general_shop_row(mega_item))
+        self._shop_layout.addWidget(self._make_general_shop_row(gmax_item))
 
         for cat_key in ("stone", "trade", "special"):
             hdr = QLabel(f"<b>{EVO_CATEGORY_TITLE_KO[cat_key]}</b>")
