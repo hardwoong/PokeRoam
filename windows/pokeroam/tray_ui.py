@@ -906,7 +906,7 @@ class DashboardWindow(QWidget):
         name_lbl.setStyleSheet("font-size: 12px;")
         rarity_lbl = QLabel(sp.rarity_label_ko)
         rarity_lbl.setStyleSheet(
-            f"font-size: 10px; padding: 1px 6px; border-radius: 6px; background: rgba(255,255,255,0.08); color: {sp.rarity_color_hex};"
+            f"font-size: 10px; font-weight: bold; padding: 2px 7px; border-radius: 7px; background: {sp.rarity_color_hex}; color: #FFFFFF;"
         )
         top.addWidget(name_lbl)
         top.addStretch()

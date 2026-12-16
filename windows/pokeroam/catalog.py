@@ -77,10 +77,10 @@ RARITY_LABEL_KO: Dict[str, str] = {
 }
 
 RARITY_COLOR_HEX: Dict[str, str] = {
-    "common": "#8E9AAF",
-    "rare": "#3A86FF",
-    "epic": "#A855F7",
-    "legendary": "#F59E0B",
+    "common": "#64748B",
+    "rare": "#2563EB",
+    "epic": "#9333EA",
+    "legendary": "#D97706",
 }
 
 RARITY_MAX_EP: Dict[str, float] = {
