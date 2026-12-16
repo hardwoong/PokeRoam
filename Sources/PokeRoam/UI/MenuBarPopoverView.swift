@@ -145,6 +145,88 @@ struct ItemSpriteView: View {
     }
 }
 
+struct PokeballBadgeView: View {
+    let caught: Bool
+    var size: CGFloat = 12
+
+    private static let colorImage: NSImage? = makePokeballImage(grayscale: false)
+    private static let grayImage: NSImage? = makePokeballImage(grayscale: true)
+
+    var body: some View {
+        if let img = caught ? Self.colorImage : Self.grayImage {
+            Image(nsImage: img)
+                .interpolation(.none)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .opacity(caught ? 1.0 : 0.45)
+        }
+    }
+
+    private static func makePokeballImage(grayscale: Bool) -> NSImage? {
+        let grid = [
+            ".....kkkkkk.....",
+            "...kkrrrrrrkk...",
+            "..krrRRRRRRrrk..",
+            ".krRRrrrrrrRRrk.",
+            ".krRrrrrrrrrRrk.",
+            ".krrrkrrrrkrrrk.",
+            ".kkkkkwwwwkkkkk.",
+            ".kkkkkwWWwkkkkk.",
+            ".kwwwkwwwwkwwwk.",
+            ".kwWWwwwwwwWWwk.",
+            ".kwWWwwwwwwWWwk.",
+            "..kwwWWWWWWwwk..",
+            "...kkwwwwwwkk...",
+            ".....kkkkkk.....",
+        ]
+        let palette: [Character: (UInt8, UInt8, UInt8, UInt8)] = grayscale
+            ? [
+                ".": (0, 0, 0, 0),
+                "k": (70, 75, 85, 255),
+                "r": (135, 140, 150, 255),
+                "R": (165, 170, 180, 255),
+                "w": (190, 195, 205, 255),
+                "W": (215, 220, 228, 255),
+            ]
+            : [
+                ".": (0, 0, 0, 0),
+                "k": (30, 32, 42, 255),
+                "r": (229, 57, 53, 255),
+                "R": (255, 110, 100, 255),
+                "w": (235, 240, 246, 255),
+                "W": (255, 255, 255, 255),
+            ]
+        let w = 16, h = grid.count
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        for (y, row) in grid.enumerated() {
+            for (x, ch) in row.enumerated() {
+                let c = palette[ch] ?? (0, 0, 0, 0)
+                let o = (y * w + x) * 4
+                pixels[o] = c.0; pixels[o + 1] = c.1; pixels[o + 2] = c.2; pixels[o + 3] = c.3
+            }
+        }
+        let data = Data(pixels)
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cg = CGImage(
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+              ) else {
+            return nil
+        }
+        return NSImage(cgImage: cg, size: NSSize(width: w, height: h))
+    }
+}
+
 struct EvoItemSpriteView: View {
     let slug: String
     var size: CGFloat = 24
@@ -1572,22 +1654,29 @@ struct MenuBarPopoverView: View {
                 .padding(.horizontal, 12)
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 let discoveredInFilter = filtered.filter { store.state.discoveredSpeciesIds.contains($0.id) }.count
                 let seenOnlyInFilter = filtered.filter {
                     !store.state.discoveredSpeciesIds.contains($0.id) && store.state.seenSpeciesIds.contains($0.id)
                 }.count
-                Text("잡음 \(discoveredInFilter) / \(filtered.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    PokeballBadgeView(caught: true, size: 12)
+                    Text("\(discoveredInFilter) / \(filtered.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 if seenOnlyInFilter > 0 {
-                    Text("· 👀 봄 \(seenOnlyInFilter)")
-                        .font(.caption)
-                        .foregroundStyle(.teal)
+                    HStack(spacing: 3) {
+                        PokeballBadgeView(caught: false, size: 12)
+                        Text("\(seenOnlyInFilter)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .help("친구 파티에서 본 포켓몬 (미포획)")
                 }
                 Spacer()
-                Text("✨ 이로치 \(store.state.discoveredShinyIds.count)종")
-                    .font(.caption)
+                Text("✨ \(store.state.discoveredShinyIds.count)")
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.orange)
             }
             .padding(.horizontal, 14)
@@ -1599,10 +1688,10 @@ struct MenuBarPopoverView: View {
                         let seenOnly = !discovered && store.state.seenSpeciesIds.contains(sp.id)
                         let shinyFound = store.state.discoveredShinyIds.contains(sp.id)
                         let nameText = (discovered || seenOnly) ? sp.nameKo : "???"
-                        let nameColor: Color = discovered ? .primary : (seenOnly ? .teal : .secondary)
+                        let nameColor: Color = discovered ? .primary : .secondary
                         let cardBg: Color = discovered
                             ? Color.accentColor.opacity(0.08)
-                            : (seenOnly ? Color.teal.opacity(0.08) : Color.secondary.opacity(0.06))
+                            : Color.secondary.opacity(0.06)
                         VStack(spacing: 4) {
                             ZStack(alignment: .topTrailing) {
                                 PokemonThumbnailView(
@@ -1611,13 +1700,15 @@ struct MenuBarPopoverView: View {
                                     size: 46,
                                     dimmed: !(discovered || seenOnly)
                                 )
-                                .opacity(seenOnly ? 0.68 : 1.0)
-                                if shinyFound {
-                                    Text("✨")
-                                        .font(.caption2)
-                                } else if seenOnly {
-                                    Text("👀")
-                                        .font(.system(size: 10))
+                                .opacity(seenOnly ? 0.62 : 1.0)
+                                HStack(spacing: 2) {
+                                    if shinyFound {
+                                        Text("✨")
+                                            .font(.system(size: 9))
+                                    }
+                                    if discovered || seenOnly {
+                                        PokeballBadgeView(caught: discovered, size: 11)
+                                    }
                                 }
                             }
                             Text("#\(sp.dex)")

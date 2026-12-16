@@ -71,6 +71,33 @@ POKEBALL_PALETTE = {
 }
 
 
+def build_pokeball_pixmap(size: int = 12, grayscale: bool = False) -> QPixmap:
+    pal = (
+        {
+            ".": (0, 0, 0, 0),
+            "k": (70, 75, 85, 130),
+            "r": (135, 140, 150, 130),
+            "R": (165, 170, 180, 130),
+            "w": (190, 195, 205, 130),
+            "W": (215, 220, 228, 130),
+        }
+        if grayscale
+        else POKEBALL_PALETTE
+    )
+    img = QImage(16, 16, QImage.Format.Format_RGBA8888)
+    img.fill(Qt.GlobalColor.transparent)
+    for gy, row in enumerate(POKEBALL_GRID):
+        for gx, ch in enumerate(row):
+            r, g, b, a = pal[ch]
+            if a:
+                img.setPixelColor(gx, gy, QColor(r, g, b, a))
+    return QPixmap.fromImage(img).scaled(
+        QSize(size, size),
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.FastTransformation,
+    )
+
+
 def build_pokeball_icon(size: int = 64) -> QIcon:
     scale = max(1, size // 16)
     img = QImage(16 * scale, 16 * scale, QImage.Format.Format_RGBA8888)
@@ -1630,10 +1657,13 @@ class DashboardWindow(QWidget):
             for sp in filtered
             if sp.id not in self.store.discovered_species_ids and sp.id in self.store.seen_species_ids
         )
-        seen_part = f" · 👀 {seen_only_count}" if seen_only_count > 0 else ""
+        seen_part = f" · 미포획 {seen_only_count}" if seen_only_count > 0 else ""
         self._dex_stat_lbl.setText(
-            f"잡음 {disc_count}/{len(filtered)}{seen_part} · ✨ {len(self.store.discovered_shiny_ids)}"
+            f"{disc_count}/{len(filtered)}{seen_part} · ✨ {len(self.store.discovered_shiny_ids)}"
         )
+
+        caught_ball_pm = build_pokeball_pixmap(12, grayscale=False)
+        seen_ball_pm = build_pokeball_pixmap(12, grayscale=True)
 
         # Render discovered first when unfiltered, or cap grid to 160 items per view for snappy scroll
         display_list = filtered[:160]
@@ -1643,13 +1673,9 @@ class DashboardWindow(QWidget):
             seen_only = (not discovered) and (sp.id in self.store.seen_species_ids)
             shiny = sp.id in self.store.discovered_shiny_ids
             cell = QFrame()
-            if discovered:
-                cell.setObjectName("petRow")
-            elif seen_only:
-                cell.setStyleSheet("background: rgba(20,184,166,0.12); border-radius: 8px;")
+            cell.setObjectName("petRow" if discovered else "card")
+            if seen_only:
                 cell.setToolTip("친구 파티에서 본 포켓몬 (미포획)")
-            else:
-                cell.setObjectName("card")
             cl = QVBoxLayout(cell)
             cl.setContentsMargins(4, 6, 4, 6)
             cl.setSpacing(2)
@@ -1657,16 +1683,26 @@ class DashboardWindow(QWidget):
 
             thumb = PokemonThumbLabel(sp, shiny, self.sprites, size=42, dimmed=not (discovered or seen_only))
             cl.addWidget(thumb, alignment=Qt.AlignmentFlag.AlignCenter)
+
+            meta_row = QHBoxLayout()
+            meta_row.setSpacing(3)
+            meta_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            if discovered or seen_only:
+                ball_lbl = QLabel()
+                ball_lbl.setPixmap(caught_ball_pm if discovered else seen_ball_pm)
+                ball_lbl.setStyleSheet("background: transparent;")
+                meta_row.addWidget(ball_lbl)
             num = QLabel(f"#{sp.dex}")
             num.setStyleSheet("font-size: 9px; color: #7C8596; background: transparent;")
-            num.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cl.addWidget(num)
+            meta_row.addWidget(num)
+            cl.addLayout(meta_row)
+
             if discovered:
                 label_txt = f"✨{sp.name_ko}" if shiny else sp.name_ko
                 nm_style = "font-size: 10px; background: transparent;"
             elif seen_only:
-                label_txt = f"👀{sp.name_ko}"
-                nm_style = "font-size: 10px; color: #5EEAD4; background: transparent;"
+                label_txt = sp.name_ko
+                nm_style = "font-size: 10px; color: #9AA4B2; background: transparent;"
             else:
                 label_txt = "???"
                 nm_style = "font-size: 10px; color: #7C8596; background: transparent;"
