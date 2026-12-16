@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Callable
 
 from .catalog import ALL_EVO_ITEMS, PokemonCatalog
+from .friend_sync import extract_gist_id
 from .game_state import GameStore, ProgressionConfig
 from .sprite_manager import parse_anim_data_xml
 from .token_tracker import TokenTracker
@@ -29,6 +30,10 @@ def run_self_test() -> int:
     pawmo = cat.species(922)
     assert pawmo and pawmo.evolutions[0].kind == "walk" and pawmo.evolutions[0].steps == 1000
     assert len(ALL_EVO_ITEMS) == 26
+    assert (
+        extract_gist_id("https://gist.github.com/user/0123456789abcdef0123456789abcdef")
+        == "0123456789abcdef0123456789abcdef"
+    )
     charizard = cat.species(6)
     assert charizard and any(f.kind == "mega" for f in charizard.special_forms)
     assert any(f.kind == "gmax" for f in charizard.special_forms)
@@ -136,10 +141,12 @@ def run_gui() -> int:
         if dashboard.isVisible():
             dashboard.refresh_ui()
 
+    store.main_thread_invoke = dispatcher.invoke
     store.on_state_changed = on_state_changed
     store.on_pokemon_hatched = overlay.celebrate_hatch
     store.on_pokemon_evolved = overlay.celebrate_evolution
     store.on_pokemon_transformed = overlay.celebrate_transform
+    store.on_guest_visited = overlay.celebrate_guest_arrival
     store.on_tokens_gained = overlay.celebrate_tokens
     store.on_overlay_config_changed = lambda: (overlay.sync_actors(), tray.update_tooltip())
 
@@ -162,6 +169,13 @@ def run_gui() -> int:
     token_timer.setInterval(25_000)
     token_timer.timeout.connect(scan_tokens_async)
     token_timer.start()
+
+    # Refresh friends on launch & every 10 minutes
+    store.refresh_all_friends()
+    friend_timer = QTimer()
+    friend_timer.setInterval(600_000)
+    friend_timer.timeout.connect(lambda: (store.refresh_all_friends(), store.publish_my_profile(force=False)))
+    friend_timer.start()
 
     return app.exec()
 

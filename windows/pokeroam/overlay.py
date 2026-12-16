@@ -12,7 +12,8 @@ from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .catalog import PokemonCatalog, PokemonSpecialForm, PokemonSpecies
+from .catalog import GENDER_SYMBOL, PokemonCatalog, PokemonSpecialForm, PokemonSpecies
+from .friend_sync import VisitingGuest
 from .game_state import GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 from .win_desktop import (
@@ -33,6 +34,10 @@ class RoamingActor:
     species: PokemonSpecies
     x: float
     y: float
+    is_guest: bool = False
+    guest_owner_nickname: Optional[str] = None
+    guest_level: int = 1
+    guest_gender: str = "genderless"
     active_form_id: Optional[str] = None
     active_form: Optional[PokemonSpecialForm] = None
     sprite_set: Optional[PokemonSpriteSet] = None
@@ -147,9 +152,10 @@ class RoamingOverlayWindow(QWidget):
         configure_overlay_window(self._hwnd(), always_on_top=want_top, click_through=self._click_through_state)
 
         desired = self.store.roaming_pokemon
-        desired_ids = {p.id for p in desired}
+        desired_guests = self.store.visiting_guests
+        desired_ids = {p.id for p in desired} | {g.friend_id for g in desired_guests}
 
-        # Remove rested Pokémon
+        # Remove rested Pokémon & departed guests
         for pid in list(self.actors.keys()):
             if pid not in desired_ids:
                 if self.dragged_id == pid:
@@ -191,6 +197,52 @@ class RoamingOverlayWindow(QWidget):
                 )
                 self.actors[pet.id] = actor
                 self.actor_order.append(pet.id)
+                self._load_sprites(actor)
+
+        # Sync visiting friend guests (max 3)
+        for guest in desired_guests:
+            sp = PokemonCatalog.shared().species(guest.pet.species_id)
+            if sp is None:
+                continue
+            g_form = sp.special_form(guest.pet.active_form_id) if guest.pet.active_form_id else None
+            existing = self.actors.get(guest.friend_id)
+            if existing is not None and existing.is_guest:
+                existing.guest_owner_nickname = guest.friend_nickname
+                existing.guest_level = guest.pet.level
+                existing.guest_gender = guest.pet.gender
+                if (
+                    existing.species_id != guest.pet.species_id
+                    or existing.active_form_id != guest.pet.active_form_id
+                    or existing.is_shiny != guest.pet.is_shiny
+                ):
+                    existing.species_id = guest.pet.species_id
+                    existing.species = sp
+                    existing.is_shiny = guest.pet.is_shiny
+                    existing.active_form_id = guest.pet.active_form_id
+                    existing.active_form = g_form
+                    existing.sprite_set = None
+                    self._load_sprites(existing)
+            else:
+                sx = random.uniform(80.0, max(120.0, w - 80.0))
+                sy = random.uniform(80.0, max(120.0, h - 80.0))
+                actor = RoamingActor(
+                    pet_id=guest.friend_id,
+                    species_id=guest.pet.species_id,
+                    is_shiny=guest.pet.is_shiny,
+                    species=sp,
+                    x=sx,
+                    y=sy,
+                    is_guest=True,
+                    guest_owner_nickname=guest.friend_nickname,
+                    guest_level=guest.pet.level,
+                    guest_gender=guest.pet.gender,
+                    active_form_id=guest.pet.active_form_id,
+                    active_form=g_form,
+                    state="idle",
+                    state_until=now + random.uniform(0.5, 2.0),
+                )
+                self.actors[guest.friend_id] = actor
+                self.actor_order.append(guest.friend_id)
                 self._load_sprites(actor)
 
     def _load_sprites(self, actor: RoamingActor) -> None:
@@ -248,6 +300,17 @@ class RoamingOverlayWindow(QWidget):
         actor.state_until = now + 3.2
         icon = "💎" if form.kind == "mega" else "🌋"
         actor.show_bubble(f"{icon} {form.name_ko}!", 4.5, now)
+
+    def celebrate_guest_arrival(self, guest: VisitingGuest) -> None:
+        self.sync_actors()
+        actor = self.actors.get(guest.friend_id)
+        if actor is None:
+            return
+        now = time.monotonic()
+        actor.state = "hopping"
+        actor.action = "Hop"
+        actor.state_until = now + 3.0
+        actor.show_bubble(f"🤝 {guest.friend_nickname} 놀러옴!", 4.0, now)
 
     def celebrate_tokens(self, delta: int) -> None:
         if self.store.settings.is_hidden_by_boss_key or not self.actors:
@@ -399,7 +462,7 @@ class RoamingOverlayWindow(QWidget):
                 actor.frame_index = 0
                 actor.frame_elapsed = 0.0
                 actor.show_bubble("✨♥" if actor.is_shiny else "♥", 1.4, now)
-                if now - actor.last_petting_friendship >= 60.0:
+                if not actor.is_guest and now - actor.last_petting_friendship >= 60.0:
                     actor.last_petting_friendship = now
                     self.store.record_petting(actor.pet_id)
 
@@ -419,15 +482,16 @@ class RoamingOverlayWindow(QWidget):
                     actor.direction = self._direction8_qt(dx, dy)
                     actor.action = "Walk"
 
-                    actor.walk_dist_accum += step
-                    if actor.walk_dist_accum >= 48.0:
-                        gained = int(actor.walk_dist_accum // 48.0)
-                        actor.walk_dist_accum -= gained * 48.0
-                        actor.pending_walk_steps += gained
-                        if actor.pending_walk_steps >= 10:
-                            flush = actor.pending_walk_steps
-                            actor.pending_walk_steps = 0
-                            self.store.record_walk_steps(actor.pet_id, flush)
+                    if not actor.is_guest:
+                        actor.walk_dist_accum += step
+                        if actor.walk_dist_accum >= 48.0:
+                            gained = int(actor.walk_dist_accum // 48.0)
+                            actor.walk_dist_accum -= gained * 48.0
+                            actor.pending_walk_steps += gained
+                            if actor.pending_walk_steps >= 10:
+                                flush = actor.pending_walk_steps
+                                actor.pending_walk_steps = 0
+                                self.store.record_walk_steps(actor.pet_id, flush)
             elif actor.state == "idle":
                 actor.action = "Idle"
                 if now >= actor.state_until:
@@ -589,26 +653,33 @@ class RoamingOverlayWindow(QWidget):
                     actor.x,
                     actor.y - h * 0.56 - (20.0 if is_dragged else 10.0),
                     self._bubble_font,
-                    QColor(0, 0, 0, 175),
+                    QColor(20, 108, 132, 200) if actor.is_guest else QColor(0, 0, 0, 175),
                 )
 
             # Hover name + level tag
             dist_mouse = math.hypot(mx - actor.x, my - actor.y)
             if settings.show_name_labels_on_hover and (is_dragged or dist_mouse < 46.0):
-                pet = owned_by_id.get(pid)
-                lvl = pet.level if pet else 1
                 shiny = "✨ " if actor.is_shiny else ""
                 f_prefix = ("💎 " if form.kind == "mega" else "🌋 ") if form else ""
                 d_name = form.name_ko if form else actor.species.name_ko
-                g_sym = f" {pet.gender_symbol}" if (pet and pet.gender_symbol) else ""
-                tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}"
+                if actor.is_guest:
+                    owner = actor.guest_owner_nickname or "친구"
+                    g_sym = f" {GENDER_SYMBOL.get(actor.guest_gender, '')}" if GENDER_SYMBOL.get(actor.guest_gender) else ""
+                    tag = f"🤝 [{owner}] {f_prefix}{shiny}{d_name}{g_sym} Lv.{actor.guest_level}"
+                    bg_c = QColor(20, 108, 132, 190)
+                else:
+                    pet = owned_by_id.get(pid)
+                    lvl = pet.level if pet else 1
+                    g_sym = f" {pet.gender_symbol}" if (pet and pet.gender_symbol) else ""
+                    tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}"
+                    bg_c = QColor(0, 0, 0, 150)
                 self._draw_pill(
                     painter,
                     tag,
                     actor.x,
                     actor.y + h * 0.45 + (16.0 if is_dragged else 10.0),
                     self._name_font,
-                    QColor(0, 0, 0, 150),
+                    bg_c,
                 )
 
         painter.end()

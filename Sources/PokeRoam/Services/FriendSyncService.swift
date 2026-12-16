@@ -1,0 +1,289 @@
+import Foundation
+
+/// Publicly shareable, privacy-safe summary of a trainer's roaming party & Pokédex progress.
+/// Identical JSON schema across macOS and Windows (`pokeroam_profile.json`).
+struct FriendRoamingPet: Codable, Equatable, Hashable {
+    let speciesId: Int
+    let level: Int
+    let gender: PokemonGender
+    let isShiny: Bool
+    let activeFormId: String?
+
+    init(
+        speciesId: Int,
+        level: Int,
+        gender: PokemonGender = .genderless,
+        isShiny: Bool = false,
+        activeFormId: String? = nil
+    ) {
+        self.speciesId = speciesId
+        self.level = level
+        self.gender = gender
+        self.isShiny = isShiny
+        self.activeFormId = activeFormId
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        speciesId = try c.decode(Int.self, forKey: .speciesId)
+        level = try c.decodeIfPresent(Int.self, forKey: .level) ?? 1
+        gender = try c.decodeIfPresent(PokemonGender.self, forKey: .gender) ?? .genderless
+        isShiny = try c.decodeIfPresent(Bool.self, forKey: .isShiny) ?? false
+        activeFormId = try c.decodeIfPresent(String.self, forKey: .activeFormId)
+    }
+}
+
+struct FriendProfile: Codable, Equatable {
+    var version: Int = 1
+    var nickname: String
+    var platform: String
+    var updatedAt: Double
+    var discoveredCount: Int
+    var shinyCount: Int
+    var totalOwned: Int
+    var roaming: [FriendRoamingPet]
+}
+
+struct FriendShareConfig: Codable, Equatable {
+    var nickname: String = "트레이너"
+    var gistId: String? = nil
+    var shareUrl: String? = nil
+    var autoPublish: Bool = true
+    var lastPublishedAt: Double? = nil
+}
+
+struct FriendEntry: Codable, Identifiable, Equatable {
+    let id: UUID
+    var sourceUrl: String
+    var gistId: String?
+    var isVisiting: Bool = false
+    var cachedProfile: FriendProfile? = nil
+    var lastFetchedAt: Double? = nil
+    var lastError: String? = nil
+}
+
+enum FriendSyncError: LocalizedError {
+    case missingToken
+    case invalidSource
+    case networkFailed(String)
+    case invalidProfile
+
+    var errorDescription: String? {
+        switch self {
+        case .missingToken:
+            return "GitHub 토큰(gist 권한)을 먼저 입력해 주세요."
+        case .invalidSource:
+            return "올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요."
+        case .networkFailed(let msg):
+            return "네트워크 오류: \(msg)"
+        case .invalidProfile:
+            return "PokeRoam 프로필 형식이 올바르지 않습니다."
+        }
+    }
+}
+
+/// Handles GitHub Secret Gist publishing & friend profile fetching (no token needed to read friends).
+final class FriendSyncService {
+    static let shared = FriendSyncService()
+
+    static let profileFileName = "pokeroam_profile.json"
+    private let tokenURL: URL
+    private let session: URLSession
+
+    private init() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("PokeRoam", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.tokenURL = dir.appendingPathComponent("gist_token.txt")
+
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 25
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        self.session = URLSession(configuration: cfg)
+    }
+
+    // MARK: - Local Token Storage (0600, kept outside state.json)
+
+    func loadToken() -> String {
+        guard let raw = try? String(contentsOf: tokenURL, encoding: .utf8) else { return "" }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func saveToken(_ token: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            try? FileManager.default.removeItem(at: tokenURL)
+            return
+        }
+        try? trimmed.write(to: tokenURL, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenURL.path)
+    }
+
+    // MARK: - Source Parsing
+
+    /// Extracts a GitHub Gist ID from a bare ID, gist.github.com URL, or gist.githubusercontent.com URL.
+    static func extractGistId(from input: String) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Bare hex gist ID (20..40 hex chars)
+        let hexSet = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
+        if trimmed.count >= 20, trimmed.count <= 40,
+           trimmed.unicodeScalars.allSatisfy({ hexSet.contains($0) }) {
+            return trimmed.lowercased()
+        }
+
+        guard let url = URL(string: trimmed), let host = url.host?.lowercased() else {
+            return nil
+        }
+        let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        if host == "gist.github.com" || host == "gist.githubusercontent.com" {
+            for comp in parts {
+                if comp.count >= 20, comp.count <= 40,
+                   comp.unicodeScalars.allSatisfy({ hexSet.contains($0) }) {
+                    return comp.lowercased()
+                }
+            }
+        }
+        return nil
+    }
+
+    static func normalizedSource(_ input: String) -> (sourceUrl: String, gistId: String?)? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let gid = extractGistId(from: trimmed) {
+            return ("https://gist.github.com/\(gid)", gid)
+        }
+        if let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           (scheme == "https" || scheme == "http"),
+           url.host != nil {
+            return (trimmed, nil)
+        }
+        return nil
+    }
+
+    // MARK: - Publish My Profile (Secret Gist)
+
+    func publishProfile(
+        _ profile: FriendProfile,
+        existingGistId: String?,
+        token: String
+    ) async throws -> (gistId: String, shareUrl: String) {
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanToken.isEmpty else { throw FriendSyncError.missingToken }
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let profileData = try encoder.encode(profile)
+        guard let profileJSON = String(data: profileData, encoding: .utf8) else {
+            throw FriendSyncError.invalidProfile
+        }
+
+        let isUpdate = (existingGistId != nil && !(existingGistId!.isEmpty))
+        let endpoint = isUpdate
+            ? "https://api.github.com/gists/\(existingGistId!)"
+            : "https://api.github.com/gists"
+        guard let url = URL(string: endpoint) else {
+            throw FriendSyncError.invalidSource
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = isUpdate ? "PATCH" : "POST"
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
+
+        var body: [String: Any] = [
+            "description": "PokeRoam Party Profile (\(profile.nickname))",
+            "files": [
+                Self.profileFileName: ["content": profileJSON]
+            ]
+        ]
+        if !isUpdate {
+            body["public"] = false
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw FriendSyncError.networkFailed("응답 없음")
+        }
+        if http.statusCode == 404 && isUpdate {
+            // Existing gist was deleted on GitHub; create a fresh one automatically
+            return try await publishProfile(profile, existingGistId: nil, token: cleanToken)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw FriendSyncError.networkFailed("HTTP \(http.statusCode)")
+        }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let gid = obj["id"] as? String else {
+            throw FriendSyncError.invalidProfile
+        }
+        let shareUrl = (obj["html_url"] as? String) ?? "https://gist.github.com/\(gid)"
+        return (gid, shareUrl)
+    }
+
+    // MARK: - Fetch Friend Profile (No Token Required)
+
+    func fetchProfile(sourceUrl: String, gistId: String?) async throws -> FriendProfile {
+        if let gid = gistId ?? Self.extractGistId(from: sourceUrl) {
+            guard let apiURL = URL(string: "https://api.github.com/gists/\(gid)") else {
+                throw FriendSyncError.invalidSource
+            }
+            var req = URLRequest(url: apiURL)
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
+            let tok = loadToken()
+            if !tok.isEmpty {
+                // Optional auth increases GitHub API rate limit from 60/hr to 5,000/hr
+                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            }
+
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                throw FriendSyncError.networkFailed("응답 없음")
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw FriendSyncError.networkFailed("HTTP \(http.statusCode)")
+            }
+            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let files = obj["files"] as? [String: Any] else {
+                throw FriendSyncError.invalidProfile
+            }
+            let fileObj = (files[Self.profileFileName] as? [String: Any])
+                ?? files.values.compactMap({ $0 as? [String: Any] }).first(where: {
+                    (($0["filename"] as? String) ?? "").hasSuffix(".json")
+                })
+            guard let fileObj else { throw FriendSyncError.invalidProfile }
+
+            if let content = fileObj["content"] as? String,
+               let contentData = content.data(using: .utf8),
+               let profile = try? JSONDecoder().decode(FriendProfile.self, from: contentData) {
+                return profile
+            }
+            if let rawStr = fileObj["raw_url"] as? String, let rawURL = URL(string: rawStr) {
+                let (rawData, _) = try await session.data(from: rawURL)
+                if let profile = try? JSONDecoder().decode(FriendProfile.self, from: rawData) {
+                    return profile
+                }
+            }
+            throw FriendSyncError.invalidProfile
+        }
+
+        // Direct JSON URL fallback
+        guard let url = URL(string: sourceUrl) else { throw FriendSyncError.invalidSource }
+        var req = URLRequest(url: url)
+        req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw FriendSyncError.networkFailed("URL 로드 실패")
+        }
+        guard let profile = try? JSONDecoder().decode(FriendProfile.self, from: data) else {
+            throw FriendSyncError.invalidProfile
+        }
+        return profile
+    }
+}

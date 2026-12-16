@@ -29,5 +29,6 @@ cd windows
 - **글로벌 보스 키:** **`Ctrl + Alt + Shift + P`**로 화면 공유 시 즉시 전체 숨김/복귀
 - **모으령의 코인 & 상점 (`일반 상점` / `진화 상점`):** 이상한사탕, 변함없는돌(진화 잠금/회수), 레어 알 부스터, 메가스톤(93종·갈래별 선택), 다이수프(거다이맥스 31종), 빛나는 부적 + 진화의 돌 10종 · 연결의 끈 · 전용 진화 도구 15종(총 26종)
 - **본가 진화 고증:** 원작 성별(`♂`/`♀`/무성), 친밀도(바탕화면 활동·마우스 쓰다듬기·이상한사탕), 실제 낮/밤 시간대, 바탕화면 산책 걸음 수(1,000걸음) 지원
+- **친구 파티 & 바탕화면 놀러오기 (macOS ↔ Windows):** GitHub 비공개 Gist로 파티를 공유하고, 친구 대표 포켓몬(최대 3마리)을 내 바탕화면으로 초대해 함께 돌아다니게 할 수 있습니다.
 - **로컬 읽기 전용 토큰 가속:** `%USERPROFILE%\.claude\projects\**\*.jsonl` 및 `%USERPROFILE%\.gemini\antigravity*\conversations\*.db` 스캔
 - **macOS ↔ Windows 세이브 호환:** `%LOCALAPPDATA%\PokeRoam\state.json`을 macOS(`~/Library/Application Support/PokeRoam/state.json`)와 그대로 주고받아 이어할 수 있습니다.

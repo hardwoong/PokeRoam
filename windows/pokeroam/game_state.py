@@ -5,6 +5,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -20,6 +21,15 @@ from .catalog import (
     PokemonEvolution,
     PokemonSpecialForm,
     PokemonSpecies,
+)
+from .friend_sync import (
+    FriendEntry,
+    FriendProfile,
+    FriendRoamingPet,
+    FriendShareConfig,
+    FriendSyncService,
+    VisitingGuest,
+    normalized_source,
 )
 
 # Apple NSDate reference epoch (2001-01-01 00:00:00 UTC) for cross-compatibility with macOS state.json
@@ -360,6 +370,14 @@ class GameStore:
         self.inventory: ItemInventory = ItemInventory()
         self.next_egg_shiny_boost: bool = False
         self.next_egg_rare_boost: bool = False
+        self.friend_share: FriendShareConfig = FriendShareConfig()
+        self.friends: List[FriendEntry] = []
+        self.friend_sync: FriendSyncService = FriendSyncService(self.save_path.parent)
+        self.is_publishing_profile: bool = False
+        self.is_refreshing_friends: bool = False
+        self.friend_status_message: Optional[str] = None
+        self._last_auto_publish_ts: float = 0.0
+        self.max_visiting_guests: int = 3
 
         self.today_claude_tokens: int = 0
         self.today_antigravity_tokens: int = 0
@@ -367,6 +385,7 @@ class GameStore:
         self.recent_events: List[RecentEvent] = []
 
         # Callbacks
+        self.main_thread_invoke: Callable[[Callable[[], None]], None] = lambda fn: fn()
         self.on_state_changed: Optional[Callable[[], None]] = None
         self.on_pokemon_hatched: Optional[Callable[[OwnedPokemon, PokemonSpecies], None]] = None
         self.on_pokemon_evolved: Optional[
@@ -375,6 +394,7 @@ class GameStore:
         self.on_pokemon_transformed: Optional[
             Callable[[OwnedPokemon, PokemonSpecialForm], None]
         ] = None
+        self.on_guest_visited: Optional[Callable[[VisitingGuest], None]] = None
         self.on_tokens_gained: Optional[Callable[[int], None]] = None
         self.on_overlay_config_changed: Optional[Callable[[], None]] = None
 
@@ -400,6 +420,8 @@ class GameStore:
                 self.inventory = ItemInventory.from_dict(d.get("inventory", {}))
                 self.next_egg_shiny_boost = bool(d.get("nextEggShinyBoost", False))
                 self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
+                self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
+                self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
                 if self.total_coins_earned == 0 and self.total_tokens_tracked > 0:
                     retro = int(
                         (self.total_tokens_tracked / 1_000_000.0)
@@ -598,6 +620,7 @@ class GameStore:
             self.on_pokemon_hatched(pet, sp)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
 
     def _check_evolution(self, pet: OwnedPokemon) -> None:
         cat = PokemonCatalog.shared()
@@ -660,6 +683,7 @@ class GameStore:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def buy_evo_item(self, item_id: str) -> bool:
@@ -768,6 +792,7 @@ class GameStore:
             self.on_pokemon_transformed(pet, form)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -783,6 +808,7 @@ class GameStore:
             self.on_pokemon_transformed(pet, pet.active_special_form)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def use_rare_candy(self, pet_id: str) -> bool:
@@ -802,6 +828,7 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -824,6 +851,7 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -850,6 +878,7 @@ class GameStore:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -869,6 +898,7 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def toggle_boss_key(self) -> None:
@@ -876,6 +906,7 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def enforce_roaming_limit(self) -> None:
@@ -891,6 +922,7 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def push_event(self, message: str) -> None:
@@ -920,6 +952,8 @@ class GameStore:
             "inventory": self.inventory.to_dict(),
             "nextEggShinyBoost": self.next_egg_shiny_boost,
             "nextEggRareBoost": self.next_egg_rare_boost,
+            "friendShare": self.friend_share.to_dict(),
+            "friends": [f.to_dict() for f in self.friends],
         }
         tmp = self.save_path.with_suffix(".json.tmp")
         try:
@@ -929,3 +963,248 @@ class GameStore:
             os.replace(tmp, self.save_path)
         except Exception:
             pass
+
+    # MARK: - Friends & Guest Visiting (Cross-Platform Secret Gist)
+
+    @property
+    def visiting_guests(self) -> List[VisitingGuest]:
+        res: List[VisitingGuest] = []
+        for f in self.friends:
+            if not f.is_visiting or f.cached_profile is None or not f.cached_profile.roaming:
+                continue
+            res.append(
+                VisitingGuest(
+                    friend_id=f.id,
+                    friend_nickname=f.cached_profile.nickname,
+                    pet=f.cached_profile.roaming[0],
+                )
+            )
+            if len(res) >= self.max_visiting_guests:
+                break
+        return res
+
+    def build_my_friend_profile(self) -> FriendProfile:
+        nick = self.friend_share.nickname.strip() or "트레이너"
+        roaming = [
+            FriendRoamingPet(
+                species_id=p.species_id,
+                level=p.level,
+                gender=p.gender or "genderless",
+                is_shiny=p.is_shiny,
+                active_form_id=p.active_form_id,
+            )
+            for p in self.roaming_pokemon
+        ]
+        return FriendProfile(
+            version=1,
+            nickname=nick,
+            platform="windows",
+            updated_at=time.time(),
+            discovered_count=len(self.discovered_species_ids),
+            shiny_count=len(self.discovered_shiny_ids),
+            total_owned=len(self.owned),
+            roaming=roaming,
+        )
+
+    def update_friend_share_config(
+        self, nickname: str, auto_publish: bool, token: Optional[str] = None
+    ) -> None:
+        self.friend_share.nickname = nickname.strip() or "트레이너"
+        self.friend_share.auto_publish = auto_publish
+        if token is not None:
+            self.friend_sync.save_token(token)
+        self.save_now()
+
+    def publish_my_profile(self, force: bool = True) -> None:
+        token = self.friend_sync.load_token()
+        if not token:
+            if force:
+                self.friend_status_message = "GitHub 토큰(gist 권한)을 입력한 뒤 공유해 주세요."
+                self._emit_state_changed()
+            return
+        now = time.time()
+        if not force:
+            if (
+                not self.friend_share.auto_publish
+                or not self.friend_share.gist_id
+                or (now - self._last_auto_publish_ts) < 180.0
+            ):
+                return
+        if self.is_publishing_profile:
+            return
+        self._last_auto_publish_ts = now
+        self.is_publishing_profile = True
+        if force:
+            self.friend_status_message = "파티를 Gist에 업로드하는 중…"
+            self._emit_state_changed()
+
+        profile = self.build_my_friend_profile()
+        existing_gid = self.friend_share.gist_id
+
+        def worker() -> None:
+            try:
+                gid, url = self.friend_sync.publish_profile(profile, existing_gid, token)
+
+                def on_ok() -> None:
+                    self.friend_share.gist_id = gid
+                    self.friend_share.share_url = url
+                    self.friend_share.last_published_at = time.time()
+                    self.is_publishing_profile = False
+                    if force:
+                        self.friend_status_message = "공유 완료! 주소를 친구에게 보내보세요."
+                    self.save_now()
+                    self._emit_state_changed()
+
+                self.main_thread_invoke(on_ok)
+            except Exception as e:
+                err_msg = str(e)
+
+                def on_err() -> None:
+                    self.is_publishing_profile = False
+                    if force:
+                        self.friend_status_message = err_msg
+                        self._emit_state_changed()
+
+                self.main_thread_invoke(on_err)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-gist-pub").start()
+
+    def add_friend(self, source_input: str) -> None:
+        parsed = normalized_source(source_input)
+        if parsed is None:
+            self.friend_status_message = "올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요."
+            self._emit_state_changed()
+            return
+        src_url, gid = parsed
+        for f in self.friends:
+            if (gid and f.gist_id == gid) or f.source_url == src_url:
+                self.friend_status_message = "이미 등록된 친구입니다. 새로고침합니다."
+                self._emit_state_changed()
+                self.refresh_all_friends()
+                return
+        entry = FriendEntry(id=str(uuid.uuid4()).upper(), source_url=src_url, gist_id=gid)
+        self.friends.insert(0, entry)
+        self.friend_status_message = "친구 파티 불러오는 중…"
+        self.save_now()
+        self._emit_state_changed()
+        self.refresh_friend(entry.id)
+
+    def remove_friend(self, friend_id: str) -> None:
+        was_visiting = any(f.id == friend_id and f.is_visiting for f in self.friends)
+        self.friends = [f for f in self.friends if f.id != friend_id]
+        self.save_now()
+        if was_visiting and self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self._emit_state_changed()
+
+    def toggle_friend_visiting(self, friend_id: str) -> None:
+        target = next((f for f in self.friends if f.id == friend_id), None)
+        if target is None:
+            return
+        if target.is_visiting:
+            target.is_visiting = False
+            self.save_now()
+            if self.on_overlay_config_changed:
+                self.on_overlay_config_changed()
+            self._emit_state_changed()
+            return
+        if target.cached_profile is None or not target.cached_profile.roaming:
+            self.friend_status_message = "불러온 포켓몬이 없어 초대할 수 없습니다."
+            self._emit_state_changed()
+            return
+        active = [f for f in self.friends if f.is_visiting]
+        if len(active) >= self.max_visiting_guests:
+            for f in reversed(self.friends):
+                if f.is_visiting:
+                    f.is_visiting = False
+                    break
+        target.is_visiting = True
+        self.save_now()
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        if self.on_guest_visited:
+            self.on_guest_visited(
+                VisitingGuest(
+                    friend_id=target.id,
+                    friend_nickname=target.cached_profile.nickname,
+                    pet=target.cached_profile.roaming[0],
+                )
+            )
+        self._emit_state_changed()
+
+    def refresh_friend(self, friend_id: str) -> None:
+        entry = next((f for f in self.friends if f.id == friend_id), None)
+        if entry is None:
+            return
+        src_url, gid = entry.source_url, entry.gist_id
+
+        def worker() -> None:
+            try:
+                prof = self.friend_sync.fetch_profile(src_url, gid)
+
+                def on_ok() -> None:
+                    cur = next((f for f in self.friends if f.id == friend_id), None)
+                    if cur is None:
+                        return
+                    cur.cached_profile = prof
+                    cur.last_fetched_at = time.time()
+                    cur.last_error = None
+                    self.friend_status_message = f"{prof.nickname}님의 파티를 불러왔어요!"
+                    self.save_now()
+                    if cur.is_visiting and self.on_overlay_config_changed:
+                        self.on_overlay_config_changed()
+                    self._emit_state_changed()
+
+                self.main_thread_invoke(on_ok)
+            except Exception as e:
+                err_msg = str(e)
+
+                def on_err() -> None:
+                    cur = next((f for f in self.friends if f.id == friend_id), None)
+                    if cur is not None:
+                        cur.last_error = err_msg
+                        self.friend_status_message = err_msg
+                        self.save_now()
+                        self._emit_state_changed()
+
+                self.main_thread_invoke(on_err)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-gist-get").start()
+
+    def refresh_all_friends(self) -> None:
+        if not self.friends or self.is_refreshing_friends:
+            return
+        self.is_refreshing_friends = True
+        snap = [(f.id, f.source_url, f.gist_id) for f in self.friends]
+
+        def worker() -> None:
+            results: List[Tuple[str, Optional[FriendProfile], Optional[str]]] = []
+            for fid, src, gid in snap:
+                try:
+                    results.append((fid, self.friend_sync.fetch_profile(src, gid), None))
+                except Exception as e:
+                    results.append((fid, None, str(e)))
+
+            def on_done() -> None:
+                any_visiting = False
+                for fid, prof, err in results:
+                    cur = next((f for f in self.friends if f.id == fid), None)
+                    if cur is None:
+                        continue
+                    if prof is not None:
+                        cur.cached_profile = prof
+                        cur.last_fetched_at = time.time()
+                        cur.last_error = None
+                        if cur.is_visiting:
+                            any_visiting = True
+                    elif err is not None:
+                        cur.last_error = err
+                self.is_refreshing_friends = False
+                self.save_now()
+                if any_visiting and self.on_overlay_config_changed:
+                    self.on_overlay_config_changed()
+                self._emit_state_changed()
+
+            self.main_thread_invoke(on_done)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-gist-sync").start()

@@ -11,10 +11,14 @@ private enum PetBehaviorState {
 
 private final class RoamingActor {
     let petId: UUID
+    let isGuest: Bool
+    var guestOwnerNickname: String?
+    var guestLevel: Int?
+    var guestGender: PokemonGender?
     var speciesId: Int
     var activeFormId: String?
     var activeForm: PokemonSpecialForm?
-    let isShiny: Bool
+    var isShiny: Bool
     var species: PokemonSpecies
     var spriteSet: PokemonSpriteSet?
 
@@ -43,6 +47,10 @@ private final class RoamingActor {
 
     init(pet: OwnedPokemon, species: PokemonSpecies, initialPosition: CGPoint) {
         self.petId = pet.id
+        self.isGuest = false
+        self.guestOwnerNickname = nil
+        self.guestLevel = nil
+        self.guestGender = nil
         self.speciesId = pet.speciesId
         self.activeFormId = pet.activeFormId
         self.activeForm = pet.activeSpecialForm
@@ -108,6 +116,86 @@ private final class RoamingActor {
         for c in clouds {
             root.addSublayer(c)
         }
+        root.addSublayer(bubble)
+        root.addSublayer(nameTag)
+
+        self.rootLayer = root
+        self.auraLayer = aura
+        self.shadowLayer = shadow
+        self.spriteLayer = sprite
+        self.cloudLayers = clouds
+        self.bubbleLayer = bubble
+        self.nameLayer = nameTag
+    }
+
+    init(guest: VisitingGuest, species: PokemonSpecies, initialPosition: CGPoint) {
+        self.petId = guest.friendId
+        self.isGuest = true
+        self.guestOwnerNickname = guest.friendNickname
+        self.guestLevel = guest.pet.level
+        self.guestGender = guest.pet.gender
+        self.speciesId = guest.pet.speciesId
+        self.activeFormId = guest.pet.activeFormId
+        self.activeForm = guest.pet.activeFormId.flatMap { species.specialForm(id: $0) }
+        self.isShiny = guest.pet.isShiny
+        self.species = species
+        self.position = initialPosition
+        self.behavior = .idle(until: CACurrentMediaTime() + Double.random(in: 0.5...2.0))
+
+        let root = CALayer()
+        root.actions = Self.disabledActions
+
+        let aura = CALayer()
+        aura.isHidden = true
+        aura.actions = Self.disabledActions
+
+        let shadow = CALayer()
+        shadow.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        shadow.actions = Self.disabledActions
+
+        let sprite = CALayer()
+        sprite.magnificationFilter = .nearest
+        sprite.minificationFilter = .nearest
+        sprite.contentsGravity = .resizeAspect
+        sprite.actions = Self.disabledActions
+
+        var clouds: [CALayer] = []
+        for _ in 0..<3 {
+            let c = CALayer()
+            c.backgroundColor = NSColor(red: 0.94, green: 0.16, blue: 0.34, alpha: 0.85).cgColor
+            c.borderColor = NSColor(red: 1.0, green: 0.55, blue: 0.65, alpha: 0.9).cgColor
+            c.borderWidth = 1.0
+            c.isHidden = true
+            c.actions = Self.disabledActions
+            clouds.append(c)
+        }
+
+        let bubble = CATextLayer()
+        bubble.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        bubble.font = NSFont.systemFont(ofSize: 12, weight: .bold)
+        bubble.fontSize = 12
+        bubble.alignmentMode = .center
+        bubble.foregroundColor = NSColor.white.cgColor
+        bubble.backgroundColor = NSColor(red: 0.08, green: 0.42, blue: 0.52, alpha: 0.78).cgColor
+        bubble.cornerRadius = 7
+        bubble.isHidden = true
+        bubble.actions = Self.disabledActions
+
+        let nameTag = CATextLayer()
+        nameTag.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        nameTag.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        nameTag.fontSize = 10.5
+        nameTag.alignmentMode = .center
+        nameTag.foregroundColor = NSColor.white.cgColor
+        nameTag.backgroundColor = NSColor(red: 0.08, green: 0.42, blue: 0.52, alpha: 0.74).cgColor
+        nameTag.cornerRadius = 5
+        nameTag.isHidden = true
+        nameTag.actions = Self.disabledActions
+
+        root.addSublayer(aura)
+        root.addSublayer(shadow)
+        root.addSublayer(sprite)
+        for c in clouds { root.addSublayer(c) }
         root.addSublayer(bubble)
         root.addSublayer(nameTag)
 
@@ -239,9 +327,11 @@ final class RoamingOverlayController {
 
         guard let canvas = canvasView, let root = canvas.layer else { return }
         let desiredPets = store.roamingPokemon
-        let desiredIds = Set(desiredPets.map { $0.id })
+        let desiredGuests = store.visitingGuests
+        var desiredIds = Set(desiredPets.map { $0.id })
+        for g in desiredGuests { desiredIds.insert(g.friendId) }
 
-        // Remove rested pets
+        // Remove rested pets & departed guests
         for (id, actor) in actors where !desiredIds.contains(id) {
             if draggedPetId == id { draggedPetId = nil }
             actor.rootLayer.removeFromSuperlayer()
@@ -277,6 +367,37 @@ final class RoamingOverlayController {
                 loadSprites(for: actor)
             }
         }
+
+        // Sync visiting friend guests (max 3)
+        for guest in desiredGuests {
+            guard let species = PokemonCatalog.shared.species(id: guest.pet.speciesId) else { continue }
+            if let existing = actors[guest.friendId], existing.isGuest {
+                existing.guestOwnerNickname = guest.friendNickname
+                existing.guestLevel = guest.pet.level
+                existing.guestGender = guest.pet.gender
+                if existing.speciesId != guest.pet.speciesId
+                    || existing.activeFormId != guest.pet.activeFormId
+                    || existing.isShiny != guest.pet.isShiny {
+                    existing.speciesId = guest.pet.speciesId
+                    existing.species = species
+                    existing.isShiny = guest.pet.isShiny
+                    existing.activeFormId = guest.pet.activeFormId
+                    existing.activeForm = guest.pet.activeFormId.flatMap { species.specialForm(id: $0) }
+                    existing.spriteSet = nil
+                    loadSprites(for: existing)
+                }
+            } else {
+                let startPos = CGPoint(
+                    x: CGFloat.random(in: max(safeRect.minX, 60)...max(safeRect.maxX, 120)),
+                    y: CGFloat.random(in: max(safeRect.minY, 60)...max(safeRect.maxY, 120))
+                )
+                let actor = RoamingActor(guest: guest, species: species, initialPosition: startPos)
+                root.addSublayer(actor.rootLayer)
+                actors[guest.friendId] = actor
+                actorOrder.append(guest.friendId)
+                loadSprites(for: actor)
+            }
+        }
     }
 
     func celebrateHatch(pet: OwnedPokemon, species: PokemonSpecies) {
@@ -309,6 +430,15 @@ final class RoamingOverlayController {
         actor.currentAction = .hop
         let icon = form.kind == .mega ? "💎" : "🌋"
         actor.showBubble("\(icon) \(form.nameKo)!", duration: 4.5, now: now)
+    }
+
+    func celebrateGuestArrival(_ guest: VisitingGuest) {
+        syncActorsWithStore()
+        let now = CACurrentMediaTime()
+        guard let actor = actors[guest.friendId] else { return }
+        actor.behavior = .hopping(until: now + 3.0)
+        actor.currentAction = .hop
+        actor.showBubble("🤝 \(guest.friendNickname) 놀러옴!", duration: 4.0, now: now)
     }
 
     func celebrateTokens(delta: Int64) {
@@ -549,8 +679,6 @@ final class RoamingOverlayController {
 
             // Hover name label
             if settings.showNameLabelsOnHover && (isDragged || distMouse < 46) {
-                let pet = GameStore.shared.state.owned.first(where: { $0.id == actor.petId })
-                let petLevel = pet?.level ?? 1
                 let shinyMark = actor.isShiny ? "✨ " : ""
                 let formPrefix: String
                 if let f = actor.activeForm {
@@ -559,8 +687,18 @@ final class RoamingOverlayController {
                     formPrefix = ""
                 }
                 let displayName = actor.activeForm?.nameKo ?? actor.species.nameKo
-                let genderSuffix = (pet?.gender.symbol.isEmpty == false) ? " \(pet!.gender.symbol)" : ""
-                let labelText = "\(formPrefix)\(shinyMark)\(displayName)\(genderSuffix) Lv.\(petLevel)"
+                let labelText: String
+                if actor.isGuest {
+                    let owner = actor.guestOwnerNickname ?? "친구"
+                    let gLvl = actor.guestLevel ?? 1
+                    let gSym = (actor.guestGender?.symbol.isEmpty == false) ? " \(actor.guestGender!.symbol)" : ""
+                    labelText = "🤝 [\(owner)] \(formPrefix)\(shinyMark)\(displayName)\(gSym) Lv.\(gLvl)"
+                } else {
+                    let pet = GameStore.shared.state.owned.first(where: { $0.id == actor.petId })
+                    let petLevel = pet?.level ?? 1
+                    let genderSuffix = (pet?.gender.symbol.isEmpty == false) ? " \(pet!.gender.symbol)" : ""
+                    labelText = "\(formPrefix)\(shinyMark)\(displayName)\(genderSuffix) Lv.\(petLevel)"
+                }
                 actor.nameLayer.string = labelText
                 let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
                 let sz = (labelText as NSString).size(withAttributes: attr)
@@ -578,7 +716,7 @@ final class RoamingOverlayController {
                 actor.frameIndex = 0
                 actor.frameElapsed = 0
                 actor.showBubble(actor.isShiny ? "✨♥" : "♥", duration: 1.4, now: now)
-                if now - actor.lastPettingFriendshipTime >= 60.0 {
+                if !actor.isGuest && now - actor.lastPettingFriendshipTime >= 60.0 {
                     actor.lastPettingFriendshipTime = now
                     GameStore.shared.recordPetting(petId: actor.petId)
                 }
@@ -604,15 +742,17 @@ final class RoamingOverlayController {
                     actor.currentAction = .walk
 
                     // Track real desktop walk steps (~1 step per 48pt, batched every 10 steps)
-                    actor.walkDistanceAccumulator += step
-                    if actor.walkDistanceAccumulator >= 48.0 {
-                        let gained = Int(actor.walkDistanceAccumulator / 48.0)
-                        actor.walkDistanceAccumulator -= CGFloat(gained) * 48.0
-                        actor.pendingWalkSteps += gained
-                        if actor.pendingWalkSteps >= 10 {
-                            let flush = actor.pendingWalkSteps
-                            actor.pendingWalkSteps = 0
-                            GameStore.shared.recordWalkSteps(petId: actor.petId, steps: flush)
+                    if !actor.isGuest {
+                        actor.walkDistanceAccumulator += step
+                        if actor.walkDistanceAccumulator >= 48.0 {
+                            let gained = Int(actor.walkDistanceAccumulator / 48.0)
+                            actor.walkDistanceAccumulator -= CGFloat(gained) * 48.0
+                            actor.pendingWalkSteps += gained
+                            if actor.pendingWalkSteps >= 10 {
+                                let flush = actor.pendingWalkSteps
+                                actor.pendingWalkSteps = 0
+                                GameStore.shared.recordWalkSteps(petId: actor.petId, steps: flush)
+                            }
                         }
                     }
                 }

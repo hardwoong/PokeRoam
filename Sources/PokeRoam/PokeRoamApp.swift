@@ -33,6 +33,7 @@ final class PokeRoamMain {
         precondition(catalog.species(id: 281)?.evolutions.contains(where: { $0.toId == 475 && $0.itemId == "dawn-stone" && $0.gender == "male" }) == true, "Kirlia->Gallade mismatch")
         precondition(catalog.species(id: 922)?.evolutions.first?.kind == .walk && catalog.species(id: 922)?.evolutions.first?.steps == 1000, "Pawmo 1000-step walk mismatch")
         precondition(PokemonCatalog.allEvoItems.count == 26, "Evo shop item count mismatch")
+        precondition(FriendSyncService.extractGistId(from: "https://gist.github.com/user/0123456789abcdef0123456789abcdef") == "0123456789abcdef0123456789abcdef", "Gist ID parse mismatch")
         let charizard = catalog.species(id: 6)
         precondition(charizard?.megaForms.isEmpty == false, "Charizard mega form missing")
         precondition(charizard?.gmaxForms.isEmpty == false, "Charizard gmax form missing")
@@ -84,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var popover: NSPopover?
     private let popoverUIState = PopoverUIState()
     private var timeTickTimer: Timer?
+    private var friendSyncTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
@@ -100,6 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.onPokemonTransformed = { pet, form in
             RoamingOverlayController.shared.celebrateTransform(pet: pet, form: form)
+        }
+        store.onGuestVisited = { guest in
+            RoamingOverlayController.shared.celebrateGuestArrival(guest)
         }
         store.onTokensGained = { delta in
             RoamingOverlayController.shared.celebrateTokens(delta: delta)
@@ -137,6 +142,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Start local read-only Claude Code + Antigravity token tracker
         TokenTracker.shared.startPolling(interval: 25.0)
+
+        // Refresh friends on launch & every 10 minutes
+        store.refreshAllFriends()
+        friendSyncTimer = Timer.scheduledTimer(withTimeInterval: 600.0, repeats: true) { _ in
+            Task { @MainActor in
+                GameStore.shared.refreshAllFriends()
+                GameStore.shared.publishMyProfile(force: false)
+            }
+        }
 
         // Keep menu bar text live with egg progress / boss key state
         store.$state

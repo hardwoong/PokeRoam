@@ -1,0 +1,320 @@
+"""Cross-platform GitHub Secret Gist sync for Friends & Guest Visiting (macOS <-> Windows)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import List, Optional, Tuple
+from urllib.parse import urlparse
+
+PROFILE_FILE_NAME = "pokeroam_profile.json"
+_HEX_RE = re.compile(r"^[0-9a-fA-F]{20,40}$")
+
+
+@dataclass
+class FriendRoamingPet:
+    species_id: int
+    level: int = 1
+    gender: str = "genderless"
+    is_shiny: bool = False
+    active_form_id: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        d = {
+            "speciesId": self.species_id,
+            "level": self.level,
+            "gender": self.gender,
+            "isShiny": self.is_shiny,
+        }
+        if self.active_form_id is not None:
+            d["activeFormId"] = self.active_form_id
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "FriendRoamingPet":
+        return cls(
+            species_id=int(d["speciesId"]),
+            level=int(d.get("level", 1)),
+            gender=str(d.get("gender", "genderless")),
+            is_shiny=bool(d.get("isShiny", False)),
+            active_form_id=d.get("activeFormId"),
+        )
+
+
+@dataclass
+class FriendProfile:
+    nickname: str
+    platform: str
+    updated_at: float
+    discovered_count: int
+    shiny_count: int
+    total_owned: int
+    roaming: List[FriendRoamingPet] = field(default_factory=list)
+    version: int = 1
+
+    def to_dict(self) -> dict:
+        return {
+            "version": self.version,
+            "nickname": self.nickname,
+            "platform": self.platform,
+            "updatedAt": self.updated_at,
+            "discoveredCount": self.discovered_count,
+            "shinyCount": self.shiny_count,
+            "totalOwned": self.total_owned,
+            "roaming": [p.to_dict() for p in self.roaming],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "FriendProfile":
+        return cls(
+            version=int(d.get("version", 1)),
+            nickname=str(d.get("nickname", "트레이너")),
+            platform=str(d.get("platform", "windows")),
+            updated_at=float(d.get("updatedAt", 0.0)),
+            discovered_count=int(d.get("discoveredCount", 0)),
+            shiny_count=int(d.get("shinyCount", 0)),
+            total_owned=int(d.get("totalOwned", 0)),
+            roaming=[FriendRoamingPet.from_dict(x) for x in d.get("roaming", [])],
+        )
+
+
+@dataclass
+class FriendShareConfig:
+    nickname: str = "트레이너"
+    gist_id: Optional[str] = None
+    share_url: Optional[str] = None
+    auto_publish: bool = True
+    last_published_at: Optional[float] = None
+
+    def to_dict(self) -> dict:
+        d = {
+            "nickname": self.nickname,
+            "autoPublish": self.auto_publish,
+        }
+        if self.gist_id is not None:
+            d["gistId"] = self.gist_id
+        if self.share_url is not None:
+            d["shareUrl"] = self.share_url
+        if self.last_published_at is not None:
+            d["lastPublishedAt"] = self.last_published_at
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "FriendShareConfig":
+        return cls(
+            nickname=str(d.get("nickname", "트레이너")),
+            gist_id=d.get("gistId"),
+            share_url=d.get("shareUrl"),
+            auto_publish=bool(d.get("autoPublish", True)),
+            last_published_at=float(d["lastPublishedAt"]) if d.get("lastPublishedAt") is not None else None,
+        )
+
+
+@dataclass
+class FriendEntry:
+    id: str
+    source_url: str
+    gist_id: Optional[str] = None
+    is_visiting: bool = False
+    cached_profile: Optional[FriendProfile] = None
+    last_fetched_at: Optional[float] = None
+    last_error: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        d = {
+            "id": self.id,
+            "sourceUrl": self.source_url,
+            "isVisiting": self.is_visiting,
+        }
+        if self.gist_id is not None:
+            d["gistId"] = self.gist_id
+        if self.cached_profile is not None:
+            d["cachedProfile"] = self.cached_profile.to_dict()
+        if self.last_fetched_at is not None:
+            d["lastFetchedAt"] = self.last_fetched_at
+        if self.last_error is not None:
+            d["lastError"] = self.last_error
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "FriendEntry":
+        cp = d.get("cachedProfile")
+        return cls(
+            id=str(d["id"]),
+            source_url=str(d.get("sourceUrl", "")),
+            gist_id=d.get("gistId"),
+            is_visiting=bool(d.get("isVisiting", False)),
+            cached_profile=FriendProfile.from_dict(cp) if isinstance(cp, dict) else None,
+            last_fetched_at=float(d["lastFetchedAt"]) if d.get("lastFetchedAt") is not None else None,
+            last_error=d.get("lastError"),
+        )
+
+
+@dataclass(frozen=True)
+class VisitingGuest:
+    friend_id: str
+    friend_nickname: str
+    pet: FriendRoamingPet
+
+
+def extract_gist_id(raw_input: str) -> Optional[str]:
+    s = raw_input.strip()
+    if not s:
+        return None
+    if _HEX_RE.match(s):
+        return s.lower()
+    try:
+        parsed = urlparse(s)
+    except Exception:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host in ("gist.github.com", "gist.githubusercontent.com"):
+        for part in parsed.path.split("/"):
+            if _HEX_RE.match(part):
+                return part.lower()
+    return None
+
+
+def normalized_source(raw_input: str) -> Optional[Tuple[str, Optional[str]]]:
+    s = raw_input.strip()
+    if not s:
+        return None
+    gid = extract_gist_id(s)
+    if gid:
+        return f"https://gist.github.com/{gid}", gid
+    try:
+        parsed = urlparse(s)
+        if parsed.scheme in ("http", "https") and parsed.hostname:
+            return s, None
+    except Exception:
+        pass
+    return None
+
+
+class FriendSyncService:
+    def __init__(self, data_dir: Path) -> None:
+        self._token_path = data_dir / "gist_token.txt"
+
+    def load_token(self) -> str:
+        try:
+            if self._token_path.is_file():
+                return self._token_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+        return ""
+
+    def save_token(self, token: str) -> None:
+        trimmed = token.strip()
+        try:
+            if not trimmed:
+                if self._token_path.is_file():
+                    self._token_path.unlink()
+                return
+            self._token_path.parent.mkdir(parents=True, exist_ok=True)
+            self._token_path.write_text(trimmed, encoding="utf-8")
+            try:
+                os.chmod(self._token_path, 0o600)
+            except OSError:
+                pass
+        except OSError:
+            pass
+
+    def publish_profile(
+        self,
+        profile: FriendProfile,
+        existing_gist_id: Optional[str],
+        token: str,
+    ) -> Tuple[str, str]:
+        clean_token = token.strip()
+        if not clean_token:
+            raise ValueError("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.")
+
+        profile_json = json.dumps(profile.to_dict(), ensure_ascii=False, indent=2, sort_keys=True)
+        is_update = bool(existing_gist_id)
+        url = (
+            f"https://api.github.com/gists/{existing_gist_id}"
+            if is_update
+            else "https://api.github.com/gists"
+        )
+        payload: dict = {
+            "description": f"PokeRoam Party Profile ({profile.nickname})",
+            "files": {PROFILE_FILE_NAME: {"content": profile_json}},
+        }
+        if not is_update:
+            payload["public"] = False
+
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            method="PATCH" if is_update else "POST",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {clean_token}",
+                "Content-Type": "application/json",
+                "User-Agent": "PokeRoam-Win/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                obj = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and is_update:
+                return self.publish_profile(profile, None, clean_token)
+            raise RuntimeError(f"네트워크 오류: HTTP {e.code}") from e
+        except Exception as e:
+            raise RuntimeError(f"네트워크 오류: {e}") from e
+
+        gid = obj.get("id")
+        if not gid:
+            raise RuntimeError("PokeRoam 프로필 형식이 올바르지 않습니다.")
+        share_url = obj.get("html_url") or f"https://gist.github.com/{gid}"
+        return str(gid), str(share_url)
+
+    def fetch_profile(self, source_url: str, gist_id: Optional[str]) -> FriendProfile:
+        gid = gist_id or extract_gist_id(source_url)
+        if gid:
+            headers = {
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "PokeRoam-Win/1.0",
+            }
+            tok = self.load_token()
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+            req = urllib.request.Request(f"https://api.github.com/gists/{gid}", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    obj = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                raise RuntimeError(f"네트워크 오류: HTTP {e.code}") from e
+            except Exception as e:
+                raise RuntimeError(f"네트워크 오류: {e}") from e
+
+            files = obj.get("files") or {}
+            file_obj = files.get(PROFILE_FILE_NAME)
+            if file_obj is None:
+                for v in files.values():
+                    if isinstance(v, dict) and str(v.get("filename", "")).endswith(".json"):
+                        file_obj = v
+                        break
+            if not isinstance(file_obj, dict):
+                raise RuntimeError("PokeRoam 프로필 형식이 올바르지 않습니다.")
+
+            content = file_obj.get("content")
+            if isinstance(content, str) and content.strip():
+                return FriendProfile.from_dict(json.loads(content))
+            raw_url = file_obj.get("raw_url")
+            if isinstance(raw_url, str):
+                with urllib.request.urlopen(raw_url, timeout=20) as r:
+                    return FriendProfile.from_dict(json.loads(r.read().decode("utf-8")))
+            raise RuntimeError("PokeRoam 프로필 형식이 올바르지 않습니다.")
+
+        req = urllib.request.Request(source_url, headers={"User-Agent": "PokeRoam-Win/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return FriendProfile.from_dict(json.loads(resp.read().decode("utf-8")))
+        except Exception as e:
+            raise RuntimeError(f"URL 로드 실패: {e}") from e

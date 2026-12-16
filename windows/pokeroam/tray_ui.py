@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import webbrowser
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, QSize
@@ -31,11 +32,13 @@ from .catalog import (
     ALL_EVO_ITEMS,
     EVO_CATEGORY_TITLE_KO,
     EVO_ITEM_BY_ID,
+    GENDER_SYMBOL,
     EvoShopItemDef,
     PokemonCatalog,
     PokemonSpecialForm,
     PokemonSpecies,
 )
+from .friend_sync import FriendEntry
 from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 
@@ -322,11 +325,13 @@ class DashboardWindow(QWidget):
         self._home_tab = QWidget()
         self._box_tab = QWidget()
         self._shop_tab = QWidget()
+        self._friends_tab = QWidget()
         self._dex_tab = QWidget()
         self._settings_tab = QWidget()
         self._tabs.addTab(self._home_tab, "홈")
         self._tabs.addTab(self._box_tab, "보유")
         self._tabs.addTab(self._shop_tab, "상점")
+        self._tabs.addTab(self._friends_tab, "친구")
         self._tabs.addTab(self._dex_tab, "도감")
         self._tabs.addTab(self._settings_tab, "설정")
         self._tabs.currentChanged.connect(lambda _idx: self.refresh_ui())
@@ -335,6 +340,7 @@ class DashboardWindow(QWidget):
         self._build_home_skeleton()
         self._build_box_skeleton()
         self._build_shop_skeleton()
+        self._build_friends_skeleton()
         self._build_dex_skeleton()
         self._build_settings_skeleton()
         self.refresh_ui()
@@ -384,6 +390,93 @@ class DashboardWindow(QWidget):
         self._shop_layout.setSpacing(8)
         scroll.setWidget(self._shop_content)
         lay.addWidget(scroll)
+
+    def _build_friends_skeleton(self) -> None:
+        lay = QVBoxLayout(self._friends_tab)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+
+        # Share setup card (persistent inputs so typing is never lost on refresh)
+        share_card = QFrame()
+        share_card.setObjectName("card")
+        sl = QVBoxLayout(share_card)
+        sl.setSpacing(6)
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("<b>🤝 내 파티 공유 (macOS ↔ Windows)</b>"))
+        hdr.addStretch()
+        tok_btn = QPushButton("토큰 발급")
+        tok_btn.setStyleSheet("font-size: 10px; padding: 2px 7px;")
+        tok_btn.clicked.connect(
+            lambda: webbrowser.open("https://github.com/settings/tokens/new?scopes=gist&description=PokeRoam")
+        )
+        hdr.addWidget(tok_btn)
+        sl.addLayout(hdr)
+
+        r_nick = QHBoxLayout()
+        r_nick.addWidget(QLabel("닉네임"))
+        self._friend_nick_edit = QLineEdit(self.store.friend_share.nickname)
+        self._friend_nick_edit.setPlaceholderText("트레이너")
+        r_nick.addWidget(self._friend_nick_edit, 1)
+        sl.addLayout(r_nick)
+
+        r_tok = QHBoxLayout()
+        r_tok.addWidget(QLabel("토큰  "))
+        self._friend_token_edit = QLineEdit(self.store.friend_sync.load_token())
+        self._friend_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._friend_token_edit.setPlaceholderText("GitHub PAT (gist 권한만 필요)")
+        r_tok.addWidget(self._friend_token_edit, 1)
+        sl.addLayout(r_tok)
+
+        self._chk_auto_pub = QCheckBox("부화·진화 시 비공개 Gist 자동 갱신")
+        self._chk_auto_pub.setChecked(self.store.friend_share.auto_publish)
+        self._chk_auto_pub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        sl.addWidget(self._chk_auto_pub)
+
+        btn_row = QHBoxLayout()
+        self._pub_btn = QPushButton("내 파티 공유 / 갱신")
+        self._pub_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
+        self._pub_btn.clicked.connect(self._on_publish_profile)
+        btn_row.addWidget(self._pub_btn)
+
+        self._copy_url_btn = QPushButton("공유 주소 복사")
+        self._copy_url_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
+        self._copy_url_btn.clicked.connect(self._on_copy_share_url)
+        btn_row.addWidget(self._copy_url_btn)
+        btn_row.addStretch()
+        sl.addLayout(btn_row)
+
+        self._friend_status_lbl = QLabel("")
+        self._friend_status_lbl.setStyleSheet("font-size: 10px; color: #5EEAD4;")
+        self._friend_status_lbl.setWordWrap(True)
+        sl.addWidget(self._friend_status_lbl)
+        lay.addWidget(share_card)
+
+        # Add friend bar
+        add_row = QHBoxLayout()
+        add_row.setSpacing(6)
+        self._friend_src_edit = QLineEdit()
+        self._friend_src_edit.setPlaceholderText("친구 Gist 주소 또는 ID 붙여넣기 (토큰 불필요)")
+        add_row.addWidget(self._friend_src_edit, 1)
+        add_btn = QPushButton("추가")
+        add_btn.setStyleSheet("background-color: #4C9AFF; font-weight: bold;")
+        add_btn.clicked.connect(self._on_add_friend)
+        add_row.addWidget(add_btn)
+        ref_btn = QPushButton("↻")
+        ref_btn.setFixedWidth(30)
+        ref_btn.setToolTip("친구 파티 전체 새로고침")
+        ref_btn.clicked.connect(self.store.refresh_all_friends)
+        add_row.addWidget(ref_btn)
+        lay.addLayout(add_row)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._friends_content = QWidget()
+        self._friends_layout = QVBoxLayout(self._friends_content)
+        self._friends_layout.setContentsMargins(0, 0, 4, 0)
+        self._friends_layout.setSpacing(8)
+        scroll.setWidget(self._friends_content)
+        lay.addWidget(scroll, 1)
 
     def _build_dex_skeleton(self) -> None:
         lay = QVBoxLayout(self._dex_tab)
@@ -532,8 +625,10 @@ class DashboardWindow(QWidget):
         elif idx == 2:
             self._render_shop()
         elif idx == 3:
-            self._render_dex()
+            self._render_friends()
         elif idx == 4:
+            self._render_dex()
+        elif idx == 5:
             self._sync_settings_controls()
 
     @staticmethod
@@ -1090,6 +1185,161 @@ class DashboardWindow(QWidget):
                 if item.category == cat_key:
                     self._shop_layout.addWidget(self._make_evo_shop_row(item))
 
+    def _on_publish_profile(self) -> None:
+        self.store.update_friend_share_config(
+            nickname=self._friend_nick_edit.text(),
+            auto_publish=self._chk_auto_pub.isChecked(),
+            token=self._friend_token_edit.text(),
+        )
+        self.store.publish_my_profile(force=True)
+
+    def _on_copy_share_url(self) -> None:
+        url = self.store.friend_share.share_url
+        if not url:
+            return
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(url)
+        self.store.friend_status_message = "공유 주소를 클립보드에 복사했어요!"
+        self._render_friends()
+
+    def _on_add_friend(self) -> None:
+        raw = self._friend_src_edit.text().strip()
+        if not raw:
+            return
+        self._friend_src_edit.clear()
+        self.store.add_friend(raw)
+
+    def _render_friends(self) -> None:
+        self._pub_btn.setEnabled(not self.store.is_publishing_profile)
+        self._pub_btn.setText(
+            "업로드 중…"
+            if self.store.is_publishing_profile
+            else ("내 파티 공유 시작" if not self.store.friend_share.gist_id else "지금 갱신")
+        )
+        self._copy_url_btn.setVisible(bool(self.store.friend_share.share_url))
+        status_msg = self.store.friend_status_message or ""
+        if not status_msg and self.store.friend_share.last_published_at:
+            ts = datetime.datetime.fromtimestamp(self.store.friend_share.last_published_at).strftime("%H:%M")
+            status_msg = f"마지막 공유 {ts}"
+        self._friend_status_lbl.setText(status_msg)
+        self._friend_status_lbl.setVisible(bool(status_msg))
+
+        self._clear_layout(self._friends_layout)
+        hdr = QLabel(
+            f"친구 {len(self.store.friends)}명 · 바탕화면 놀러오기 {len(self.store.visiting_guests)}/{self.store.max_visiting_guests}"
+        )
+        hdr.setStyleSheet("font-size: 11px; color: #9AA4B2;")
+        self._friends_layout.addWidget(hdr)
+
+        if not self.store.friends:
+            empty = QLabel(
+                "친구의 공유 주소(Gist URL 또는 ID)를 추가하면 친구의 파티·도감을 구경하고 "
+                "대표 포켓몬을 내 바탕화면으로 초대할 수 있어요."
+            )
+            empty.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 8px;")
+            empty.setWordWrap(True)
+            self._friends_layout.addWidget(empty)
+        else:
+            for f in self.store.friends:
+                self._friends_layout.addWidget(self._make_friend_card(f))
+        self._friends_layout.addStretch()
+
+    def _make_friend_card(self, friend: FriendEntry) -> QFrame:
+        prof = friend.cached_profile
+        card = QFrame()
+        card.setObjectName("card")
+        vl = QVBoxLayout(card)
+        vl.setContentsMargins(10, 8, 10, 8)
+        vl.setSpacing(6)
+
+        top = QHBoxLayout()
+        nick = prof.nickname if prof else "불러오는 중…"
+        plat_html = ""
+        if prof:
+            plat_txt = "Windows" if prof.platform == "windows" else "macOS"
+            plat_html = f"  <span style='color:#4C9AFF;font-size:10px;'>{plat_txt}</span>"
+        top.addWidget(QLabel(f"<b>{nick}</b>{plat_html}"))
+        top.addStretch()
+
+        fid = friend.id
+        if prof is not None:
+            vbtn = QPushButton("돌려보내기" if friend.is_visiting else "놀러오기")
+            vbtn.setEnabled(bool(prof.roaming))
+            vbtn.setStyleSheet(
+                "font-size: 10px; padding: 3px 8px; background: rgba(245,158,11,0.24); color: #F59E0B; font-weight: bold;"
+                if friend.is_visiting
+                else "font-size: 10px; padding: 3px 8px; background: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold;"
+            )
+            vbtn.clicked.connect(lambda _c=False, k=fid: self.store.toggle_friend_visiting(k))
+            top.addWidget(vbtn)
+
+        rbtn = QPushButton("↻")
+        rbtn.setFixedWidth(26)
+        rbtn.setStyleSheet("font-size: 10px; padding: 3px;")
+        rbtn.clicked.connect(lambda _c=False, k=fid: self.store.refresh_friend(k))
+        top.addWidget(rbtn)
+
+        dbtn = QPushButton("✕")
+        dbtn.setFixedWidth(26)
+        dbtn.setStyleSheet("font-size: 10px; padding: 3px; color: #9AA4B2;")
+        dbtn.clicked.connect(lambda _c=False, k=fid: self.store.remove_friend(k))
+        top.addWidget(dbtn)
+        vl.addLayout(top)
+
+        if prof is not None:
+            ts = datetime.datetime.fromtimestamp(prof.updated_at).strftime("%H:%M") if prof.updated_at else ""
+            stat = QLabel(
+                f"도감 {prof.discovered_count}종 · ✨ {prof.shiny_count}종 · 보유 {prof.total_owned}마리"
+                + (f"  ({ts})" if ts else "")
+            )
+            stat.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+            vl.addWidget(stat)
+
+            if prof.roaming:
+                cat = PokemonCatalog.shared()
+                prow = QHBoxLayout()
+                prow.setSpacing(6)
+                for idx, rpet in enumerate(prof.roaming[:5]):
+                    sp = cat.species(rpet.species_id)
+                    if sp is None:
+                        continue
+                    sform = sp.special_form(rpet.active_form_id) if rpet.active_form_id else None
+                    cell = QFrame()
+                    cell.setStyleSheet(
+                        "background: rgba(20,184,166,0.18); border-radius: 8px;"
+                        if (idx == 0 and friend.is_visiting)
+                        else "background: rgba(255,255,255,0.05); border-radius: 8px;"
+                    )
+                    cl = QVBoxLayout(cell)
+                    cl.setContentsMargins(4, 4, 4, 4)
+                    cl.setSpacing(1)
+                    cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    cl.addWidget(
+                        PokemonThumbLabel(sp, rpet.is_shiny, self.sprites, size=34, special_form=sform),
+                        alignment=Qt.AlignmentFlag.AlignCenter,
+                    )
+                    dname = (sform.name_ko if sform else sp.name_ko)
+                    nl = QLabel(("✨" if rpet.is_shiny else "") + dname)
+                    nl.setStyleSheet("font-size: 9px; font-weight: bold; background: transparent;")
+                    nl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    cl.addWidget(nl)
+                    gs = GENDER_SYMBOL.get(rpet.gender, "")
+                    ll = QLabel(f"{gs} Lv.{rpet.level}".strip())
+                    ll.setStyleSheet("font-size: 9px; color: #9AA4B2; background: transparent;")
+                    ll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    cl.addWidget(ll)
+                    prow.addWidget(cell)
+                prow.addStretch()
+                vl.addLayout(prow)
+        elif friend.last_error:
+            el = QLabel(friend.last_error)
+            el.setStyleSheet("font-size: 10px; color: #F59E0B;")
+            el.setWordWrap(True)
+            vl.addWidget(el)
+
+        return card
+
     def _render_dex(self) -> None:
         self._clear_layout(self._dex_grid)
         q = self._dex_query.strip().lower()
@@ -1139,12 +1389,12 @@ class DashboardWindow(QWidget):
 
     def _on_dex_search_changed(self, text: str) -> None:
         self._dex_query = text
-        if self._tabs.currentIndex() == 3:
+        if self._tabs.currentIndex() == 4:
             self._render_dex()
 
     def _on_gen_changed(self, _idx: int) -> None:
         self._selected_gen = int(self._gen_combo.currentData() or 0)
-        if self._tabs.currentIndex() == 3:
+        if self._tabs.currentIndex() == 4:
             self._render_dex()
 
     def _sync_settings_controls(self) -> None:

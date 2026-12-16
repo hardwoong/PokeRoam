@@ -5,6 +5,7 @@ enum MainTab: String, CaseIterable {
     case home = "홈"
     case box = "보유"
     case shop = "상점"
+    case friends = "친구"
     case dex = "도감"
     case settings = "설정"
 }
@@ -20,6 +21,10 @@ final class PopoverUIState: ObservableObject {
     @Published var shopSubTab: ShopSubTab = .general
     @Published var dexSearch: String = ""
     @Published var selectedGen: Int = 0
+    @Published var friendNicknameInput: String = GameStore.shared.state.friendShare.nickname
+    @Published var friendTokenInput: String = FriendSyncService.shared.loadToken()
+    @Published var friendSourceInput: String = ""
+    @Published var showShareSetup: Bool = (GameStore.shared.state.friendShare.gistId == nil)
 }
 
 @MainActor
@@ -203,6 +208,8 @@ struct MenuBarPopoverView: View {
                     boxTab
                 case .shop:
                     shopTab
+                case .friends:
+                    friendsTab
                 case .dex:
                     dexTab
                 case .settings:
@@ -970,6 +977,291 @@ struct MenuBarPopoverView: View {
         .padding(.vertical, 3)
         .background(Color.primary.opacity(0.06))
         .clipShape(Capsule())
+    }
+
+    // MARK: - Friends Tab (Cross-Platform Secret Gist)
+
+    private var friendsTab: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                // 1. My Party Share Card
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("🤝 내 파티 공유 (macOS ↔ Windows)")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button(uiState.showShareSetup ? "접기" : "설정") {
+                            uiState.showShareSetup.toggle()
+                        }
+                        .font(.caption)
+                        .buttonStyle(.link)
+                    }
+
+                    if uiState.showShareSetup {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("닉네임")
+                                    .font(.caption)
+                                    .frame(width: 44, alignment: .leading)
+                                TextField("트레이너", text: $uiState.friendNicknameInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption)
+                            }
+                            HStack(spacing: 6) {
+                                Text("토큰")
+                                    .font(.caption)
+                                    .frame(width: 44, alignment: .leading)
+                                SecureField("GitHub PAT (gist 권한만 필요)", text: $uiState.friendTokenInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption)
+                            }
+                            HStack {
+                                Toggle(
+                                    "부화·진화 시 자동 갱신",
+                                    isOn: Binding(
+                                        get: { store.state.friendShare.autoPublish },
+                                        set: { val in
+                                            store.updateFriendShareConfig(
+                                                nickname: uiState.friendNicknameInput,
+                                                autoPublish: val,
+                                                token: nil
+                                            )
+                                        }
+                                    )
+                                )
+                                .font(.caption2)
+                                Spacer()
+                                Button("토큰 발급 열기") {
+                                    if let url = URL(string: "https://github.com/settings/tokens/new?scopes=gist&description=PokeRoam") {
+                                        NSWorkspace.shared.open(url)
+                                    }
+                                }
+                                .font(.caption2)
+                                .buttonStyle(.link)
+                            }
+                            Text("※ 비공개 Gist에 닉네임·활동 포켓몬·도감 수만 올라가며, 토큰 사용량이나 개인정보는 전송되지 않습니다.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        Button {
+                            store.updateFriendShareConfig(
+                                nickname: uiState.friendNicknameInput,
+                                autoPublish: store.state.friendShare.autoPublish,
+                                token: uiState.friendTokenInput
+                            )
+                            store.publishMyProfile(force: true)
+                        } label: {
+                            Text(store.isPublishingProfile ? "업로드 중…" : (store.state.friendShare.gistId == nil ? "내 파티 공유 시작" : "지금 갱신"))
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.accentColor.opacity(0.22))
+                                .foregroundStyle(Color.accentColor)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isPublishingProfile)
+
+                        if let shareUrl = store.state.friendShare.shareUrl {
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(shareUrl, forType: .string)
+                                store.friendStatusMessage = "공유 주소를 클립보드에 복사했어요!"
+                            } label: {
+                                Text("공유 주소 복사")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.teal.opacity(0.22))
+                                    .foregroundStyle(.teal)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Spacer()
+                        if let ts = store.state.friendShare.lastPublishedAt {
+                            Text("공유 \(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let msg = store.friendStatusMessage {
+                        Text(msg)
+                            .font(.caption2)
+                            .foregroundStyle(.teal)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(10)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                // 2. Add Friend Bar
+                HStack(spacing: 6) {
+                    TextField("친구 Gist 주소 또는 ID 붙여넣기", text: $uiState.friendSourceInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                    Button("추가") {
+                        let input = uiState.friendSourceInput
+                        uiState.friendSourceInput = ""
+                        store.addFriend(sourceInput: input)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(uiState.friendSourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Button {
+                        store.refreshAllFriends()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(store.isRefreshingFriends)
+                    .help("친구 파티 전체 새로고침")
+                }
+
+                // 3. Friends List
+                HStack {
+                    Text("친구 \(store.state.friends.count)명")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("바탕화면 놀러오기 \(store.visitingGuests.count) / \(GameStore.maxVisitingGuests)")
+                        .font(.caption)
+                        .foregroundStyle(.teal)
+                }
+                .padding(.horizontal, 4)
+
+                if store.state.friends.isEmpty {
+                    Text("친구의 공유 주소(Gist URL 또는 ID)를 추가하면 친구의 파티·도감을 구경하고 대표 포켓몬을 내 바탕화면으로 초대할 수 있어요. (친구 추가에는 GitHub 토큰이 필요 없습니다)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                } else {
+                    ForEach(store.state.friends) { friend in
+                        friendCard(friend)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func friendCard(_ friend: FriendEntry) -> some View {
+        let prof = friend.cachedProfile
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(prof?.nickname ?? "불러오는 중…")
+                    .font(.subheadline.weight(.semibold))
+                if let plat = prof?.platform {
+                    Text(plat == "windows" ? "Windows" : "macOS")
+                        .font(.caption2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.16))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(Capsule())
+                }
+                Spacer()
+                if let prof {
+                    Button {
+                        store.toggleFriendVisiting(friend.id)
+                    } label: {
+                        Text(friend.isVisiting ? "돌려보내기" : "놀러오기")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(friend.isVisiting ? Color.orange.opacity(0.22) : Color.teal.opacity(0.22))
+                            .foregroundStyle(friend.isVisiting ? .orange : .teal)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(prof.roaming.isEmpty)
+                }
+                Button {
+                    store.refreshFriend(id: friend.id)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .help("이 친구 새로고침")
+
+                Button {
+                    store.removeFriend(friend.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("친구 삭제")
+            }
+
+            if let prof {
+                HStack(spacing: 8) {
+                    Text("도감 \(prof.discoveredCount)종 · ✨ \(prof.shinyCount)종 · 보유 \(prof.totalOwned)마리")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: prof.updatedAt)))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                if prof.roaming.isEmpty {
+                    Text("활동 중인 포켓몬이 없습니다.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(prof.roaming.enumerated()), id: \.offset) { idx, rpet in
+                                if let sp = PokemonCatalog.shared.species(id: rpet.speciesId) {
+                                    let sform = rpet.activeFormId.flatMap { sp.specialForm(id: $0) }
+                                    VStack(spacing: 2) {
+                                        PokemonThumbnailView(
+                                            species: sp,
+                                            isShiny: rpet.isShiny,
+                                            specialForm: sform,
+                                            size: 36
+                                        )
+                                        Text("\(rpet.isShiny ? "✨" : "")\(sform?.nameKo ?? sp.nameKo)")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .lineLimit(1)
+                                        Text("\(rpet.gender.symbol) Lv.\(rpet.level)")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .frame(width: 62)
+                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 3)
+                                    .background(idx == 0 && friend.isVisiting ? Color.teal.opacity(0.18) : Color.primary.opacity(0.05))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if let err = friend.lastError {
+                Text(err)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     // MARK: - Pokédex Tab

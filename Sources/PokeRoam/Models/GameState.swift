@@ -272,6 +272,9 @@ struct PersistedState: Codable {
     var inventory: ItemInventory = ItemInventory()
     var nextEggShinyBoost: Bool = false
     var nextEggRareBoost: Bool = false
+    // Cross-platform Friends & Guest Visiting (GitHub Secret Gist)
+    var friendShare: FriendShareConfig = FriendShareConfig()
+    var friends: [FriendEntry] = []
 
     init() {}
 
@@ -293,7 +296,16 @@ struct PersistedState: Codable {
         inventory = try c.decodeIfPresent(ItemInventory.self, forKey: .inventory) ?? ItemInventory()
         nextEggShinyBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggShinyBoost) ?? false
         nextEggRareBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggRareBoost) ?? false
+        friendShare = try c.decodeIfPresent(FriendShareConfig.self, forKey: .friendShare) ?? FriendShareConfig()
+        friends = try c.decodeIfPresent([FriendEntry].self, forKey: .friends) ?? []
     }
+}
+
+struct VisitingGuest: Identifiable, Equatable {
+    var id: UUID { friendId }
+    let friendId: UUID
+    let friendNickname: String
+    let pet: FriendRoamingPet
 }
 
 /// Heavy long-term pacing tuned so:
@@ -332,16 +344,22 @@ final class GameStore: ObservableObject {
     @Published var todayAntigravityTokens: Int64 = 0
     @Published var recentEvents: [RecentEvent] = []
     @Published var lastTokenScanDate: Date?
+    @Published var isPublishingProfile: Bool = false
+    @Published var isRefreshingFriends: Bool = false
+    @Published var friendStatusMessage: String? = nil
 
     /// Callbacks for overlay animations
     var onPokemonHatched: ((OwnedPokemon, PokemonSpecies) -> Void)?
     var onPokemonEvolved: ((OwnedPokemon, PokemonSpecies, PokemonSpecies) -> Void)?
     var onPokemonTransformed: ((OwnedPokemon, PokemonSpecialForm) -> Void)?
+    var onGuestVisited: ((VisitingGuest) -> Void)?
     var onTokensGained: ((Int64) -> Void)?
     var onOverlayConfigChanged: (() -> Void)?
 
+    static let maxVisitingGuests: Int = 3
     private let saveURL: URL
     private var saveWorkItem: DispatchWorkItem?
+    private var lastAutoPublishAttempt: Date = .distantPast
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -567,6 +585,7 @@ final class GameStore: ObservableObject {
         onPokemonHatched?(pet, roll.species)
         onOverlayConfigChanged?()
         saveNow()
+        publishMyProfile(force: false)
     }
 
     private func checkEvolution(at idx: Int) {
@@ -617,6 +636,7 @@ final class GameStore: ObservableObject {
         onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
         onOverlayConfigChanged?()
         saveNow()
+        publishMyProfile(force: false)
     }
 
     // MARK: - Evolution Shop (Stones, Linking Cord, Dedicated Items)
@@ -863,5 +883,222 @@ final class GameStore: ObservableObject {
         saveWorkItem?.cancel()
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: saveURL, options: .atomic)
+    }
+
+    // MARK: - Friends & Guest Visiting (Cross-Platform GitHub Secret Gist)
+
+    /// Active guest visitors (max 3, 1 lead roaming Pokémon per visiting friend).
+    var visitingGuests: [VisitingGuest] {
+        var result: [VisitingGuest] = []
+        for f in state.friends where f.isVisiting {
+            guard let prof = f.cachedProfile, let lead = prof.roaming.first else { continue }
+            result.append(VisitingGuest(friendId: f.id, friendNickname: prof.nickname, pet: lead))
+            if result.count >= Self.maxVisitingGuests { break }
+        }
+        return result
+    }
+
+    func buildMyFriendProfile() -> FriendProfile {
+        let nick = state.friendShare.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let roamingList = roamingPokemon.map { pet in
+            FriendRoamingPet(
+                speciesId: pet.speciesId,
+                level: pet.level,
+                gender: pet.gender,
+                isShiny: pet.isShiny,
+                activeFormId: pet.activeFormId
+            )
+        }
+        return FriendProfile(
+            version: 1,
+            nickname: nick.isEmpty ? "트레이너" : nick,
+            platform: "macos",
+            updatedAt: Date().timeIntervalSince1970,
+            discoveredCount: state.discoveredSpeciesIds.count,
+            shinyCount: state.discoveredShinyIds.count,
+            totalOwned: state.owned.count,
+            roaming: roamingList
+        )
+    }
+
+    func updateFriendShareConfig(nickname: String, autoPublish: Bool, token: String?) {
+        let cleanNick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.friendShare.nickname = cleanNick.isEmpty ? "트레이너" : cleanNick
+        state.friendShare.autoPublish = autoPublish
+        if let token {
+            FriendSyncService.shared.saveToken(token)
+        }
+        saveNow()
+    }
+
+    func publishMyProfile(force: Bool = true) {
+        let token = FriendSyncService.shared.loadToken()
+        guard !token.isEmpty else {
+            if force {
+                friendStatusMessage = "GitHub 토큰(gist 권한)을 입력한 뒤 공유해 주세요."
+            }
+            return
+        }
+        if !force {
+            guard state.friendShare.autoPublish,
+                  state.friendShare.gistId != nil,
+                  Date().timeIntervalSince(lastAutoPublishAttempt) >= 180.0 else {
+                return
+            }
+        }
+        guard !isPublishingProfile else { return }
+        lastAutoPublishAttempt = Date()
+        isPublishingProfile = true
+        if force { friendStatusMessage = "파티를 Gist에 업로드하는 중…" }
+
+        let profile = buildMyFriendProfile()
+        let existingId = state.friendShare.gistId
+
+        Task {
+            do {
+                let (gid, url) = try await FriendSyncService.shared.publishProfile(
+                    profile,
+                    existingGistId: existingId,
+                    token: token
+                )
+                self.state.friendShare.gistId = gid
+                self.state.friendShare.shareUrl = url
+                self.state.friendShare.lastPublishedAt = Date().timeIntervalSince1970
+                self.isPublishingProfile = false
+                if force {
+                    self.friendStatusMessage = "공유 완료! 주소를 친구에게 보내보세요."
+                }
+                self.saveNow()
+            } catch {
+                self.isPublishingProfile = false
+                if force {
+                    self.friendStatusMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func addFriend(sourceInput: String) {
+        guard let parsed = FriendSyncService.normalizedSource(sourceInput) else {
+            friendStatusMessage = FriendSyncError.invalidSource.errorDescription
+            return
+        }
+        // Prevent duplicate entry
+        if state.friends.contains(where: {
+            ($0.gistId != nil && $0.gistId == parsed.gistId) || $0.sourceUrl == parsed.sourceUrl
+        }) {
+            friendStatusMessage = "이미 등록된 친구입니다. 새로고침합니다."
+            refreshAllFriends()
+            return
+        }
+        let entry = FriendEntry(
+            id: UUID(),
+            sourceUrl: parsed.sourceUrl,
+            gistId: parsed.gistId,
+            isVisiting: false,
+            cachedProfile: nil,
+            lastFetchedAt: nil,
+            lastError: nil
+        )
+        state.friends.insert(entry, at: 0)
+        friendStatusMessage = "친구 파티 불러오는 중…"
+        saveNow()
+        refreshFriend(id: entry.id)
+    }
+
+    func removeFriend(_ id: UUID) {
+        let wasVisiting = state.friends.first(where: { $0.id == id })?.isVisiting == true
+        state.friends.removeAll { $0.id == id }
+        saveNow()
+        if wasVisiting {
+            onOverlayConfigChanged?()
+        }
+    }
+
+    func toggleFriendVisiting(_ id: UUID) {
+        guard let idx = state.friends.firstIndex(where: { $0.id == id }) else { return }
+        if state.friends[idx].isVisiting {
+            state.friends[idx].isVisiting = false
+            saveNow()
+            onOverlayConfigChanged?()
+            return
+        }
+        guard let prof = state.friends[idx].cachedProfile, let lead = prof.roaming.first else {
+            friendStatusMessage = "불러온 포켓몬이 없어 초대할 수 없습니다."
+            return
+        }
+        // Enforce max 3 simultaneous guest visitors
+        let activeCount = state.friends.filter { $0.isVisiting }.count
+        if activeCount >= Self.maxVisitingGuests {
+            if let oldestIdx = state.friends.indices.reversed().first(where: { state.friends[$0].isVisiting }) {
+                state.friends[oldestIdx].isVisiting = false
+            }
+        }
+        state.friends[idx].isVisiting = true
+        saveNow()
+        onOverlayConfigChanged?()
+        onGuestVisited?(VisitingGuest(friendId: state.friends[idx].id, friendNickname: prof.nickname, pet: lead))
+    }
+
+    func refreshFriend(id: UUID) {
+        guard let entry = state.friends.first(where: { $0.id == id }) else { return }
+        Task {
+            do {
+                let prof = try await FriendSyncService.shared.fetchProfile(
+                    sourceUrl: entry.sourceUrl,
+                    gistId: entry.gistId
+                )
+                if let idx = self.state.friends.firstIndex(where: { $0.id == id }) {
+                    self.state.friends[idx].cachedProfile = prof
+                    self.state.friends[idx].lastFetchedAt = Date().timeIntervalSince1970
+                    self.state.friends[idx].lastError = nil
+                    self.friendStatusMessage = "\(prof.nickname)님의 파티를 불러왔어요!"
+                    self.saveNow()
+                    if self.state.friends[idx].isVisiting {
+                        self.onOverlayConfigChanged?()
+                    }
+                }
+            } catch {
+                if let idx = self.state.friends.firstIndex(where: { $0.id == id }) {
+                    self.state.friends[idx].lastError = error.localizedDescription
+                    self.friendStatusMessage = error.localizedDescription
+                    self.saveNow()
+                }
+            }
+        }
+    }
+
+    func refreshAllFriends() {
+        guard !state.friends.isEmpty, !isRefreshingFriends else { return }
+        isRefreshingFriends = true
+        let snapshot = state.friends
+        Task {
+            var anyVisitingChanged = false
+            for entry in snapshot {
+                do {
+                    let prof = try await FriendSyncService.shared.fetchProfile(
+                        sourceUrl: entry.sourceUrl,
+                        gistId: entry.gistId
+                    )
+                    if let idx = self.state.friends.firstIndex(where: { $0.id == entry.id }) {
+                        self.state.friends[idx].cachedProfile = prof
+                        self.state.friends[idx].lastFetchedAt = Date().timeIntervalSince1970
+                        self.state.friends[idx].lastError = nil
+                        if self.state.friends[idx].isVisiting {
+                            anyVisitingChanged = true
+                        }
+                    }
+                } catch {
+                    if let idx = self.state.friends.firstIndex(where: { $0.id == entry.id }) {
+                        self.state.friends[idx].lastError = error.localizedDescription
+                    }
+                }
+            }
+            self.isRefreshingFriends = false
+            self.saveNow()
+            if anyVisitingChanged {
+                self.onOverlayConfigChanged?()
+            }
+        }
     }
 }
