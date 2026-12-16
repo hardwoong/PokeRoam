@@ -31,10 +31,10 @@ enum PokemonRarity: String, Codable, CaseIterable {
 
     var badgeColorHex: UInt32 {
         switch self {
-        case .common: return 0x64748B
-        case .rare: return 0x2563EB
-        case .epic: return 0x9333EA
-        case .legendary: return 0xD97706
+        case .common: return 0x8E9AAF
+        case .rare: return 0x3A86FF
+        case .epic: return 0xA855F7
+        case .legendary: return 0xF59E0B
         }
     }
 

@@ -552,11 +552,11 @@ struct MenuBarPopoverView: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text(species.rarity.labelKo)
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(colorFromHex(species.rarity.badgeColorHex).opacity(0.92))
-                            .foregroundStyle(.white)
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(colorFromHex(species.rarity.badgeColorHex).opacity(0.18))
+                            .foregroundStyle(colorFromHex(species.rarity.badgeColorHex))
                             .clipShape(Capsule())
                     }
 
