@@ -507,6 +507,7 @@ struct MenuBarPopoverView: View {
 
     private func petRow(pet: OwnedPokemon, species: PokemonSpecies, compact: Bool) -> some View {
         let activeForm = pet.activeSpecialForm
+        let isLead = store.roamingPokemon.first?.id == pet.id
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 PokemonThumbnailView(
@@ -519,6 +520,18 @@ struct MenuBarPopoverView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
+                        Button {
+                            if !isLead {
+                                store.setLeadPokemon(pet.id)
+                            }
+                        } label: {
+                            Image(systemName: isLead ? "star.fill" : "star")
+                                .font(.caption2)
+                                .foregroundStyle(isLead ? .yellow : .secondary.opacity(0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .help(isLead ? "현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)" : "클릭해서 대표 포켓몬으로 지정")
+
                         if let form = activeForm {
                             ItemSpriteView(kind: form.kind == .mega ? .megaStone : .maxSoup, size: 13)
                         }

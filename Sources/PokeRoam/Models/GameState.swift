@@ -841,6 +841,26 @@ final class GameStore: ObservableObject {
         }
         onOverlayConfigChanged?()
         saveNow()
+        publishMyProfile(force: false)
+    }
+
+    /// Promotes a Pokémon to the #1 lead slot (top of party + representative guest when visiting friends).
+    func setLeadPokemon(_ petId: UUID) {
+        guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
+        var pet = state.owned.remove(at: idx)
+        if !pet.isRoaming {
+            if roamingPokemon.count >= state.settings.maxRoamingCount {
+                if let oldestIdx = state.owned.indices.reversed().first(where: { state.owned[$0].isRoaming }) {
+                    state.owned[oldestIdx].isRoaming = false
+                }
+            }
+            pet.isRoaming = true
+        }
+        state.owned.insert(pet, at: 0)
+        pushEvent("⭐ \(pet.displayNameKo)을(를) 대표 포켓몬으로 지정!")
+        onOverlayConfigChanged?()
+        saveNow()
+        publishMyProfile(force: false)
     }
 
     func toggleBossKey() {

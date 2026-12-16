@@ -903,6 +903,26 @@ class GameStore:
         self.publish_my_profile(force=False)
         self._emit_state_changed()
 
+    def set_lead_pokemon(self, pet_id: str) -> None:
+        idx = next((i for i, p in enumerate(self.owned) if p.id == pet_id), None)
+        if idx is None:
+            return
+        pet = self.owned.pop(idx)
+        if not pet.is_roaming:
+            if len(self.roaming_pokemon) >= self.settings.max_roaming_count:
+                for p in reversed(self.owned):
+                    if p.is_roaming:
+                        p.is_roaming = False
+                        break
+            pet.is_roaming = True
+        self.owned.insert(0, pet)
+        self.push_event(f"⭐ {pet.display_name_ko}을(를) 대표 포켓몬으로 지정!")
+        self.save_now()
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
+        self._emit_state_changed()
+
     def toggle_boss_key(self) -> None:
         self.settings.is_hidden_by_boss_key = not self.settings.is_hidden_by_boss_key
         self.save_now()

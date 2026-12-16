@@ -875,6 +875,24 @@ class DashboardWindow(QWidget):
         mid = QVBoxLayout()
         mid.setSpacing(3)
         top = QHBoxLayout()
+        roaming_list = self.store.roaming_pokemon
+        is_lead = bool(roaming_list and roaming_list[0].id == pet.id)
+        star_btn = QPushButton("★" if is_lead else "☆")
+        star_btn.setFixedSize(20, 20)
+        star_btn.setToolTip(
+            "현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)"
+            if is_lead
+            else "클릭해서 대표 포켓몬으로 지정"
+        )
+        star_btn.setStyleSheet(
+            "background: transparent; color: #FACC15; font-size: 13px; padding: 0px;"
+            if is_lead
+            else "background: transparent; color: #6B7280; font-size: 13px; padding: 0px;"
+        )
+        pid_lead = pet.id
+        if not is_lead:
+            star_btn.clicked.connect(lambda _c=False, p=pid_lead: self.store.set_lead_pokemon(p))
+        top.addWidget(star_btn)
         shiny = " ✨" if pet.is_shiny else ""
         f_icon = ("💎 " if active_form.kind == "mega" else "🌋 ") if active_form else ""
         g_html = ""
