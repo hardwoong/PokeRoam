@@ -440,6 +440,9 @@ struct MenuBarPopoverView: View {
             HStack {
                 Text("🐾 바탕화면 활동 중 (\(party.count)/\(store.state.settings.maxRoamingCount))")
                     .font(.subheadline.weight(.semibold))
+                Text("· 도트 클릭 시 대표")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 if store.state.owned.count > party.count {
                     Button("보유함 보기") {
@@ -600,34 +603,43 @@ struct MenuBarPopoverView: View {
         let isLead = store.roamingPokemon.first?.id == pet.id
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                PokemonThumbnailView(
-                    species: species,
-                    isShiny: pet.isShiny,
-                    specialForm: activeForm,
-                    size: compact ? 42 : 46,
-                    animated: true
-                )
+                Button {
+                    if !isLead {
+                        store.setLeadPokemon(pet.id)
+                    }
+                } label: {
+                    PokemonThumbnailView(
+                        species: species,
+                        isShiny: pet.isShiny,
+                        specialForm: activeForm,
+                        size: compact ? 42 : 46,
+                        animated: true
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(isLead ? "현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)" : "클릭해서 대표 포켓몬으로 지정")
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
-                        Button {
-                            if !isLead {
-                                store.setLeadPokemon(pet.id)
-                            }
-                        } label: {
-                            Image(systemName: isLead ? "star.fill" : "star")
-                                .font(.caption2)
-                                .foregroundStyle(isLead ? .yellow : .secondary.opacity(0.6))
-                        }
-                        .buttonStyle(.plain)
-                        .help(isLead ? "현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)" : "클릭해서 대표 포켓몬으로 지정")
-
                         if let form = activeForm {
                             ItemSpriteView(kind: form.kind == .mega ? .megaStone : .maxSoup, size: 13)
                         }
                         Text(pet.displayNameKo)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
+                        if isLead {
+                            HStack(spacing: 2) {
+                                Image(systemName: "crown.fill")
+                                    .font(.system(size: 8.5))
+                                Text("대표")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.orange.opacity(0.22))
+                            .foregroundStyle(.orange)
+                            .clipShape(Capsule())
+                        }
                         if pet.gender != .genderless {
                             Text(pet.gender.symbol)
                                 .font(.caption2.weight(.bold))
@@ -845,6 +857,16 @@ struct MenuBarPopoverView: View {
         .padding(8)
         .background(Color.primary.opacity(0.04))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .contextMenu {
+            if !isLead {
+                Button("👑 대표 포켓몬으로 지정") {
+                    store.setLeadPokemon(pet.id)
+                }
+            }
+            Button(pet.isRoaming ? "바탕화면에서 쉬기" : "바탕화면으로 출동") {
+                store.toggleRoaming(for: pet.id)
+            }
+        }
     }
 
     // MARK: - Shop Tab (Gimmighoul Coins)

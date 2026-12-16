@@ -828,7 +828,12 @@ class DashboardWindow(QWidget):
         party_card.setObjectName("card")
         pl = QVBoxLayout(party_card)
         pl.setSpacing(6)
-        pl.addWidget(QLabel(f"🐾 바탕화면 활동 중 ({len(party)}/{self.store.settings.max_roaming_count})"))
+        pl.addWidget(
+            QLabel(
+                f"🐾 바탕화면 활동 중 ({len(party)}/{self.store.settings.max_roaming_count})  "
+                "<span style='color:#9AA4B2;font-size:10px;'>· 도트 클릭 시 대표</span>"
+            )
+        )
         if not party:
             empty = QLabel("현재 바탕화면에 나와 있는 포켓몬이 없어요. 보유 탭에서 꺼내줄 수 있습니다.")
             empty.setStyleSheet("font-size: 11px; color: #9AA4B2;")
@@ -895,44 +900,42 @@ class DashboardWindow(QWidget):
         outer.setContentsMargins(8, 6, 8, 6)
         outer.setSpacing(5)
 
-        hl = QHBoxLayout()
-        hl.setSpacing(8)
-        hl.addWidget(
-            PokemonThumbLabel(
-                sp, pet.is_shiny, self.sprites, size=44, special_form=active_form, animated=True
-            )
-        )
-
-        mid = QVBoxLayout()
-        mid.setSpacing(3)
-        top = QHBoxLayout()
         roaming_list = self.store.roaming_pokemon
         is_lead = bool(roaming_list and roaming_list[0].id == pet.id)
-        star_btn = QPushButton("★" if is_lead else "☆")
-        star_btn.setFixedSize(20, 20)
-        star_btn.setToolTip(
+        pid_lead = pet.id
+
+        hl = QHBoxLayout()
+        hl.setSpacing(8)
+        thumb = PokemonThumbLabel(
+            sp, pet.is_shiny, self.sprites, size=44, special_form=active_form, animated=True
+        )
+        thumb.setToolTip(
             "현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)"
             if is_lead
             else "클릭해서 대표 포켓몬으로 지정"
         )
-        star_btn.setStyleSheet(
-            "background: transparent; color: #FACC15; font-size: 13px; padding: 0px;"
-            if is_lead
-            else "background: transparent; color: #6B7280; font-size: 13px; padding: 0px;"
-        )
-        pid_lead = pet.id
         if not is_lead:
-            star_btn.clicked.connect(lambda _c=False, p=pid_lead: self.store.set_lead_pokemon(p))
-        top.addWidget(star_btn)
+            thumb.setCursor(Qt.CursorShape.PointingHandCursor)
+            thumb.mousePressEvent = lambda _e, p=pid_lead: self.store.set_lead_pokemon(p)
+        hl.addWidget(thumb)
+
+        mid = QVBoxLayout()
+        mid.setSpacing(3)
+        top = QHBoxLayout()
         shiny = " ✨" if pet.is_shiny else ""
         f_icon = ("💎 " if active_form.kind == "mega" else "🌋 ") if active_form else ""
+        lead_html = (
+            " <span style='background:rgba(245,158,11,0.22);color:#F59E0B;font-size:9px;font-weight:bold;padding:1px 4px;border-radius:4px;'>👑 대표</span>"
+            if is_lead
+            else ""
+        )
         g_html = ""
         if pet.gender == "male":
             g_html = " <span style='color:#60A5FA;font-weight:bold;'>♂</span>"
         elif pet.gender == "female":
             g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
         name_lbl = QLabel(
-            f"<b>{f_icon}{pet.display_name_ko}</b>{g_html}{shiny}  <span style='color:#9AA4B2;'>Lv.{pet.level}</span>"
+            f"<b>{f_icon}{pet.display_name_ko}</b>{lead_html}{g_html}{shiny}  <span style='color:#9AA4B2;'>Lv.{pet.level}</span>"
         )
         name_lbl.setStyleSheet("font-size: 12px;")
         rarity_lbl = QLabel(sp.rarity_label_ko)
