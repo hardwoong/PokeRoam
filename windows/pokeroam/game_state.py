@@ -133,6 +133,7 @@ class OwnedPokemon:
     gender: Optional[str] = None
     friendship: float = 0.0
     steps_walked: int = 0
+    mastery_reward_claimed: bool = False
 
     def __post_init__(self) -> None:
         if self.gender is None:
@@ -224,6 +225,7 @@ class OwnedPokemon:
             "gender": self.gender or "genderless",
             "friendship": self.friendship,
             "stepsWalked": self.steps_walked,
+            "masteryRewardClaimed": self.mastery_reward_claimed,
         }
         if self.active_form_id is not None:
             d["activeFormId"] = self.active_form_id
@@ -244,6 +246,7 @@ class OwnedPokemon:
             gender=d.get("gender"),
             friendship=float(d.get("friendship", 0.0)),
             steps_walked=int(d.get("stepsWalked", 0)),
+            mastery_reward_claimed=bool(d.get("masteryRewardClaimed", False)),
         )
 
 
@@ -580,6 +583,11 @@ class GameStore:
             for pet in active:
                 pet.growth_ep += per_pet
                 self._check_evolution(pet)
+                self._check_lv100_mastery_reward(pet)
+
+        for pet in self.owned:
+            if not pet.mastery_reward_claimed and pet.level >= 100:
+                self._check_lv100_mastery_reward(pet)
 
         self.save_now()
         self._emit_state_changed()
@@ -616,7 +624,11 @@ class GameStore:
         self.egg = EggState(current_ep=overflow_ep)
 
         shiny_tag = " ✨이로치" if is_shiny else ""
-        rarity_tag = " 🌟전설/환상!" if sp.rarity == "legendary" else ""
+        rarity_tag = (
+            " 🌟전설!"
+            if sp.rarity == "legendary"
+            else (" 💜에픽!" if sp.rarity == "epic" else "")
+        )
         self.push_event(f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag} (+🪙{bonus})")
         if self.on_pokemon_hatched:
             self.on_pokemon_hatched(pet, sp)
@@ -827,12 +839,24 @@ class GameStore:
             f"🍬 {pet.display_name_ko}에게 이상한사탕 사용! (Lv.{pet.level}, 친밀도 +{int(ProgressionConfig.FRIENDSHIP_PER_RARE_CANDY)})"
         )
         self._check_evolution(pet)
+        self._check_lv100_mastery_reward(pet)
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
         self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
+
+    def _check_lv100_mastery_reward(self, pet: OwnedPokemon) -> None:
+        if pet.mastery_reward_claimed or pet.level < 100:
+            return
+        sp = PokemonCatalog.shared().species(pet.species_id)
+        if sp is None:
+            return
+        pet.mastery_reward_claimed = True
+        bonus = sp.mastery_coin_bonus
+        self._earn_coins(float(bonus))
+        self.push_event(f"🏆 {pet.display_name_ko} Lv.100 달성! [{sp.rarity_label_ko}] (+🪙{bonus})")
 
     def toggle_everstone(self, pet_id: str) -> bool:
         pet = next((p for p in self.owned if p.id == pet_id), None)

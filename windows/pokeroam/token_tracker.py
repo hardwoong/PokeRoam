@@ -5,10 +5,24 @@ import datetime
 import json
 import os
 import sqlite3
+import sys
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Tuple
+
+
+def _win_long_path(path: Path | str) -> str:
+    """Adds Windows extended-length path prefix (\\\\?\\) so paths >260 chars (e.g. Claude subagents) are never skipped."""
+    s = str(path)
+    if sys.platform != "win32":
+        return s
+    abs_path = os.path.abspath(s)
+    if abs_path.startswith("\\\\?\\"):
+        return abs_path
+    if abs_path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + abs_path[2:]
+    return "\\\\?\\" + abs_path
 
 
 @dataclass(frozen=True)
@@ -51,11 +65,11 @@ class TokenTracker:
         today_epoch = start_of_today.timestamp()
         total = 0
 
-        for dirpath, _dirnames, filenames in os.walk(root):
+        for dirpath, _dirnames, filenames in os.walk(_win_long_path(root)):
             for fname in filenames:
                 if not fname.endswith(".jsonl"):
                     continue
-                fpath = os.path.join(dirpath, fname)
+                fpath = _win_long_path(os.path.join(dirpath, fname))
                 try:
                     st = os.stat(fpath)
                 except OSError:
@@ -155,20 +169,20 @@ class TokenTracker:
             if not root.is_dir():
                 continue
             try:
-                entries = list(os.scandir(root))
+                entries = list(os.scandir(_win_long_path(root)))
             except OSError:
                 continue
 
             for entry in entries:
                 if not entry.is_file() or not entry.name.endswith(".db"):
                     continue
-                fpath = entry.path
+                fpath = _win_long_path(entry.path)
                 try:
-                    st = entry.stat()
+                    st = os.stat(fpath)
                 except OSError:
                     continue
 
-                wal_path = fpath + "-wal"
+                wal_path = _win_long_path(fpath + "-wal")
                 try:
                     wst = os.stat(wal_path)
                     wal_mtime, wal_size = wst.st_mtime, wst.st_size
@@ -205,7 +219,9 @@ class TokenTracker:
 
     @classmethod
     def _read_antigravity_db(cls, fpath: str) -> int:
-        uri_path = urllib.parse.quote(fpath.replace("\\", "/"), safe="/:")
+        # SQLite URI expects normal path without \\?\ prefix on standard paths
+        clean = fpath[4:] if fpath.startswith("\\\\?\\") and not fpath.startswith("\\\\?\\UNC\\") else fpath
+        uri_path = urllib.parse.quote(clean.replace("\\", "/"), safe="/:")
         if not uri_path.startswith("/"):
             uri_path = "/" + uri_path
 

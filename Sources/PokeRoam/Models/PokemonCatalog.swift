@@ -16,35 +16,45 @@ enum PokemonGender: String, Codable, Hashable {
 
 enum PokemonRarity: String, Codable, CaseIterable {
     case common
-    case uncommon
     case rare
+    case epic
     case legendary
 
     var labelKo: String {
         switch self {
         case .common: return "일반"
-        case .uncommon: return "언커먼"
         case .rare: return "레어"
-        case .legendary: return "전설/환상"
+        case .epic: return "에픽"
+        case .legendary: return "전설"
         }
     }
 
     var badgeColorHex: UInt32 {
         switch self {
         case .common: return 0x8E9AAF
-        case .uncommon: return 0x38B000
         case .rare: return 0x3A86FF
+        case .epic: return 0xA855F7
         case .legendary: return 0xF59E0B
         }
     }
 
-    /// Total EP needed to reach Lv.100 mastery (heavy long-term pacing)
+    /// Total EP needed to reach Lv.100 mastery (scales sharply with PokéRogue tier)
     var maxGrowthEP: Double {
         switch self {
         case .common: return 220_000
-        case .uncommon: return 360_000
-        case .rare: return 520_000
-        case .legendary: return 850_000
+        case .rare: return 380_000
+        case .epic: return 580_000
+        case .legendary: return 900_000
+        }
+    }
+
+    /// One-time Gimmighoul Coin reward upon reaching Lv.100
+    var masteryCoinBonus: Int {
+        switch self {
+        case .common: return 80
+        case .rare: return 160
+        case .epic: return 300
+        case .legendary: return 500
         }
     }
 }
@@ -251,35 +261,42 @@ final class PokemonCatalog {
     }
 
     func rollRandomHatch(shinyOdds: Int = 256, rareBoost: Bool = false) -> (species: PokemonSpecies, isShiny: Bool) {
-        let nonLegendariesAll = baseSpecies.filter { !$0.isLegendary && !$0.isMythical }
-        let nonLegendaries = rareBoost
-            ? nonLegendariesAll.filter { $0.rarity == .rare || $0.rarity == .legendary }
-            : nonLegendariesAll
-        let legendaries = baseSpecies.filter { $0.isLegendary || $0.isMythical }
+        let roll = Double.random(in: 0..<1)
+        let targetRarity: PokemonRarity
+        if rareBoost {
+            // Rare Egg Booster: 0% common, 68% rare, 27% epic, 5% legendary
+            if roll < 0.05 {
+                targetRarity = .legendary
+            } else if roll < 0.32 {
+                targetRarity = .epic
+            } else {
+                targetRarity = .rare
+            }
+        } else {
+            // Standard Egg (PokéRogue tiers): 67% common, 25% rare, 6.8% epic, 1.2% legendary
+            if roll < 0.012 {
+                targetRarity = .legendary
+            } else if roll < 0.080 {
+                targetRarity = .epic
+            } else if roll < 0.330 {
+                targetRarity = .rare
+            } else {
+                targetRarity = .common
+            }
+        }
 
-        let legChance = rareBoost ? 0.034 : 0.0085
-        let pickLegendary = !legendaries.isEmpty && Double.random(in: 0..<1) < legChance
-        let pool = pickLegendary ? legendaries : (nonLegendaries.isEmpty ? nonLegendariesAll : nonLegendaries)
-        guard !pool.isEmpty else {
-            let fallback = allSpecies.first ?? PokemonSpecies(
+        var pool = baseSpecies.filter { $0.rarity == targetRarity }
+        if pool.isEmpty {
+            pool = baseSpecies.isEmpty ? allSpecies : baseSpecies
+        }
+        guard let chosen = pool.randomElement() else {
+            let fallback = PokemonSpecies(
                 id: 25, dex: "0025", nameKo: "피카츄", nameEn: "Pikachu",
                 generation: 1, captureRate: 190, genderRate: 4, isLegendary: false, isMythical: false,
                 rarity: .common, evolvesFrom: nil, evolvesTo: [], evolutions: [],
                 shinyPath: "0025/0000/0001", specialForms: []
             )
             return (fallback, false)
-        }
-
-        let weights = pool.map { Double(max($0.captureRate, 3)) }
-        let totalWeight = weights.reduce(0, +)
-        var roll = Double.random(in: 0..<totalWeight)
-        var chosen = pool[0]
-        for (idx, w) in weights.enumerated() {
-            roll -= w
-            if roll <= 0 {
-                chosen = pool[idx]
-                break
-            }
         }
 
         let canBeShiny = chosen.shinyPath != nil

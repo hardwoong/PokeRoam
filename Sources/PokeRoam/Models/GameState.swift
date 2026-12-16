@@ -92,6 +92,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
     var gender: PokemonGender = .genderless
     var friendship: Double = 0.0
     var stepsWalked: Int = 0
+    var masteryRewardClaimed: Bool = false
 
     init(
         id: UUID,
@@ -105,7 +106,8 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         isHoldingEverstone: Bool = false,
         gender: PokemonGender? = nil,
         friendship: Double = 0.0,
-        stepsWalked: Int = 0
+        stepsWalked: Int = 0,
+        masteryRewardClaimed: Bool = false
     ) {
         self.id = id
         self.speciesId = speciesId
@@ -119,6 +121,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         self.gender = gender ?? PokemonCatalog.shared.species(id: speciesId)?.rollGender() ?? .genderless
         self.friendship = friendship
         self.stepsWalked = stepsWalked
+        self.masteryRewardClaimed = masteryRewardClaimed
     }
 
     init(from decoder: Decoder) throws {
@@ -139,6 +142,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         }
         friendship = try c.decodeIfPresent(Double.self, forKey: .friendship) ?? 0.0
         stepsWalked = try c.decodeIfPresent(Int.self, forKey: .stepsWalked) ?? 0
+        masteryRewardClaimed = try c.decodeIfPresent(Bool.self, forKey: .masteryRewardClaimed) ?? false
     }
 
     var activeSpecialForm: PokemonSpecialForm? {
@@ -545,7 +549,12 @@ final class GameStore: ObservableObject {
             for idx in activeIndices {
                 state.owned[idx].growthEP += perPetEP
                 checkEvolution(at: idx)
+                checkLv100MasteryReward(at: idx)
             }
+        }
+        // Grant retroactive Lv.100 coin reward once for any already-Lv.100 Pokémon
+        for idx in state.owned.indices where !state.owned[idx].masteryRewardClaimed && state.owned[idx].level >= 100 {
+            checkLv100MasteryReward(at: idx)
         }
 
         scheduleSave()
@@ -582,7 +591,12 @@ final class GameStore: ObservableObject {
         state.egg = nextEgg
 
         let shinyTag = roll.isShiny ? " ✨이로치" : ""
-        let rarityTag = roll.species.rarity == .legendary ? " 🌟전설/환상!" : ""
+        let rarityTag: String
+        switch roll.species.rarity {
+        case .legendary: rarityTag = " 🌟전설!"
+        case .epic: rarityTag = " 💜에픽!"
+        default: rarityTag = ""
+        }
         pushEvent("알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag) (+🪙\(bonus))")
         onPokemonHatched?(pet, roll.species)
         onOverlayConfigChanged?()
@@ -776,9 +790,23 @@ final class GameStore: ObservableObject {
         let name = state.owned[idx].displayNameKo
         pushEvent("🍬 \(name)에게 이상한사탕 사용! (Lv.\(state.owned[idx].level), 친밀도 +\(Int(ProgressionConfig.friendshipPerRareCandy)))")
         checkEvolution(at: idx)
+        checkLv100MasteryReward(at: idx)
         onOverlayConfigChanged?()
         saveNow()
         return true
+    }
+
+    private func checkLv100MasteryReward(at idx: Int) {
+        guard state.owned.indices.contains(idx),
+              !state.owned[idx].masteryRewardClaimed,
+              state.owned[idx].level >= 100,
+              let sp = PokemonCatalog.shared.species(id: state.owned[idx].speciesId) else {
+            return
+        }
+        state.owned[idx].masteryRewardClaimed = true
+        let bonus = sp.rarity.masteryCoinBonus
+        earnCoins(Double(bonus))
+        pushEvent("🏆 \(state.owned[idx].displayNameKo) Lv.100 달성! [\(sp.rarity.labelKo)] (+🪙\(bonus))")
     }
 
     /// Equip or unequip an Everstone to prevent/resume evolution (unequipping returns it to inventory).

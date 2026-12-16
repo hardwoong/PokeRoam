@@ -8,6 +8,7 @@ import csv
 import io
 import json
 import os
+import re
 import urllib.request
 from collections import defaultdict
 
@@ -76,6 +77,67 @@ def fetch_text(url):
     req = urllib.request.Request(url, headers={"User-Agent": "PokeRoamCatalogBuilder/2.0"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         return resp.read().decode("utf-8")
+
+
+def fetch_pokerogue_tiers():
+    """Fetches official PokéRogue EggTier (COMMON/RARE/EPIC/LEGENDARY) per National Dex ID."""
+    print("Fetching PokéRogue official species-id.ts + generation-01..09.ts...")
+    base = "https://raw.githubusercontent.com/pagefaultgames/pokerogue/main/src"
+    enum_txt = fetch_text(f"{base}/enums/species-id.ts")
+    name_to_id = {}
+    cur_val = 0
+    for line in enum_txt.splitlines():
+        m_eq = re.match(r"^\s*([A-Z0-9_]+)\s*=\s*(\d+)\s*,?", line)
+        if m_eq:
+            cur_val = int(m_eq.group(2))
+            name_to_id[m_eq.group(1)] = cur_val
+            continue
+        m_inc = re.match(r"^\s*([A-Z0-9_]+)\s*,", line)
+        if m_inc and cur_val > 0:
+            cur_val += 1
+            name_to_id[m_inc.group(1)] = cur_val
+
+    tier_map = {
+        "COMMON": "common",
+        "RARE": "rare",
+        "EPIC": "epic",
+        "MANAPHY": "epic",
+        "LEGENDARY": "legendary",
+    }
+    id_to_tier = {}
+    entry_re = re.compile(r"\[SpeciesId\.([A-Z0-9_]+)\]\s*=\s*\{")
+    tier_re = re.compile(r"eggTier\s*:\s*EggTier\.([A-Z]+)")
+    cost_re = re.compile(r"starterCost\s*:\s*(\d+)")
+
+    for gen in range(1, 10):
+        txt = fetch_text(f"{base}/data/balance/species/generation-0{gen}.ts")
+        matches = list(entry_re.finditer(txt))
+        for idx, m in enumerate(matches):
+            sp_name = m.group(1)
+            dex_id = name_to_id.get(sp_name)
+            if dex_id is None:
+                continue
+            start = m.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
+            block = txt[start:end]
+            tm = tier_re.search(block)
+            if tm and tm.group(1) in tier_map:
+                id_to_tier[dex_id] = tier_map[tm.group(1)]
+                continue
+            cm = cost_re.search(block)
+            if cm:
+                cost = int(cm.group(1))
+                if cost >= 8:
+                    id_to_tier[dex_id] = "legendary"
+                elif cost >= 6:
+                    id_to_tier[dex_id] = "epic"
+                elif cost >= 4:
+                    id_to_tier[dex_id] = "rare"
+                else:
+                    id_to_tier[dex_id] = "common"
+
+    print(f"Loaded PokéRogue official tiers for {len(id_to_tier)} starter species.")
+    return id_to_tier
 
 
 def has_valid_sprite(entry):
@@ -421,8 +483,19 @@ def main():
                 parent_lvl=parent_lvl,
             )
 
+    pokerogue_tiers = fetch_pokerogue_tiers()
+
+    def get_root_id(sid):
+        cur = sid
+        hops = 0
+        while cur in evolves_from_map and hops < 4:
+            cur = evolves_from_map[cur]
+            hops += 1
+        return cur
+
     catalog = []
     kind_counts = defaultdict(int)
+    rarity_counts = defaultdict(int)
     for sid in sorted(valid_ids):
         s = species_by_id.get(sid)
         if not s:
@@ -434,14 +507,20 @@ def main():
         is_legendary = s["is_legendary"]
         is_mythical = s["is_mythical"]
 
-        if is_legendary or is_mythical or capture_rate < 45:
-            rarity = "legendary"
-        elif capture_rate < 75:
-            rarity = "rare"
-        elif capture_rate < 150:
-            rarity = "uncommon"
-        else:
-            rarity = "common"
+        # Fix rarity across the ENTIRE evolution line using PokéRogue official EggTier
+        root_id = get_root_id(sid)
+        rarity = pokerogue_tiers.get(root_id) or pokerogue_tiers.get(sid)
+        if rarity is None:
+            root_s = species_by_id.get(root_id) or s
+            if root_s["is_legendary"]:
+                rarity = "legendary"
+            elif root_s["is_mythical"] or root_s["capture_rate"] < 45:
+                rarity = "epic"
+            elif root_s["capture_rate"] < 75:
+                rarity = "rare"
+            else:
+                rarity = "common"
+        rarity_counts[rarity] += 1
 
         evolutions = []
         for cid in sorted(evolves_to_map.get(sid, [])):
@@ -478,13 +557,13 @@ def main():
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
 
     print(f"Wrote {len(catalog)} Pokémon to {out_path}")
+    print(f"PokéRogue Rarity distribution: {dict(rarity_counts)}")
     print(f"Evolution kinds: {dict(kind_counts)}")
     by_id = {c["id"]: c for c in catalog}
-    for sid in [25, 90, 93, 133, 281, 349, 361, 447, 840, 922, 935]:
+    for sid in [1, 161, 162, 147, 149, 251, 384, 984]:
         if sid in by_id:
             sp = by_id[sid]
-            evs = ", ".join(f"{by_id[e['toId']]['nameKo']}({e['kind']}:{e['method']})" for e in sp["evolutions"])
-            print(f"  {sp['nameKo']} (genderRate={sp['genderRate']}) -> {evs}")
+            print(f"  #{sp['dex']} {sp['nameKo']}: rarity={sp['rarity']}")
 
 
 if __name__ == "__main__":

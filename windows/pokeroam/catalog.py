@@ -71,23 +71,30 @@ EVO_ITEM_BY_ID: Dict[str, EvoShopItemDef] = {item.item_id: item for item in ALL_
 
 RARITY_LABEL_KO: Dict[str, str] = {
     "common": "일반",
-    "uncommon": "언커먼",
     "rare": "레어",
-    "legendary": "전설/환상",
+    "epic": "에픽",
+    "legendary": "전설",
 }
 
 RARITY_COLOR_HEX: Dict[str, str] = {
     "common": "#8E9AAF",
-    "uncommon": "#38B000",
     "rare": "#3A86FF",
+    "epic": "#A855F7",
     "legendary": "#F59E0B",
 }
 
 RARITY_MAX_EP: Dict[str, float] = {
     "common": 220_000.0,
-    "uncommon": 360_000.0,
-    "rare": 520_000.0,
-    "legendary": 850_000.0,
+    "rare": 380_000.0,
+    "epic": 580_000.0,
+    "legendary": 900_000.0,
+}
+
+RARITY_MASTERY_COIN_BONUS: Dict[str, int] = {
+    "common": 80,
+    "rare": 160,
+    "epic": 300,
+    "legendary": 500,
 }
 
 
@@ -187,6 +194,10 @@ class PokemonSpecies:
     def rarity_color_hex(self) -> str:
         return RARITY_COLOR_HEX.get(self.rarity, "#8E9AAF")
 
+    @property
+    def mastery_coin_bonus(self) -> int:
+        return RARITY_MASTERY_COIN_BONUS.get(self.rarity, 80)
+
 
 class PokemonCatalog:
     _instance: Optional["PokemonCatalog"] = None
@@ -278,24 +289,28 @@ class PokemonCatalog:
     def roll_random_hatch(
         self, shiny_odds: int = 256, rare_boost: bool = False
     ) -> Tuple[PokemonSpecies, bool]:
-        non_legendaries_all = [
-            s for s in self.base_species if not (s.is_legendary or s.is_mythical)
-        ]
-        non_legendaries = (
-            [s for s in non_legendaries_all if s.rarity in ("rare", "legendary")]
-            if rare_boost
-            else non_legendaries_all
-        )
-        legendaries = [s for s in self.base_species if (s.is_legendary or s.is_mythical)]
+        r = random.random()
+        if rare_boost:
+            if r < 0.05:
+                target_rarity = "legendary"
+            elif r < 0.32:
+                target_rarity = "epic"
+            else:
+                target_rarity = "rare"
+        else:
+            if r < 0.012:
+                target_rarity = "legendary"
+            elif r < 0.080:
+                target_rarity = "epic"
+            elif r < 0.330:
+                target_rarity = "rare"
+            else:
+                target_rarity = "common"
 
-        leg_chance = 0.034 if rare_boost else 0.0085
-        pick_legendary = bool(legendaries) and random.random() < leg_chance
-        pool = legendaries if pick_legendary else (non_legendaries or non_legendaries_all)
+        pool = [s for s in self.base_species if s.rarity == target_rarity]
         if not pool:
-            pool = self.all_species
-
-        weights = [float(max(s.capture_rate, 3)) for s in pool]
-        chosen = random.choices(pool, weights=weights, k=1)[0]
+            pool = self.base_species or self.all_species
+        chosen = random.choice(pool)
         is_shiny = (chosen.shiny_path is not None) and (random.randrange(max(shiny_odds, 1)) == 0)
         return chosen, is_shiny
 

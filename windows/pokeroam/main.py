@@ -30,6 +30,10 @@ def run_self_test() -> int:
     pawmo = cat.species(922)
     assert pawmo and pawmo.evolutions[0].kind == "walk" and pawmo.evolutions[0].steps == 1000
     assert len(ALL_EVO_ITEMS) == 26
+    assert cat.species(161).rarity == "common" and cat.species(162).rarity == "common"
+    assert cat.species(147).rarity == "rare" and cat.species(149).rarity == "rare"
+    assert cat.species(984).rarity == "epic"
+    assert cat.species(384).rarity == "legendary"
     assert (
         extract_gist_id("https://gist.github.com/user/0123456789abcdef0123456789abcdef")
         == "0123456789abcdef0123456789abcdef"
