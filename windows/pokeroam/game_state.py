@@ -610,7 +610,8 @@ class GameStore:
             growth_ep=0.0,
             is_roaming=should_roam,
         )
-        self.owned.insert(0, pet)
+        insert_idx = 0 if not self.owned else 1
+        self.owned.insert(insert_idx, pet)
         self.discovered_species_ids.add(sp.id)
         if is_shiny:
             self.discovered_shiny_ids.add(sp.id)

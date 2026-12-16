@@ -577,7 +577,8 @@ final class GameStore: ObservableObject {
             growthEP: 0,
             isRoaming: shouldRoam
         )
-        state.owned.insert(pet, at: 0)
+        let insertIndex = state.owned.isEmpty ? 0 : 1
+        state.owned.insert(pet, at: insertIndex)
         state.discoveredSpeciesIds.insert(roll.species.id)
         if roll.isShiny {
             state.discoveredShinyIds.insert(roll.species.id)
