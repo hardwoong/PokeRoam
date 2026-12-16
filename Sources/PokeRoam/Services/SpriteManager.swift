@@ -294,7 +294,8 @@ actor SpriteManager {
               let rawCG = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
-        let processed = Self.processItemCGImage(rawCG, stripWhiteHalo: false)
+        let gen8HaloSlugs: Set<String> = ["strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot"]
+        let processed = Self.processItemCGImage(rawCG, stripWhiteHalo: gen8HaloSlugs.contains(slug))
         let nsImg = NSImage(cgImage: processed, size: NSSize(width: processed.width, height: processed.height))
         evoItemMemoryCache[slug] = nsImg
         return nsImg

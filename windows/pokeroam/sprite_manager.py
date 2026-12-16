@@ -325,7 +325,8 @@ class QtSpriteManager:
 
                     img = QImage()
                     if img.loadFromData(raw, "PNG"):
-                        img = self._process_item_qimage(img, strip_white_halo=False)
+                        strip_halo = slug in ("strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot")
+                        img = self._process_item_qimage(img, strip_white_halo=strip_halo)
                         pm = QPixmap.fromImage(img)
                 if pm is not None:
                     self._item_memory[key] = pm
