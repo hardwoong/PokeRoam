@@ -961,27 +961,43 @@ class DashboardWindow(QWidget):
         outer.addLayout(hl)
 
         # Item usage, Evolution Items, Everstone & Mega/Gigantamax form controls
+        # Only show actionable buttons (when item is owned or form is unlocked) to keep rows clean
         pet_gender = pet.gender or "genderless"
-        item_evos = sp.eligible_item_evolutions(pet_gender)
+        usable_item_evos = [
+            evo
+            for evo in sp.eligible_item_evolutions(pet_gender)
+            if evo.item_id and self.store.inventory.count(evo.item_id) > 0
+        ]
+        visible_special_forms = [
+            form
+            for form in sp.special_forms
+            if (form.form_id in pet.unlocked_form_ids)
+            or (
+                self.store.inventory.mega_stones > 0
+                if form.kind == "mega"
+                else self.store.inventory.max_soups > 0
+            )
+        ]
+        can_evolve_gimmighoul = sp.id == 999 and self.store.coins >= 999
         can_equip_everstone = (
             sp.has_any_evolution(pet_gender)
             and not pet.is_holding_everstone
             and self.store.inventory.everstones > 0
         )
         has_actions = (
-            bool(item_evos)
-            or bool(sp.special_forms)
+            bool(usable_item_evos)
+            or bool(visible_special_forms)
             or (self.store.inventory.rare_candies > 0 and not pet.is_mastered)
             or pet.is_holding_everstone
             or can_equip_everstone
-            or sp.id == 999
+            or can_evolve_gimmighoul
         )
         if has_actions:
             act_row = QHBoxLayout()
             act_row.setSpacing(5)
 
             cat = PokemonCatalog.shared()
-            for evo in item_evos:
+            for evo in usable_item_evos:
                 if not evo.item_id or evo.item_id not in EVO_ITEM_BY_ID:
                     continue
                 item_def = EVO_ITEM_BY_ID[evo.item_id]
@@ -989,18 +1005,10 @@ class DashboardWindow(QWidget):
                 if target_sp is None:
                     continue
                 qty = self.store.inventory.count(evo.item_id)
-                can_use = qty > 0
                 evbtn = QPushButton(f"{item_def.name_ko} → {target_sp.name_ko}")
-                evbtn.setEnabled(can_use)
-                evbtn.setToolTip(
-                    f"클릭해서 {target_sp.name_ko}(으)로 진화 (보유 {qty}개)"
-                    if can_use
-                    else f"[상점 > 진화 상점]에서 {item_def.name_ko} 구매 후 사용 가능"
-                )
+                evbtn.setToolTip(f"클릭해서 {target_sp.name_ko}(으)로 진화 (보유 {qty}개)")
                 evbtn.setStyleSheet(
                     "font-size: 10px; padding: 3px 7px; background: rgba(20,184,166,0.25); color: #5EEAD4;"
-                    if can_use
-                    else "font-size: 10px; padding: 3px 7px; color: #7C8596;"
                 )
                 evbtn.clicked.connect(lambda _c=False, p=pid, e=evo: self.store.use_evo_item(p, e))
                 act_row.addWidget(evbtn)
@@ -1023,9 +1031,8 @@ class DashboardWindow(QWidget):
                 cbtn.clicked.connect(lambda: self.store.use_rare_candy(pid))
                 act_row.addWidget(cbtn)
 
-            if sp.id == 999:
+            if can_evolve_gimmighoul:
                 gbtn = QPushButton("🪙999 타부자고 진화")
-                gbtn.setEnabled(self.store.coins >= 999)
                 gbtn.setStyleSheet(
                     "font-size: 10px; padding: 3px 7px; background: rgba(245,158,11,0.24); color: #F59E0B;"
                 )
@@ -1038,22 +1045,16 @@ class DashboardWindow(QWidget):
                 nbtn.clicked.connect(lambda: self.store.set_active_form(pid, None))
                 act_row.addWidget(nbtn)
 
-            for form in sp.special_forms:
+            for form in visible_special_forms:
                 unlocked = form.form_id in pet.unlocked_form_ids
                 is_active = pet.active_form_id == form.form_id
                 icon = "💎" if form.kind == "mega" else "🌋"
-                has_item = (
-                    self.store.inventory.mega_stones > 0
-                    if form.kind == "mega"
-                    else self.store.inventory.max_soups > 0
-                )
                 label = (
                     (f"{icon} {form.name_ko} 적용중" if is_active else f"{icon} {form.name_ko}")
                     if unlocked
                     else f"{icon} {form.name_ko} 해금"
                 )
                 fbtn = QPushButton(label)
-                fbtn.setEnabled(unlocked or has_item)
                 if form.kind == "mega":
                     fbtn.setStyleSheet(
                         "font-size: 10px; padding: 3px 7px; background: rgba(168,85,247,0.26); color: #D8B4FE;"

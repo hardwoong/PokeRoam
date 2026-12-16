@@ -603,23 +603,34 @@ struct MenuBarPopoverView: View {
             }
 
             // Item usage, Evolution Items, Everstone & Mega/Gigantamax form controls
-            let itemEvos = species.eligibleItemEvolutions(for: pet.gender)
+            // Only show actionable buttons (when item is owned or form is unlocked) to keep rows clean
+            let usableItemEvos = species.eligibleItemEvolutions(for: pet.gender).filter { evo in
+                guard let itemId = evo.itemId else { return false }
+                return store.state.inventory.count(of: itemId) > 0
+            }
+            let visibleSpecialForms = species.specialForms.filter { form in
+                let unlocked = pet.unlockedFormIds.contains(form.formId)
+                let hasItem = form.kind == .mega
+                    ? store.state.inventory.megaStones > 0
+                    : store.state.inventory.maxSoups > 0
+                return unlocked || hasItem
+            }
+            let canEvolveGimmighoul = (species.id == 999 && store.state.coins >= 999)
             let canEquipEverstone = species.hasAnyEvolution(for: pet.gender) && !pet.isHoldingEverstone && store.state.inventory.everstones > 0
-            let hasActions = !itemEvos.isEmpty
-                || !species.specialForms.isEmpty
+            let hasActions = !usableItemEvos.isEmpty
+                || !visibleSpecialForms.isEmpty
                 || (store.state.inventory.rareCandies > 0 && !pet.isMastered)
                 || pet.isHoldingEverstone
                 || canEquipEverstone
-                || (species.id == 999)
+                || canEvolveGimmighoul
             if hasActions {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(Array(itemEvos.enumerated()), id: \.offset) { _, evo in
+                        ForEach(Array(usableItemEvos.enumerated()), id: \.offset) { _, evo in
                             if let itemId = evo.itemId,
                                let itemDef = PokemonCatalog.evoItemById[itemId],
                                let targetSp = PokemonCatalog.shared.species(id: evo.toId) {
                                 let ownedQty = store.state.inventory.count(of: itemId)
-                                let canUse = ownedQty > 0
                                 Button {
                                     store.useEvoItem(on: pet.id, evolution: evo)
                                 } label: {
@@ -630,13 +641,12 @@ struct MenuBarPopoverView: View {
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
-                                    .background(canUse ? Color.mint.opacity(0.24) : Color.secondary.opacity(0.1))
-                                    .foregroundStyle(canUse ? Color.teal : .secondary)
+                                    .background(Color.mint.opacity(0.24))
+                                    .foregroundStyle(Color.teal)
                                     .clipShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(!canUse)
-                                .help(canUse ? "클릭해서 \(targetSp.nameKo)(으)로 진화 (보유 \(ownedQty)개)" : "[상점 > 진화 상점]에서 \(itemDef.nameKo) 구매 후 사용 가능")
+                                .help("클릭해서 \(targetSp.nameKo)(으)로 진화 (보유 \(ownedQty)개)")
                             }
                         }
                         if pet.isHoldingEverstone || canEquipEverstone {
@@ -675,7 +685,7 @@ struct MenuBarPopoverView: View {
                             .buttonStyle(.plain)
                         }
 
-                        if species.id == 999 {
+                        if canEvolveGimmighoul {
                             Button {
                                 store.evolveGimmighoulWith999Coins(petId: pet.id)
                             } label: {
@@ -686,12 +696,11 @@ struct MenuBarPopoverView: View {
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background(Color.yellow.opacity(store.state.coins >= 999 ? 0.25 : 0.08))
-                                .foregroundStyle(store.state.coins >= 999 ? .orange : .secondary)
+                                .background(Color.yellow.opacity(0.25))
+                                .foregroundStyle(.orange)
                                 .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
-                            .disabled(store.state.coins < 999)
                         }
 
                         if !pet.unlockedFormIds.isEmpty && pet.activeFormId != nil {
@@ -708,13 +717,10 @@ struct MenuBarPopoverView: View {
                             .buttonStyle(.plain)
                         }
 
-                        ForEach(species.specialForms) { form in
+                        ForEach(visibleSpecialForms) { form in
                             let unlocked = pet.unlockedFormIds.contains(form.formId)
                             let isActive = pet.activeFormId == form.formId
                             let spriteKind: ItemSpriteKind = form.kind == .mega ? .megaStone : .maxSoup
-                            let hasItem = form.kind == .mega
-                                ? store.state.inventory.megaStones > 0
-                                : store.state.inventory.maxSoups > 0
                             let tint: Color = form.kind == .mega ? .purple : .red
 
                             Button {
@@ -734,21 +740,12 @@ struct MenuBarPopoverView: View {
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background(
-                                    isActive
-                                        ? tint.opacity(0.32)
-                                        : (unlocked || hasItem ? tint.opacity(0.16) : Color.secondary.opacity(0.1))
-                                )
-                                .foregroundStyle(unlocked || hasItem ? tint : .secondary)
+                                .background(isActive ? tint.opacity(0.32) : tint.opacity(0.16))
+                                .foregroundStyle(tint)
                                 .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
-                            .disabled(!unlocked && !hasItem)
-                            .help(
-                                unlocked
-                                    ? "클릭해서 폼 전환"
-                                    : (form.kind == .mega ? "상점에서 메가스톤 구매 후 해금 가능" : "상점에서 다이수프 구매 후 해금 가능")
-                            )
+                            .help(unlocked ? "클릭해서 폼 전환" : "클릭해서 \(form.nameKo) 해금")
                         }
                     }
                 }
