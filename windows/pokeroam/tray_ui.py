@@ -238,7 +238,7 @@ class DashboardWindow(QWidget):
         cbl = QHBoxLayout(coin_box)
         cbl.setContentsMargins(7, 3, 8, 3)
         cbl.setSpacing(4)
-        cbl.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=18))
+        cbl.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=14))
         self._coin_lbl = QLabel("0")
         self._coin_lbl.setStyleSheet("color: #F59E0B; font-weight: bold; font-size: 11px; background: transparent;")
         cbl.addWidget(self._coin_lbl)
@@ -496,7 +496,7 @@ class DashboardWindow(QWidget):
         el = QVBoxLayout(egg_card)
         top = QHBoxLayout()
         top.setSpacing(6)
-        top.addWidget(ItemIconLabel("pokemon-egg", self.sprites, size=22))
+        top.addWidget(ItemIconLabel("pokemon-egg", self.sprites, size=17))
         top.addWidget(QLabel("부화 중인 알"))
         top.addStretch()
         p_lbl = QLabel(f"{pct}%")
@@ -768,7 +768,7 @@ class DashboardWindow(QWidget):
         bl.setSpacing(6)
         top = QHBoxLayout()
         top.setSpacing(6)
-        top.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=24))
+        top.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=18))
         top.addWidget(QLabel("<b>모으령의 코인</b>"))
         top.addStretch()
         clbl = QLabel(f"{self.store.coins} 코인")
@@ -796,7 +796,7 @@ class DashboardWindow(QWidget):
             pl = QHBoxLayout(pill)
             pl.setContentsMargins(6, 3, 7, 3)
             pl.setSpacing(4)
-            pl.addWidget(ItemIconLabel(key, self.sprites, size=16))
+            pl.addWidget(ItemIconLabel(key, self.sprites, size=13))
             lbl = QLabel(f"{label} x{cnt}")
             lbl.setStyleSheet("font-size: 10px; background: transparent;")
             pl.addWidget(lbl)
@@ -830,11 +830,11 @@ class DashboardWindow(QWidget):
 
             icon_box = QFrame()
             icon_box.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
-            icon_box.setFixedSize(42, 42)
+            icon_box.setFixedSize(36, 36)
             il = QVBoxLayout(icon_box)
             il.setContentsMargins(3, 3, 3, 3)
             il.addWidget(
-                ItemIconLabel(SHOP_ITEM_SPRITE_KEY[item.item_id], self.sprites, size=34),
+                ItemIconLabel(SHOP_ITEM_SPRITE_KEY[item.item_id], self.sprites, size=24),
                 alignment=Qt.AlignmentFlag.AlignCenter,
             )
             hl.addWidget(icon_box)
