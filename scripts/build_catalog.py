@@ -524,7 +524,14 @@ def main():
 
         evolutions = []
         for cid in sorted(evolves_to_map.get(sid, [])):
-            edge = child_edge[cid]
+            edge = dict(child_edge[cid])
+            # Equalize split level-evolution pairs so both branches have an equal 50/50 chance
+            if sid == 562 and cid == 867:  # 데스마스 -> 데스판 (match 데스니칸 Lv.34)
+                edge["level"] = 34
+                edge["method"] = "Lv.34"
+            elif sid == 290 and cid == 292:  # 토중몬 -> 껍질몬 (match 아이스크 Lv.20)
+                edge["level"] = 20
+                edge["method"] = "Lv.20"
             kind_counts[edge["kind"]] += 1
             evolutions.append(edge)
 
