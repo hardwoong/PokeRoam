@@ -6,7 +6,7 @@
 
 **바탕화면 위를 살아 움직이는 1~9세대 도트 포켓몬 — 시간과 AI 코딩 토큰으로 함께 자라는 데스크톱 펫.**
 
-[![Version](https://img.shields.io/badge/version-v1.5.6-444d56)](Sources/PokeRoam/Resources/version.json)
+[![Release](https://img.shields.io/github/v/release/hardwoong/PokeRoam?color=444d56&label=release)](https://github.com/hardwoong/PokeRoam/releases)
 [![macOS](https://img.shields.io/badge/macOS-14%2B%20Swift%20Native-0969da?logo=apple&logoColor=white)](#macos-네이티브-swift--11mb)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20PySide6%20%2B%20Win32-0078D6?logo=windows&logoColor=white)](#windows-pyside6--win32)
 [![Pokédex](https://img.shields.io/badge/Pok%C3%A9dex-Gen%201--9%20(984%20species)-ef5350)](#포케로그-공식-4단계-등급--성장-페이싱)
@@ -15,7 +15,7 @@
 
 **한국어** · [English](README.en.md)
 
-[어떻게 자라나요](#어떻게-자라나요) · [본가 진화 고증](#본가-진화-고증) · [모으령 코인 & 상점](#모으령의-코인--상점) · [친구 & 클라우드 동기화](#친구-파티--놀러오기--클라우드-세이브) · [빠른 시작](#빠른-시작)
+[화면 둘러보기](#화면-둘러보기) · [어떻게 자라나요](#어떻게-자라나요) · [본가 진화 고증](#본가-진화-고증) · [모으령 코인 & 상점](#모으령의-코인--상점) · [친구 & 클라우드 동기화](#친구-파티--놀러오기--클라우드-세이브) · [빠른 시작](#빠른-시작)
 
 <br>
 
@@ -39,6 +39,25 @@
 - **코딩해도, 쉬어도 함께 자라는 하이브리드 성장:** AI 코딩 토큰을 태울수록 부화와 레벨업이 빨라지고, 코딩을 쉬는 날에도 시간 경과로 천천히 자랍니다. 최대 12마리(설정 시 30마리)를 바탕화면에서 동시에 키울 수 있습니다.
 - **본가 진화 고증 & 포케로그 공식 등급:** 진화해도 등급이 튀지 않는 포케로그 4단계 등급(`일반 / 레어 / 에픽 / 전설`)에 더해, 성별 분기·실제 시계 낮/밤·바탕화면 산책 1,000걸음·친밀도·26종 진화 도구·메가진화·거다이맥스까지 전부 즐길 수 있습니다.
 - **맥 ↔ 윈도우 완벽 호환:** 회사 맥과 집 윈도우에서 클라우드 세이브를 이어할 수 있고, OS가 다른 친구끼리도 서로의 파티를 구경하고 대표 포켓몬을 바탕화면으로 초대할 수 있습니다.
+
+---
+
+## 화면 둘러보기
+
+<div align="center">
+<table>
+<tr>
+<td align="center" width="50%">
+<img src="assets/screenshot-home.png" width="340" alt="PokeRoam 홈 탭 — 알 부화, 오늘의 토큰 가속, 바탕화면 활동 파티 및 놀러온 친구 포켓몬"><br>
+<sub><b>홈 탭</b> — 알 부화 · Claude Code / agy 토큰 가속 · 👑 대표 포켓몬 · 놀러온 친구</sub>
+</td>
+<td align="center" width="50%">
+<img src="assets/screenshot-shop.png" width="340" alt="PokeRoam 진화 상점 탭 — 모으령의 코인, 보유 포켓몬 맞춤 추천, 메가스톤, 다이수프, 연결의 끈"><br>
+<sub><b>진화 상점</b> — 보유 포켓몬 맞춤 추천 · 메가스톤 · 다이수프 · 연결의 끈</sub>
+</td>
+</tr>
+</table>
+</div>
 
 ---
 

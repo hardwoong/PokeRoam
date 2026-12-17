@@ -6,7 +6,7 @@
 
 **Gen 1–9 pixel Pokémon roaming your desktop — raised by wall-clock time and your AI coding tokens.**
 
-[![Version](https://img.shields.io/badge/version-v1.5.6-444d56)](Sources/PokeRoam/Resources/version.json)
+[![Release](https://img.shields.io/github/v/release/hardwoong/PokeRoam?color=444d56&label=release)](https://github.com/hardwoong/PokeRoam/releases)
 [![macOS](https://img.shields.io/badge/macOS-14%2B%20Swift%20Native-0969da?logo=apple&logoColor=white)](#quick-start)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20PySide6%20%2B%20Win32-0078D6?logo=windows&logoColor=white)](#quick-start)
 [![Pokédex](https://img.shields.io/badge/Pok%C3%A9dex-Gen%201--9%20(984%20species)-ef5350)](#pokérogue-4-tier-rarity--pacing)
@@ -45,6 +45,25 @@ Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the
 - **Cross-Platform Friends & Cloud Save (`macOS ↔ Windows`):**
   - Share your party via a **GitHub Secret Gist** (`pokeroam_profile.json`), invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**.
   - Sync your full save across devices via a **separate private Gist** (`pokeroam_save.json`) while keeping each PC's local token baseline and display settings intact.
+
+---
+
+## Tour
+
+<div align="center">
+<table>
+<tr>
+<td align="center" width="50%">
+<img src="assets/screenshot-home.png" width="340" alt="PokeRoam Home tab — Egg progress, today's AI token boost, roaming party, and visiting friend guest"><br>
+<sub><b>Home</b> — Egg progress · Claude Code &amp; agy token boost · 👑 Lead Pokémon · Visiting friend</sub>
+</td>
+<td align="center" width="50%">
+<img src="assets/screenshot-shop.png" width="340" alt="PokeRoam Evolution Shop tab — Gimmighoul Coins, owned-Pokémon recommendations, Mega Stone, Max Soup, Linking Cord"><br>
+<sub><b>Evolution Shop</b> — Owned-Pokémon recommendations · Mega Stone · Max Soup · Linking Cord</sub>
+</td>
+</tr>
+</table>
+</div>
 
 ---
 
