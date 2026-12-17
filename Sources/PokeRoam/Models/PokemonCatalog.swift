@@ -29,6 +29,17 @@ enum PokemonRarity: String, Codable, CaseIterable {
         }
     }
 
+    var labelEn: String {
+        switch self {
+        case .common: return "Common"
+        case .rare: return "Rare"
+        case .epic: return "Epic"
+        case .legendary: return "Legendary"
+        }
+    }
+
+    var label: String { L(labelKo, labelEn) }
+
     var badgeColorHex: UInt32 {
         switch self {
         case .common: return 0x8E9AAF
@@ -69,6 +80,13 @@ enum SpecialFormKind: String, Codable, Hashable {
         case .gmax: return "거다이맥스"
         }
     }
+
+    var label: String {
+        switch self {
+        case .mega: return L("메가진화", "Mega Evolution")
+        case .gmax: return L("거다이맥스", "Gigantamax")
+        }
+    }
 }
 
 struct PokemonSpecialForm: Codable, Hashable, Identifiable {
@@ -80,6 +98,19 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     let hasCustomSprite: Bool
 
     var id: String { formId }
+
+    func nameEn(for species: PokemonSpecies) -> String {
+        if kind == .gmax { return "Gigantamax \(species.nameEn)" }
+        if nameKo.hasPrefix("원시") { return "Primal \(species.nameEn)" }
+        for suffix in [" X", " Y", " Z"] where nameKo.hasSuffix(suffix) {
+            return "Mega \(species.nameEn)\(suffix)"
+        }
+        return "Mega \(species.nameEn)"
+    }
+
+    func displayName(for species: PokemonSpecies) -> String {
+        L(nameKo, nameEn(for: species))
+    }
 }
 
 enum EvolutionKind: String, Codable, Hashable {
@@ -128,14 +159,27 @@ enum EvoItemCategory: String, CaseIterable {
         case .special: return "전용 진화 도구"
         }
     }
+
+    var title: String {
+        switch self {
+        case .stone: return L("진화의 돌", "Evolution Stones")
+        case .trade: return L("통신교환", "Trade Evolution")
+        case .special: return L("전용 진화 도구", "Special Evolution Items")
+        }
+    }
 }
 
 struct EvoShopItemDef: Identifiable, Hashable {
     let id: String       // PokéAPI item slug (e.g. "fire-stone", "linking-cord")
     let nameKo: String
+    let nameEn: String
     let descriptionKo: String
+    let descriptionEn: String
     let category: EvoItemCategory
     let price: Int
+
+    var displayName: String { L(nameKo, nameEn) }
+    var displayDescription: String { L(descriptionKo, descriptionEn) }
 }
 
 struct PokemonSpecies: Codable, Identifiable, Hashable {
@@ -155,6 +199,7 @@ struct PokemonSpecies: Codable, Identifiable, Hashable {
     let shinyPath: String?
     let specialForms: [PokemonSpecialForm]
 
+    var displayName: String { L(nameKo, nameEn) }
     var hasEvolution: Bool { !evolutions.isEmpty }
     var isBaseForm: Bool { evolvesFrom == nil }
     var megaForms: [PokemonSpecialForm] { specialForms.filter { $0.kind == .mega } }
@@ -190,34 +235,34 @@ final class PokemonCatalog {
 
     static let allEvoItems: [EvoShopItemDef] = [
         // 10 Evolution Stones (300 coins)
-        EvoShopItemDef(id: "fire-stone", nameKo: "불꽃의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 주황색을 띠고 있다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "water-stone", nameKo: "물의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 투명한 푸른색을 띠고 있다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "thunder-stone", nameKo: "천둥의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 번개 무늬가 새겨져 있다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "leaf-stone", nameKo: "리프의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 잎사귀 무늬가 새겨져 있다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "moon-stone", nameKo: "달의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 밤하늘처럼 까맣다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "sun-stone", nameKo: "태양의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 태양처럼 붉게 빛난다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "shiny-stone", nameKo: "빛의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈부시게 빛나고 있다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "dusk-stone", nameKo: "어둠의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 칠흑같이 어둡다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "dawn-stone", nameKo: "각성의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈동자처럼 아름답다.", category: .stone, price: 300),
-        EvoShopItemDef(id: "ice-stone", nameKo: "얼음의돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈송이 무늬가 새겨져 있다.", category: .stone, price: 300),
+        EvoShopItemDef(id: "fire-stone", nameKo: "불꽃의돌", nameEn: "Fire Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 주황색을 띠고 있다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It has a fiery orange heart.", category: .stone, price: 300),
+        EvoShopItemDef(id: "water-stone", nameKo: "물의돌", nameEn: "Water Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 투명한 푸른색을 띠고 있다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It is the blue of a pool of clear water.", category: .stone, price: 300),
+        EvoShopItemDef(id: "thunder-stone", nameKo: "천둥의돌", nameEn: "Thunder Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 번개 무늬가 새겨져 있다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It has a distinct thunderbolt pattern.", category: .stone, price: 300),
+        EvoShopItemDef(id: "leaf-stone", nameKo: "리프의돌", nameEn: "Leaf Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 잎사귀 무늬가 새겨져 있다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It has an unmistakable leaf pattern.", category: .stone, price: 300),
+        EvoShopItemDef(id: "moon-stone", nameKo: "달의돌", nameEn: "Moon Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 밤하늘처럼 까맣다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It is as black as the night sky.", category: .stone, price: 300),
+        EvoShopItemDef(id: "sun-stone", nameKo: "태양의돌", nameEn: "Sun Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 태양처럼 붉게 빛난다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It burns as red as the evening sun.", category: .stone, price: 300),
+        EvoShopItemDef(id: "shiny-stone", nameKo: "빛의돌", nameEn: "Shiny Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈부시게 빛나고 있다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It shines with a dazzling light.", category: .stone, price: 300),
+        EvoShopItemDef(id: "dusk-stone", nameKo: "어둠의돌", nameEn: "Dusk Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 칠흑같이 어둡다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It holds shadows as dark as can be.", category: .stone, price: 300),
+        EvoShopItemDef(id: "dawn-stone", nameKo: "각성의돌", nameEn: "Dawn Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈동자처럼 아름답다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It sparkles like a glittering eye.", category: .stone, price: 300),
+        EvoShopItemDef(id: "ice-stone", nameKo: "얼음의돌", nameEn: "Ice Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈송이 무늬가 새겨져 있다.", descriptionEn: "A peculiar stone that can make certain species of Pokémon evolve. It has an unmistakable snowflake pattern.", category: .stone, price: 300),
         // Trade Evolution (400 coins)
-        EvoShopItemDef(id: "linking-cord", nameKo: "연결의 끈", descriptionKo: "신비한 에너지를 띠는 끈. 어딘가 이어져 있는 듯한 기분이 든다.", category: .trade, price: 400),
+        EvoShopItemDef(id: "linking-cord", nameKo: "연결의 끈", nameEn: "Linking Cord", descriptionKo: "신비한 에너지를 띠는 끈. 어딘가 이어져 있는 듯한 기분이 든다.", descriptionEn: "A string exuding a mysterious energy that makes you feel a strange sense of connection. Evolves trade Pokémon.", category: .trade, price: 400),
         // Dedicated Evolution Items (350 coins)
-        EvoShopItemDef(id: "prism-scale", nameKo: "고운비늘", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 비늘. 무지갯빛으로 빛난다.", category: .special, price: 350),
-        EvoShopItemDef(id: "razor-claw", nameKo: "예리한손톱", descriptionKo: "날카롭고 뾰족한 손톱. 어느 특정 포켓몬의 진화에 쓰인다.", category: .special, price: 350),
-        EvoShopItemDef(id: "razor-fang", nameKo: "예리한이빨", descriptionKo: "날카롭고 뾰족한 이빨. 어느 특정 포켓몬의 진화에 쓰인다.", category: .special, price: 350),
-        EvoShopItemDef(id: "oval-stone", nameKo: "동글동글돌", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 알처럼 동그랗다.", category: .special, price: 350),
-        EvoShopItemDef(id: "strawberry-sweet", nameKo: "딸기사탕공예", descriptionKo: "딸기 모양의 달콤한 사탕공예. 어느 특정 포켓몬이 좋아한다.", category: .special, price: 350),
-        EvoShopItemDef(id: "tart-apple", nameKo: "새콤한사과", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 새콤하다.", category: .special, price: 350),
-        EvoShopItemDef(id: "sweet-apple", nameKo: "달콤한사과", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 달콤하다.", category: .special, price: 350),
-        EvoShopItemDef(id: "syrupy-apple", nameKo: "꿀맛사과", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 사과. 꿀처럼 달다.", category: .special, price: 350),
-        EvoShopItemDef(id: "auspicious-armor", nameKo: "축복받은갑옷", descriptionKo: "축복의 마음이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", category: .special, price: 350),
-        EvoShopItemDef(id: "malicious-armor", nameKo: "저주받은갑옷", descriptionKo: "원념이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", category: .special, price: 350),
-        EvoShopItemDef(id: "black-augurite", nameKo: "검은휘석", descriptionKo: "유리처럼 매끈하게 빛나는 검은 광석. 어느 특정 포켓몬이 좋아한다.", category: .special, price: 350),
-        EvoShopItemDef(id: "peat-block", nameKo: "피트블록", descriptionKo: "진흙이 굳어 만들어진 덩어리. 어느 특정 포켓몬이 아주 좋아한다.", category: .special, price: 350),
-        EvoShopItemDef(id: "cracked-pot", nameKo: "깨진포트", descriptionKo: "어느 특정 포켓몬을 진화시키는 금이 간 포트. 차가 맛있게 우러난다.", category: .special, price: 350),
-        EvoShopItemDef(id: "unremarkable-teacup", nameKo: "범작찻잔", descriptionKo: "어느 특정 포켓몬을 진화시키는 평범한 찻잔. 고풍스러운 멋이 있다.", category: .special, price: 350),
-        EvoShopItemDef(id: "metal-alloy", nameKo: "복합금속", descriptionKo: "어느 특정 포켓몬을 진화시키는 신비한 금속. 겹겹이 쌓여 있다.", category: .special, price: 350),
+        EvoShopItemDef(id: "prism-scale", nameKo: "고운비늘", nameEn: "Prism Scale", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 비늘. 무지갯빛으로 빛난다.", descriptionEn: "A mysterious scale that evolves a certain species of Pokémon. It shines in rainbow colors.", category: .special, price: 350),
+        EvoShopItemDef(id: "razor-claw", nameKo: "예리한손톱", nameEn: "Razor Claw", descriptionKo: "날카롭고 뾰족한 손톱. 어느 특정 포켓몬의 진화에 쓰인다.", descriptionEn: "A sharply hooked claw used to evolve a certain species of Pokémon.", category: .special, price: 350),
+        EvoShopItemDef(id: "razor-fang", nameKo: "예리한이빨", nameEn: "Razor Fang", descriptionKo: "날카롭고 뾰족한 이빨. 어느 특정 포켓몬의 진화에 쓰인다.", descriptionEn: "A sharply hooked fang used to evolve a certain species of Pokémon.", category: .special, price: 350),
+        EvoShopItemDef(id: "oval-stone", nameKo: "동글동글돌", nameEn: "Oval Stone", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 돌. 알처럼 동그랗다.", descriptionEn: "A peculiar stone that can make a certain species of Pokémon evolve. It's as round as a Pokémon Egg.", category: .special, price: 350),
+        EvoShopItemDef(id: "strawberry-sweet", nameKo: "딸기사탕공예", nameEn: "Strawberry Sweet", descriptionKo: "딸기 모양의 달콤한 사탕공예. 어느 특정 포켓몬이 좋아한다.", descriptionEn: "A strawberry-shaped sweet. A certain species of Pokémon loves it.", category: .special, price: 350),
+        EvoShopItemDef(id: "tart-apple", nameKo: "새콤한사과", nameEn: "Tart Apple", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 새콤하다.", descriptionEn: "A peculiar apple that can make a certain species of Pokémon evolve. It's exceptionally tart.", category: .special, price: 350),
+        EvoShopItemDef(id: "sweet-apple", nameKo: "달콤한사과", nameEn: "Sweet Apple", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 달콤하다.", descriptionEn: "A peculiar apple that can make a certain species of Pokémon evolve. It's exceptionally sweet.", category: .special, price: 350),
+        EvoShopItemDef(id: "syrupy-apple", nameKo: "꿀맛사과", nameEn: "Syrupy Apple", descriptionKo: "어느 특정 포켓몬을 진화시키는 이상한 사과. 꿀처럼 달다.", descriptionEn: "A peculiar apple that can make a certain species of Pokémon evolve. It's exceptionally syrupy.", category: .special, price: 350),
+        EvoShopItemDef(id: "auspicious-armor", nameKo: "축복받은갑옷", nameEn: "Auspicious Armor", descriptionKo: "축복의 마음이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", descriptionEn: "A peculiar set of armor infused with auspicious wishes that evolves a certain species of Pokémon.", category: .special, price: 350),
+        EvoShopItemDef(id: "malicious-armor", nameKo: "저주받은갑옷", nameEn: "Malicious Armor", descriptionKo: "원념이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", descriptionEn: "A peculiar set of armor infused with malicious will that evolves a certain species of Pokémon.", category: .special, price: 350),
+        EvoShopItemDef(id: "black-augurite", nameKo: "검은휘석", nameEn: "Black Augurite", descriptionKo: "유리처럼 매끈하게 빛나는 검은 광석. 어느 특정 포켓몬이 좋아한다.", descriptionEn: "A glassy black stone that produces a sharp cutting edge when split. A certain Pokémon loves it.", category: .special, price: 350),
+        EvoShopItemDef(id: "peat-block", nameKo: "피트블록", nameEn: "Peat Block", descriptionKo: "진흙이 굳어 만들어진 덩어리. 어느 특정 포켓몬이 아주 좋아한다.", descriptionEn: "A block of muddy material that can be used as fuel. A certain Pokémon loves it.", category: .special, price: 350),
+        EvoShopItemDef(id: "cracked-pot", nameKo: "깨진포트", nameEn: "Cracked Pot", descriptionKo: "어느 특정 포켓몬을 진화시키는 금이 간 포트. 차가 맛있게 우러난다.", descriptionEn: "A peculiar teapot that can make a certain species of Pokémon evolve. It may be cracked, but tea poured from it is delicious.", category: .special, price: 350),
+        EvoShopItemDef(id: "unremarkable-teacup", nameKo: "범작찻잔", nameEn: "Unremarkable Teacup", descriptionKo: "어느 특정 포켓몬을 진화시키는 평범한 찻잔. 고풍스러운 멋이 있다.", descriptionEn: "A peculiar teacup that can make a certain species of Pokémon evolve. It looks unremarkable, yet charming.", category: .special, price: 350),
+        EvoShopItemDef(id: "metal-alloy", nameKo: "복합금속", nameEn: "Metal Alloy", descriptionKo: "어느 특정 포켓몬을 진화시키는 신비한 금속. 겹겹이 쌓여 있다.", descriptionEn: "A peculiar metal that can make a certain species of Pokémon evolve. It is composed of many layers.", category: .special, price: 350),
     ]
 
     static let evoItemById: [String: EvoShopItemDef] = Dictionary(

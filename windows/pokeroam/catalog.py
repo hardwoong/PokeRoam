@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from .l10n import L, is_english
+
 
 GENDER_SYMBOL: Dict[str, str] = {
     "male": "♂",
@@ -24,6 +26,16 @@ EVO_CATEGORY_TITLE_KO: Dict[str, str] = {
     "special": "전용 진화 도구",
 }
 
+EVO_CATEGORY_TITLE_EN: Dict[str, str] = {
+    "stone": "Evolution Stones",
+    "trade": "Trade Evolution",
+    "special": "Special Evolution Items",
+}
+
+
+def evo_category_title(cat: str) -> str:
+    return EVO_CATEGORY_TITLE_EN.get(cat, cat) if is_english() else EVO_CATEGORY_TITLE_KO.get(cat, cat)
+
 
 @dataclass(frozen=True)
 class EvoShopItemDef:
@@ -32,38 +44,48 @@ class EvoShopItemDef:
     desc_ko: str
     category: str  # "stone" | "trade" | "special"
     price: int
+    name_en: str = ""
+    desc_en: str = ""
+
+    @property
+    def display_name(self) -> str:
+        return self.name_en if (is_english() and self.name_en) else self.name_ko
+
+    @property
+    def display_desc(self) -> str:
+        return self.desc_en if (is_english() and self.desc_en) else self.desc_ko
 
 
 ALL_EVO_ITEMS: Tuple[EvoShopItemDef, ...] = (
     # 10 Evolution Stones (300 coins)
-    EvoShopItemDef("fire-stone", "불꽃의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 주황색을 띠고 있다.", "stone", 300),
-    EvoShopItemDef("water-stone", "물의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 투명한 푸른색을 띠고 있다.", "stone", 300),
-    EvoShopItemDef("thunder-stone", "천둥의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 번개 무늬가 새겨져 있다.", "stone", 300),
-    EvoShopItemDef("leaf-stone", "리프의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 잎사귀 무늬가 새겨져 있다.", "stone", 300),
-    EvoShopItemDef("moon-stone", "달의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 밤하늘처럼 까맣다.", "stone", 300),
-    EvoShopItemDef("sun-stone", "태양의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 태양처럼 붉게 빛난다.", "stone", 300),
-    EvoShopItemDef("shiny-stone", "빛의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈부시게 빛나고 있다.", "stone", 300),
-    EvoShopItemDef("dusk-stone", "어둠의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 칠흑같이 어둡다.", "stone", 300),
-    EvoShopItemDef("dawn-stone", "각성의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈동자처럼 아름답다.", "stone", 300),
-    EvoShopItemDef("ice-stone", "얼음의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈송이 무늬가 새겨져 있다.", "stone", 300),
+    EvoShopItemDef("fire-stone", "불꽃의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 주황색을 띠고 있다.", "stone", 300, "Fire Stone", "A peculiar stone that can make certain species of Pokémon evolve. It has a fiery orange heart."),
+    EvoShopItemDef("water-stone", "물의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 투명한 푸른색을 띠고 있다.", "stone", 300, "Water Stone", "A peculiar stone that can make certain species of Pokémon evolve. It is the blue of a pool of clear water."),
+    EvoShopItemDef("thunder-stone", "천둥의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 번개 무늬가 새겨져 있다.", "stone", 300, "Thunder Stone", "A peculiar stone that can make certain species of Pokémon evolve. It has a distinct thunderbolt pattern."),
+    EvoShopItemDef("leaf-stone", "리프의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 잎사귀 무늬가 새겨져 있다.", "stone", 300, "Leaf Stone", "A peculiar stone that can make certain species of Pokémon evolve. It has an unmistakable leaf pattern."),
+    EvoShopItemDef("moon-stone", "달의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 밤하늘처럼 까맣다.", "stone", 300, "Moon Stone", "A peculiar stone that can make certain species of Pokémon evolve. It is as black as the night sky."),
+    EvoShopItemDef("sun-stone", "태양의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 태양처럼 붉게 빛난다.", "stone", 300, "Sun Stone", "A peculiar stone that can make certain species of Pokémon evolve. It burns as red as the evening sun."),
+    EvoShopItemDef("shiny-stone", "빛의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈부시게 빛나고 있다.", "stone", 300, "Shiny Stone", "A peculiar stone that can make certain species of Pokémon evolve. It shines with a dazzling light."),
+    EvoShopItemDef("dusk-stone", "어둠의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 칠흑같이 어둡다.", "stone", 300, "Dusk Stone", "A peculiar stone that can make certain species of Pokémon evolve. It holds shadows as dark as can be."),
+    EvoShopItemDef("dawn-stone", "각성의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈동자처럼 아름답다.", "stone", 300, "Dawn Stone", "A peculiar stone that can make certain species of Pokémon evolve. It sparkles like a glittering eye."),
+    EvoShopItemDef("ice-stone", "얼음의돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 눈송이 무늬가 새겨져 있다.", "stone", 300, "Ice Stone", "A peculiar stone that can make certain species of Pokémon evolve. It has an unmistakable snowflake pattern."),
     # Trade Evolution (400 coins)
-    EvoShopItemDef("linking-cord", "연결의 끈", "신비한 에너지를 띠는 끈. 어딘가 이어져 있는 듯한 기분이 든다.", "trade", 400),
+    EvoShopItemDef("linking-cord", "연결의 끈", "신비한 에너지를 띠는 끈. 어딘가 이어져 있는 듯한 기분이 든다.", "trade", 400, "Linking Cord", "A string exuding a mysterious energy that makes you feel a strange sense of connection. Evolves trade Pokémon."),
     # Dedicated Evolution Items (350 coins)
-    EvoShopItemDef("prism-scale", "고운비늘", "어느 특정 포켓몬을 진화시키는 이상한 비늘. 무지갯빛으로 빛난다.", "special", 350),
-    EvoShopItemDef("razor-claw", "예리한손톱", "날카롭고 뾰족한 손톱. 어느 특정 포켓몬의 진화에 쓰인다.", "special", 350),
-    EvoShopItemDef("razor-fang", "예리한이빨", "날카롭고 뾰족한 이빨. 어느 특정 포켓몬의 진화에 쓰인다.", "special", 350),
-    EvoShopItemDef("oval-stone", "동글동글돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 알처럼 동그랗다.", "special", 350),
-    EvoShopItemDef("strawberry-sweet", "딸기사탕공예", "딸기 모양의 달콤한 사탕공예. 어느 특정 포켓몬이 좋아한다.", "special", 350),
-    EvoShopItemDef("tart-apple", "새콤한사과", "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 새콤하다.", "special", 350),
-    EvoShopItemDef("sweet-apple", "달콤한사과", "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 달콤하다.", "special", 350),
-    EvoShopItemDef("syrupy-apple", "꿀맛사과", "어느 특정 포켓몬을 진화시키는 이상한 사과. 꿀처럼 달다.", "special", 350),
-    EvoShopItemDef("auspicious-armor", "축복받은갑옷", "축복의 마음이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", "special", 350),
-    EvoShopItemDef("malicious-armor", "저주받은갑옷", "원념이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", "special", 350),
-    EvoShopItemDef("black-augurite", "검은휘석", "유리처럼 매끈하게 빛나는 검은 광석. 어느 특정 포켓몬이 좋아한다.", "special", 350),
-    EvoShopItemDef("peat-block", "피트블록", "진흙이 굳어 만들어진 덩어리. 어느 특정 포켓몬이 아주 좋아한다.", "special", 350),
-    EvoShopItemDef("cracked-pot", "깨진포트", "어느 특정 포켓몬을 진화시키는 금이 간 포트. 차가 맛있게 우러난다.", "special", 350),
-    EvoShopItemDef("unremarkable-teacup", "범작찻잔", "어느 특정 포켓몬을 진화시키는 평범한 찻잔. 고풍스러운 멋이 있다.", "special", 350),
-    EvoShopItemDef("metal-alloy", "복합금속", "어느 특정 포켓몬을 진화시키는 신비한 금속. 겹겹이 쌓여 있다.", "special", 350),
+    EvoShopItemDef("prism-scale", "고운비늘", "어느 특정 포켓몬을 진화시키는 이상한 비늘. 무지갯빛으로 빛난다.", "special", 350, "Prism Scale", "A mysterious scale that evolves a certain species of Pokémon. It shines in rainbow colors."),
+    EvoShopItemDef("razor-claw", "예리한손톱", "날카롭고 뾰족한 손톱. 어느 특정 포켓몬의 진화에 쓰인다.", "special", 350, "Razor Claw", "A sharply hooked claw used to evolve a certain species of Pokémon."),
+    EvoShopItemDef("razor-fang", "예리한이빨", "날카롭고 뾰족한 이빨. 어느 특정 포켓몬의 진화에 쓰인다.", "special", 350, "Razor Fang", "A sharply hooked fang used to evolve a certain species of Pokémon."),
+    EvoShopItemDef("oval-stone", "동글동글돌", "어느 특정 포켓몬을 진화시키는 이상한 돌. 알처럼 동그랗다.", "special", 350, "Oval Stone", "A peculiar stone that can make a certain species of Pokémon evolve. It's as round as a Pokémon Egg."),
+    EvoShopItemDef("strawberry-sweet", "딸기사탕공예", "딸기 모양의 달콤한 사탕공예. 어느 특정 포켓몬이 좋아한다.", "special", 350, "Strawberry Sweet", "A strawberry-shaped sweet. A certain species of Pokémon loves it."),
+    EvoShopItemDef("tart-apple", "새콤한사과", "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 새콤하다.", "special", 350, "Tart Apple", "A peculiar apple that can make a certain species of Pokémon evolve. It's exceptionally tart."),
+    EvoShopItemDef("sweet-apple", "달콤한사과", "어느 특정 포켓몬을 진화시키는 이상한 사과. 매우 달콤하다.", "special", 350, "Sweet Apple", "A peculiar apple that can make a certain species of Pokémon evolve. It's exceptionally sweet."),
+    EvoShopItemDef("syrupy-apple", "꿀맛사과", "어느 특정 포켓몬을 진화시키는 이상한 사과. 꿀처럼 달다.", "special", 350, "Syrupy Apple", "A peculiar apple that can make a certain species of Pokémon evolve. It's exceptionally syrupy."),
+    EvoShopItemDef("auspicious-armor", "축복받은갑옷", "축복의 마음이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", "special", 350, "Auspicious Armor", "A peculiar set of armor infused with auspicious wishes that evolves a certain species of Pokémon."),
+    EvoShopItemDef("malicious-armor", "저주받은갑옷", "원념이 깃든 갑옷. 어느 특정 포켓몬을 진화시킨다.", "special", 350, "Malicious Armor", "A peculiar set of armor infused with malicious will that evolves a certain species of Pokémon."),
+    EvoShopItemDef("black-augurite", "검은휘석", "유리처럼 매끈하게 빛나는 검은 광석. 어느 특정 포켓몬이 좋아한다.", "special", 350, "Black Augurite", "A glassy black stone that produces a sharp cutting edge when split. A certain Pokémon loves it."),
+    EvoShopItemDef("peat-block", "피트블록", "진흙이 굳어 만들어진 덩어리. 어느 특정 포켓몬이 아주 좋아한다.", "special", 350, "Peat Block", "A block of muddy material that can be used as fuel. A certain Pokémon loves it."),
+    EvoShopItemDef("cracked-pot", "깨진포트", "어느 특정 포켓몬을 진화시키는 금이 간 포트. 차가 맛있게 우러난다.", "special", 350, "Cracked Pot", "A peculiar teapot that can make a certain species of Pokémon evolve. It may be cracked, but tea poured from it is delicious."),
+    EvoShopItemDef("unremarkable-teacup", "범작찻잔", "어느 특정 포켓몬을 진화시키는 평범한 찻잔. 고풍스러운 멋이 있다.", "special", 350, "Unremarkable Teacup", "A peculiar teacup that can make a certain species of Pokémon evolve. It looks unremarkable, yet charming."),
+    EvoShopItemDef("metal-alloy", "복합금속", "어느 특정 포켓몬을 진화시키는 신비한 금속. 겹겹이 쌓여 있다.", "special", 350, "Metal Alloy", "A peculiar metal that can make a certain species of Pokémon evolve. It is composed of many layers."),
 )
 
 EVO_ITEM_BY_ID: Dict[str, EvoShopItemDef] = {item.item_id: item for item in ALL_EVO_ITEMS}
@@ -75,6 +97,17 @@ RARITY_LABEL_KO: Dict[str, str] = {
     "epic": "에픽",
     "legendary": "전설",
 }
+
+RARITY_LABEL_EN: Dict[str, str] = {
+    "common": "Common",
+    "rare": "Rare",
+    "epic": "Epic",
+    "legendary": "Legendary",
+}
+
+
+def rarity_label(rarity: str) -> str:
+    return RARITY_LABEL_EN.get(rarity, rarity.title()) if is_english() else RARITY_LABEL_KO.get(rarity, rarity)
 
 RARITY_COLOR_HEX: Dict[str, str] = {
     "common": "#8E9AAF",
@@ -106,6 +139,19 @@ class PokemonSpecialForm:
     sprite_path: Optional[str]
     shiny_path: Optional[str]
     has_custom_sprite: bool
+
+    def name_en(self, species: "PokemonSpecies") -> str:
+        if self.kind == "gmax":
+            return f"Gigantamax {species.name_en}"
+        if self.name_ko.startswith("원시"):
+            return f"Primal {species.name_en}"
+        for suffix in (" X", " Y", " Z"):
+            if self.name_ko.endswith(suffix):
+                return f"Mega {species.name_en}{suffix}"
+        return f"Mega {species.name_en}"
+
+    def display_name(self, species: "PokemonSpecies") -> str:
+        return self.name_en(species) if is_english() else self.name_ko
 
 
 @dataclass(frozen=True)
@@ -153,6 +199,14 @@ class PokemonSpecies:
     evolutions: Tuple[PokemonEvolution, ...]
     shiny_path: Optional[str]
     special_forms: Tuple[PokemonSpecialForm, ...] = ()
+
+    @property
+    def display_name(self) -> str:
+        return self.name_en if is_english() else self.name_ko
+
+    @property
+    def rarity_label(self) -> str:
+        return rarity_label(self.rarity)
 
     @property
     def has_evolution(self) -> bool:

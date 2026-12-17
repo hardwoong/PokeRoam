@@ -90,13 +90,13 @@ enum FriendSyncError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingToken:
-            return "GitHub 토큰(gist 권한)을 먼저 입력해 주세요."
+            return L("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.", "Please enter a GitHub token (gist scope) first.")
         case .invalidSource:
-            return "올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요."
+            return L("올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요.", "Please enter a valid Gist URL, Gist ID, or JSON URL.")
         case .networkFailed(let msg):
-            return "네트워크 오류: \(msg)"
+            return L("네트워크 오류: \(msg)", "Network error: \(msg)")
         case .invalidProfile:
-            return "PokeRoam 프로필 형식이 올바르지 않습니다."
+            return L("PokeRoam 프로필 형식이 올바르지 않습니다.", "Invalid PokeRoam profile format.")
         }
     }
 }
@@ -235,7 +235,7 @@ final class FriendSyncService {
 
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw FriendSyncError.networkFailed("응답 없음")
+            throw FriendSyncError.networkFailed(L("응답 없음", "No response"))
         }
         if http.statusCode == 404 && isUpdate {
             // Existing gist was deleted on GitHub; create a fresh one automatically
@@ -270,7 +270,7 @@ final class FriendSyncService {
 
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse else {
-                throw FriendSyncError.networkFailed("응답 없음")
+                throw FriendSyncError.networkFailed(L("응답 없음", "No response"))
             }
             guard (200...299).contains(http.statusCode) else {
                 throw FriendSyncError.networkFailed("HTTP \(http.statusCode)")
@@ -305,7 +305,7 @@ final class FriendSyncService {
         req.setValue("PokeRoam-macOS/1.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw FriendSyncError.networkFailed("URL 로드 실패")
+            throw FriendSyncError.networkFailed(L("URL 로드 실패", "Failed to load URL"))
         }
         guard let profile = try? JSONDecoder().decode(FriendProfile.self, from: data) else {
             throw FriendSyncError.invalidProfile
@@ -355,7 +355,7 @@ final class FriendSyncService {
 
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw FriendSyncError.networkFailed("응답 없음")
+            throw FriendSyncError.networkFailed(L("응답 없음", "No response"))
         }
         if http.statusCode == 404 && isUpdate {
             return try await pushCloudSave(stateData: stateData, existingGistId: nil, token: cleanToken)
@@ -382,7 +382,7 @@ final class FriendSyncService {
             targetGistId = try await findCloudSaveGistId(token: cleanToken)
         }
         guard let gid = targetGistId else {
-            throw FriendSyncError.networkFailed("클라우드에 저장된 백업(pokeroam_save.json)이 없습니다.")
+            throw FriendSyncError.networkFailed(L("클라우드에 저장된 백업(pokeroam_save.json)이 없습니다.", "No cloud backup (pokeroam_save.json) found."))
         }
 
         guard let url = URL(string: "https://api.github.com/gists/\(gid)") else {
@@ -395,7 +395,7 @@ final class FriendSyncService {
 
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw FriendSyncError.networkFailed("백업 다운로드 실패")
+            throw FriendSyncError.networkFailed(L("백업 다운로드 실패", "Failed to download backup"))
         }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let files = obj["files"] as? [String: Any],

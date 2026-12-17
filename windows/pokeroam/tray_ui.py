@@ -30,14 +30,15 @@ from PySide6.QtWidgets import (
 
 from .catalog import (
     ALL_EVO_ITEMS,
-    EVO_CATEGORY_TITLE_KO,
     EVO_ITEM_BY_ID,
     GENDER_SYMBOL,
     EvoShopItemDef,
     PokemonCatalog,
     PokemonSpecialForm,
     PokemonSpecies,
+    evo_category_title,
 )
+from .l10n import L
 from .friend_sync import FriendEntry
 from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
@@ -377,28 +378,28 @@ class DashboardWindow(QWidget):
         hdr.addLayout(title_box)
         hdr.addStretch()
 
-        coin_box = QFrame()
-        coin_box.setToolTip("모으령의 코인 (토큰 1M당 +0.35코인)")
-        coin_box.setStyleSheet(
+        self._coin_box = QFrame()
+        self._coin_box.setToolTip(L("모으령의 코인 (토큰 1M당 +0.35코인)", "Gimmighoul Coins (+0.35 per 1M tokens)"))
+        self._coin_box.setStyleSheet(
             "background: rgba(245,158,11,0.18); border-radius: 10px;"
         )
-        cbl = QHBoxLayout(coin_box)
+        cbl = QHBoxLayout(self._coin_box)
         cbl.setContentsMargins(7, 3, 8, 3)
         cbl.setSpacing(4)
         cbl.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=14))
         self._coin_lbl = QLabel("0")
         self._coin_lbl.setStyleSheet("color: #F59E0B; font-weight: bold; font-size: 11px; background: transparent;")
         cbl.addWidget(self._coin_lbl)
-        hdr.addWidget(coin_box)
+        hdr.addWidget(self._coin_box)
 
-        refresh_btn = QPushButton("↻")
-        refresh_btn.setToolTip("토큰 로그 지금 새로고침")
-        refresh_btn.setFixedWidth(30)
-        refresh_btn.clicked.connect(self.on_refresh_tokens)
-        hdr.addWidget(refresh_btn)
+        self._refresh_btn = QPushButton("↻")
+        self._refresh_btn.setToolTip(L("토큰 로그 지금 새로고침", "Refresh token logs now"))
+        self._refresh_btn.setFixedWidth(30)
+        self._refresh_btn.clicked.connect(self.on_refresh_tokens)
+        hdr.addWidget(self._refresh_btn)
 
-        self._boss_btn = QPushButton("보스 키")
-        self._boss_btn.setToolTip("화면 공유용 전체 숨기기/보이기 (Ctrl+Alt+Shift+P)")
+        self._boss_btn = QPushButton(L("보스 키", "Boss Key"))
+        self._boss_btn.setToolTip(L("화면 공유용 전체 숨기기/보이기 (Ctrl+Alt+Shift+P)", "Hide/show all desktop Pokémon (Ctrl+Alt+Shift+P)"))
         self._boss_btn.clicked.connect(self.store.toggle_boss_key)
         hdr.addWidget(self._boss_btn)
         root.addLayout(hdr)
@@ -411,12 +412,12 @@ class DashboardWindow(QWidget):
         self._friends_tab = QWidget()
         self._dex_tab = QWidget()
         self._settings_tab = QWidget()
-        self._tabs.addTab(self._home_tab, "홈")
-        self._tabs.addTab(self._box_tab, "보유")
-        self._tabs.addTab(self._shop_tab, "상점")
-        self._tabs.addTab(self._friends_tab, "친구")
-        self._tabs.addTab(self._dex_tab, "도감")
-        self._tabs.addTab(self._settings_tab, "설정")
+        self._tabs.addTab(self._home_tab, L("홈", "Home"))
+        self._tabs.addTab(self._box_tab, L("보유", "Party"))
+        self._tabs.addTab(self._shop_tab, L("상점", "Shop"))
+        self._tabs.addTab(self._friends_tab, L("친구", "Friends"))
+        self._tabs.addTab(self._dex_tab, L("도감", "Dex"))
+        self._tabs.addTab(self._settings_tab, L("설정", "Config"))
         self._tabs.currentChanged.connect(lambda _idx: self.refresh_ui())
         root.addWidget(self._tabs)
 
@@ -485,57 +486,60 @@ class DashboardWindow(QWidget):
         sl = QVBoxLayout(share_card)
         sl.setSpacing(6)
         hdr = QHBoxLayout()
-        hdr.addWidget(QLabel("<b>🤝 내 파티 공유 (macOS ↔ Windows)</b>"))
+        self._share_hdr_lbl = QLabel(L("<b>🤝 내 파티 공유 (macOS ↔ Windows)</b>", "<b>🤝 Share My Party (macOS ↔ Windows)</b>"))
+        hdr.addWidget(self._share_hdr_lbl)
         hdr.addStretch()
-        tok_btn = QPushButton("토큰 발급")
-        tok_btn.setStyleSheet("font-size: 10px; padding: 2px 7px;")
-        tok_btn.clicked.connect(
+        self._tok_btn = QPushButton(L("토큰 발급", "Create Token"))
+        self._tok_btn.setStyleSheet("font-size: 10px; padding: 2px 7px;")
+        self._tok_btn.clicked.connect(
             lambda: webbrowser.open("https://github.com/settings/tokens/new?scopes=gist&description=PokeRoam")
         )
-        hdr.addWidget(tok_btn)
+        hdr.addWidget(self._tok_btn)
         sl.addLayout(hdr)
 
         r_nick = QHBoxLayout()
-        r_nick.addWidget(QLabel("닉네임"))
+        self._nick_lbl = QLabel(L("닉네임", "Name"))
+        r_nick.addWidget(self._nick_lbl)
         self._friend_nick_edit = QLineEdit(self.store.friend_share.nickname)
-        self._friend_nick_edit.setPlaceholderText("트레이너")
+        self._friend_nick_edit.setPlaceholderText(L("트레이너", "Trainer"))
         r_nick.addWidget(self._friend_nick_edit, 1)
         sl.addLayout(r_nick)
 
         r_tok = QHBoxLayout()
-        r_tok.addWidget(QLabel("토큰  "))
+        self._tok_lbl = QLabel(L("토큰  ", "Token "))
+        r_tok.addWidget(self._tok_lbl)
         self._friend_token_edit = QLineEdit(self.store.friend_sync.load_token())
         self._friend_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self._friend_token_edit.setPlaceholderText("GitHub PAT (gist 권한만 필요)")
+        self._friend_token_edit.setPlaceholderText(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"))
         r_tok.addWidget(self._friend_token_edit, 1)
         self._tok_eye_btn = QPushButton("👁")
         self._tok_eye_btn.setFixedWidth(28)
-        self._tok_eye_btn.setToolTip("토큰 표시/숨기기")
+        self._tok_eye_btn.setToolTip(L("토큰 표시/숨기기", "Show/Hide token"))
         self._tok_eye_btn.clicked.connect(self._toggle_token_visibility)
         r_tok.addWidget(self._tok_eye_btn)
-        paste_tok_btn = QPushButton("붙여넣기")
-        paste_tok_btn.setStyleSheet("font-size: 10px; padding: 3px 6px;")
-        paste_tok_btn.clicked.connect(self._paste_token_from_clipboard)
-        r_tok.addWidget(paste_tok_btn)
+        self._paste_tok_btn = QPushButton(L("붙여넣기", "Paste"))
+        self._paste_tok_btn.setStyleSheet("font-size: 10px; padding: 3px 6px;")
+        self._paste_tok_btn.clicked.connect(self._paste_token_from_clipboard)
+        r_tok.addWidget(self._paste_tok_btn)
         sl.addLayout(r_tok)
 
-        self._chk_auto_pub = QCheckBox("부화·진화 시 비공개 Gist 자동 갱신")
+        self._chk_auto_pub = QCheckBox(L("부화·진화 시 비공개 Gist 자동 갱신", "Auto-sync Secret Gist on hatch / evolution"))
         self._chk_auto_pub.setChecked(self.store.friend_share.auto_publish)
         self._chk_auto_pub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         sl.addWidget(self._chk_auto_pub)
 
-        self._chk_share_tokens = QCheckBox("오늘·누적 토큰 사용량도 친구에게 공유")
+        self._chk_share_tokens = QCheckBox(L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"))
         self._chk_share_tokens.setChecked(self.store.friend_share.share_tokens)
         self._chk_share_tokens.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         sl.addWidget(self._chk_share_tokens)
 
         btn_row = QHBoxLayout()
-        self._pub_btn = QPushButton("내 파티 공유 / 갱신")
+        self._pub_btn = QPushButton(L("내 파티 공유 / 갱신", "Share / Sync Party"))
         self._pub_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
         self._pub_btn.clicked.connect(self._on_publish_profile)
         btn_row.addWidget(self._pub_btn)
 
-        self._copy_url_btn = QPushButton("공유 주소 복사")
+        self._copy_url_btn = QPushButton(L("공유 주소 복사", "Copy Share URL"))
         self._copy_url_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
         self._copy_url_btn.clicked.connect(self._on_copy_share_url)
         btn_row.addWidget(self._copy_url_btn)
@@ -552,17 +556,17 @@ class DashboardWindow(QWidget):
         add_row = QHBoxLayout()
         add_row.setSpacing(6)
         self._friend_src_edit = QLineEdit()
-        self._friend_src_edit.setPlaceholderText("친구 Gist 주소 또는 ID 붙여넣기 (토큰 불필요)")
+        self._friend_src_edit.setPlaceholderText(L("친구 Gist 주소 또는 ID 붙여넣기 (토큰 불필요)", "Paste friend's Gist URL or ID (no token needed)"))
         add_row.addWidget(self._friend_src_edit, 1)
-        add_btn = QPushButton("추가")
-        add_btn.setStyleSheet("background-color: #4C9AFF; font-weight: bold;")
-        add_btn.clicked.connect(self._on_add_friend)
-        add_row.addWidget(add_btn)
-        ref_btn = QPushButton("↻")
-        ref_btn.setFixedWidth(30)
-        ref_btn.setToolTip("친구 파티 전체 새로고침")
-        ref_btn.clicked.connect(self.store.refresh_all_friends)
-        add_row.addWidget(ref_btn)
+        self._add_friend_btn = QPushButton(L("추가", "Add"))
+        self._add_friend_btn.setStyleSheet("background-color: #4C9AFF; font-weight: bold;")
+        self._add_friend_btn.clicked.connect(self._on_add_friend)
+        add_row.addWidget(self._add_friend_btn)
+        self._ref_friends_btn = QPushButton("↻")
+        self._ref_friends_btn.setFixedWidth(30)
+        self._ref_friends_btn.setToolTip(L("친구 파티 전체 새로고침", "Refresh all friends"))
+        self._ref_friends_btn.clicked.connect(self.store.refresh_all_friends)
+        add_row.addWidget(self._ref_friends_btn)
         lay.addLayout(add_row)
 
         scroll = QScrollArea()
@@ -581,16 +585,16 @@ class DashboardWindow(QWidget):
         lay.setSpacing(6)
 
         self._dex_search = QLineEdit()
-        self._dex_search.setPlaceholderText("이름 또는 번호 검색 (예: 피카츄, 0025)")
+        self._dex_search.setPlaceholderText(L("이름 또는 번호 검색 (예: 피카츄, 0025)", "Search name or # (e.g. Pikachu, 0025)"))
         self._dex_search.textChanged.connect(self._on_dex_search_changed)
         lay.addWidget(self._dex_search)
 
         gen_row = QHBoxLayout()
         gen_row.setSpacing(4)
         self._gen_combo = QComboBox()
-        self._gen_combo.addItem("전체 세대 (1~9세대)", 0)
+        self._gen_combo.addItem(L("전체 세대 (1~9세대)", "All Gens (1–9)"), 0)
         for g in range(1, 10):
-            self._gen_combo.addItem(f"{g}세대", g)
+            self._gen_combo.addItem(L(f"{g}세대", f"Gen {g}"), g)
         self._gen_combo.currentIndexChanged.connect(self._on_gen_changed)
         gen_row.addWidget(self._gen_combo)
         self._dex_stat_lbl = QLabel("")
@@ -619,9 +623,25 @@ class DashboardWindow(QWidget):
         cl = QVBoxLayout(card)
         cl.setSpacing(8)
 
+        # Language selector
+        r0 = QHBoxLayout()
+        self._lang_lbl = QLabel(L("언어 / Language", "Language / 언어"))
+        self._lang_combo = QComboBox()
+        for val, text in [
+            ("system", L("자동 (OS)", "Auto (OS)")),
+            ("ko", "한국어"),
+            ("en", "English"),
+        ]:
+            self._lang_combo.addItem(text, val)
+        self._lang_combo.currentIndexChanged.connect(self._on_lang_changed)
+        r0.addWidget(self._lang_lbl)
+        r0.addStretch()
+        r0.addWidget(self._lang_combo)
+        cl.addLayout(r0)
+
         # Sprite scale
         r1 = QHBoxLayout()
-        self._scale_lbl = QLabel("도트 크기: 2.0x")
+        self._scale_lbl = QLabel(L("도트 크기: 2.0x", "Sprite Scale: 2.0x"))
         self._scale_slider = QSlider(Qt.Orientation.Horizontal)
         self._scale_slider.setRange(6, 12)  # * 0.25 -> 1.5..3.0
         self._scale_slider.valueChanged.connect(self._on_scale_changed)
@@ -631,7 +651,7 @@ class DashboardWindow(QWidget):
 
         # Walk speed
         r2 = QHBoxLayout()
-        self._speed_lbl = QLabel("이동 속도: 1.0x")
+        self._speed_lbl = QLabel(L("이동 속도: 1.0x", "Walk Speed: 1.0x"))
         self._speed_slider = QSlider(Qt.Orientation.Horizontal)
         self._speed_slider.setRange(2, 8)  # * 0.25 -> 0.5..2.0
         self._speed_slider.valueChanged.connect(self._on_speed_changed)
@@ -641,7 +661,8 @@ class DashboardWindow(QWidget):
 
         # Max roaming
         r3 = QHBoxLayout()
-        r3.addWidget(QLabel("바탕화면 최대 마릿수"))
+        self._max_lbl = QLabel(L("바탕화면 최대 마릿수", "Max Roaming Pokémon"))
+        r3.addWidget(self._max_lbl)
         self._max_spin = QSpinBox()
         self._max_spin.setRange(1, 30)
         self._max_spin.valueChanged.connect(self._on_max_changed)
@@ -651,13 +672,14 @@ class DashboardWindow(QWidget):
 
         # Pace multiplier
         r4 = QHBoxLayout()
-        r4.addWidget(QLabel("성장 페이스"))
+        self._pace_lbl = QLabel(L("성장 페이스", "Growth Pacing"))
+        r4.addWidget(self._pace_lbl)
         self._pace_combo = QComboBox()
         for val, text in [
-            (0.5, "0.5x (초장기전)"),
-            (1.0, "1.0x (묵직함 · 기본)"),
-            (1.5, "1.5x (적당함)"),
-            (2.5, "2.5x (쾌속)"),
+            (0.5, L("0.5x (초장기전)", "0.5x (Slow)")),
+            (1.0, L("1.0x (묵직함 · 기본)", "1.0x (Default)")),
+            (1.5, L("1.5x (적당함)", "1.5x (Moderate)")),
+            (2.5, L("2.5x (쾌속)", "2.5x (Fast)")),
         ]:
             self._pace_combo.addItem(text, val)
         self._pace_combo.currentIndexChanged.connect(self._on_pace_changed)
@@ -665,19 +687,19 @@ class DashboardWindow(QWidget):
         r4.addWidget(self._pace_combo)
         cl.addLayout(r4)
 
-        self._chk_mouse = QCheckBox("마우스 근처에 오면 반응 (♥ + 깡총)")
+        self._chk_mouse = QCheckBox(L("마우스 근처에 오면 반응 (♥ + 깡총)", "React to cursor nearby (♥ + Hop)"))
         self._chk_mouse.toggled.connect(lambda v: self._set_setting("mouse_reaction_enabled", v))
         cl.addWidget(self._chk_mouse)
 
-        self._chk_hover = QCheckBox("마우스 올리면 이름·레벨 표시")
+        self._chk_hover = QCheckBox(L("마우스 올리면 이름·레벨 표시", "Show name & level on hover"))
         self._chk_hover.toggled.connect(lambda v: self._set_setting("show_name_labels_on_hover", v))
         cl.addWidget(self._chk_hover)
 
-        self._chk_multi = QCheckBox("멀티 모니터 전체 돌아다니기")
+        self._chk_multi = QCheckBox(L("멀티 모니터 전체 돌아다니기", "Roam across all monitors"))
         self._chk_multi.toggled.connect(lambda v: self._set_setting("show_across_all_screens", v))
         cl.addWidget(self._chk_multi)
 
-        self._chk_top = QCheckBox("항상 앱 창 위에 표시 (기본: 바탕화면만)")
+        self._chk_top = QCheckBox(L("항상 앱 창 위에 표시 (기본: 바탕화면만)", "Always on top of windows (default: desktop only)"))
         self._chk_top.toggled.connect(lambda v: self._set_setting("always_on_top", v))
         cl.addWidget(self._chk_top)
 
@@ -688,22 +710,25 @@ class DashboardWindow(QWidget):
         cloud_card.setObjectName("card")
         ccl = QVBoxLayout(cloud_card)
         ccl.setSpacing(6)
-        ccl.addWidget(QLabel("<b>☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)</b>"))
-        cdesc = QLabel(
+        self._cloud_hdr_lbl = QLabel(L("<b>☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)</b>", "<b>☁️ Cloud Save Sync (macOS ↔ Windows)</b>"))
+        ccl.addWidget(self._cloud_hdr_lbl)
+        self._cloud_desc_lbl = QLabel(L(
             "전용 비공개 Gist(pokeroam_save.json)에 포켓몬·도감·코인·알 진행도를 백업합니다. "
-            "다른 PC에서 같은 GitHub 토큰으로 불러오면 로컬 토큰 기준선과 화면 설정은 유지한 채 이어할 수 있어요."
-        )
-        cdesc.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-        cdesc.setWordWrap(True)
-        ccl.addWidget(cdesc)
+            "다른 PC에서 같은 GitHub 토큰으로 불러오면 로컬 토큰 기준선과 화면 설정은 유지한 채 이어할 수 있어요.",
+            "Backs up Pokémon, Pokédex, coins, and egg progress to a separate private Gist (pokeroam_save.json). "
+            "Pull on another PC with the same GitHub token to continue seamlessly.",
+        ))
+        self._cloud_desc_lbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        self._cloud_desc_lbl.setWordWrap(True)
+        ccl.addWidget(self._cloud_desc_lbl)
 
         crow = QHBoxLayout()
-        self._cloud_push_btn = QPushButton("☁️ 클라우드에 백업")
+        self._cloud_push_btn = QPushButton(L("☁️ 클라우드에 백업", "☁️ Push Backup"))
         self._cloud_push_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
         self._cloud_push_btn.clicked.connect(self.store.push_cloud_save)
         crow.addWidget(self._cloud_push_btn)
 
-        self._cloud_pull_btn = QPushButton("⬇️ 클라우드에서 불러오기")
+        self._cloud_pull_btn = QPushButton(L("⬇️ 클라우드에서 불러오기", "⬇️ Pull Backup"))
         self._cloud_pull_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
         self._cloud_pull_btn.clicked.connect(self.store.pull_cloud_save)
         crow.addWidget(self._cloud_pull_btn)
@@ -716,45 +741,52 @@ class DashboardWindow(QWidget):
         ccl.addWidget(self._cloud_status_lbl)
         lay.addWidget(cloud_card)
 
-        info = QLabel(
+        self._info_lbl = QLabel(L(
             "• 보스 키 (전체 숨기기/보이기): Ctrl + Alt + Shift + P\n"
             "• 모든 토큰 통계는 로컬 파일만 읽기 전용으로 확인합니다.\n"
-            "• 저장 경로: %LOCALAPPDATA%\\PokeRoam\\state.json"
-        )
-        info.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 6px;")
-        info.setWordWrap(True)
-        lay.addWidget(info)
+            "• 저장 경로: %LOCALAPPDATA%\\PokeRoam\\state.json",
+            "• Boss Key (hide/show all): Ctrl + Alt + Shift + P\n"
+            "• Token stats are scanned read-only from local logs.\n"
+            "• Save path: %LOCALAPPDATA%\\PokeRoam\\state.json",
+        ))
+        self._info_lbl.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 6px;")
+        self._info_lbl.setWordWrap(True)
+        lay.addWidget(self._info_lbl)
 
         lay.addStretch()
-        quit_btn = QPushButton("PokeRoam 종료")
-        quit_btn.setStyleSheet("background-color: #C93B3B; font-weight: bold; padding: 7px;")
-        quit_btn.clicked.connect(self.on_quit)
-        lay.addWidget(quit_btn)
+        self._quit_btn = QPushButton(L("PokeRoam 종료", "Quit PokeRoam"))
+        self._quit_btn.setStyleSheet("background-color: #C93B3B; font-weight: bold; padding: 7px;")
+        self._quit_btn.clicked.connect(self.on_quit)
+        lay.addWidget(self._quit_btn)
 
     # MARK: - Refresh Logic
 
     def refresh_ui(self) -> None:
         cat = PokemonCatalog.shared()
         self._coin_lbl.setText(f"{self.store.coins}")
-        self._sub_lbl.setText(
+        self._sub_lbl.setText(L(
             f"도감 {len(self.store.discovered_species_ids)} / {len(cat.all_species)} · "
-            f"바탕화면 {len(self.store.roaming_pokemon) + len(self.store.visiting_guests)}마리"
-        )
+            f"바탕화면 {len(self.store.roaming_pokemon) + len(self.store.visiting_guests)}마리",
+            f"Dex {len(self.store.discovered_species_ids)} / {len(cat.all_species)} · "
+            f"Roaming {len(self.store.roaming_pokemon) + len(self.store.visiting_guests)}",
+        ))
         upd = self.store.available_update
         if upd is not None:
             self._update_btn.setText(f"⬆️ v{upd.version} pull")
-            self._update_btn.setToolTip(
+            self._update_btn.setToolTip(L(
                 f"새 업데이트 있음 (현재 v{self.store.local_app_version} → v{upd.version})\n"
-                f"{upd.notes}\n클릭해서 GitHub 열기 (git pull 후 재실행)"
-            )
+                f"{upd.notes}\n클릭해서 GitHub 열기 (git pull 후 재실행)",
+                f"Update available (v{self.store.local_app_version} → v{upd.version})\n"
+                f"{upd.notes}\nClick to open GitHub",
+            ))
             self._update_btn.setVisible(True)
         else:
             self._update_btn.setVisible(False)
         if self.store.settings.is_hidden_by_boss_key:
-            self._boss_btn.setText("🙈 숨김 중")
+            self._boss_btn.setText(L("🙈 숨김 중", "🙈 Hidden"))
             self._boss_btn.setStyleSheet("background-color: #B45309; color: white; font-weight: bold;")
         else:
-            self._boss_btn.setText("보스 키")
+            self._boss_btn.setText(L("보스 키", "Boss Key"))
             self._boss_btn.setStyleSheet("")
 
         idx = self._tabs.currentIndex()
@@ -793,7 +825,7 @@ class DashboardWindow(QWidget):
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(ItemIconLabel("pokemon-egg", self.sprites, size=17))
-        top.addWidget(QLabel("부화 중인 알"))
+        top.addWidget(QLabel(L("부화 중인 알", "Incubating Egg")))
         top.addStretch()
         p_lbl = QLabel(f"{pct}%")
         p_lbl.setStyleSheet("color: #4C9AFF; font-weight: bold;")
@@ -809,7 +841,7 @@ class DashboardWindow(QWidget):
         bot = QHBoxLayout()
         l1 = QLabel(f"{format_ep(egg.current_ep)} / {format_ep(egg.target_ep)} EP")
         l1.setStyleSheet("font-size: 11px; color: #9AA4B2;")
-        l2 = QLabel(f"시간 {100 - tok_pct}% · 토큰 가속 {tok_pct}%")
+        l2 = QLabel(L(f"시간 {100 - tok_pct}% · 토큰 가속 {tok_pct}%", f"Time {100 - tok_pct}% · Token Boost {tok_pct}%"))
         l2.setStyleSheet("font-size: 11px; color: #9AA4B2;")
         bot.addWidget(l1)
         bot.addStretch()
@@ -822,7 +854,7 @@ class DashboardWindow(QWidget):
         tok_card.setObjectName("card")
         tl = QVBoxLayout(tok_card)
         th = QHBoxLayout()
-        th.addWidget(QLabel("⚡ 오늘의 토큰 가속"))
+        th.addWidget(QLabel(L("⚡ 오늘의 토큰 가속", "⚡ Today's Token Boost")))
         th.addStretch()
         tt = QLabel(format_tokens(self.store.today_total_tokens))
         tt.setStyleSheet("font-weight: bold;")
@@ -856,13 +888,18 @@ class DashboardWindow(QWidget):
         pl = QVBoxLayout(party_card)
         pl.setSpacing(6)
         pl.addWidget(
-            QLabel(
+            QLabel(L(
                 f"🐾 바탕화면 활동 중 ({len(party)}/{self.store.settings.max_roaming_count})  "
-                "<span style='color:#9AA4B2;font-size:10px;'>· 도트 클릭 시 대표</span>"
-            )
+                "<span style='color:#9AA4B2;font-size:10px;'>· 도트 클릭 시 대표</span>",
+                f"🐾 Roaming ({len(party)}/{self.store.settings.max_roaming_count})  "
+                "<span style='color:#9AA4B2;font-size:10px;'>· Click sprite for Lead</span>",
+            ))
         )
         if not party:
-            empty = QLabel("현재 바탕화면에 나와 있는 포켓몬이 없어요. 보유 탭에서 꺼내줄 수 있습니다.")
+            empty = QLabel(L(
+                "현재 바탕화면에 나와 있는 포켓몬이 없어요. 보유 탭에서 꺼내줄 수 있습니다.",
+                "No Pokémon roaming right now. Send them out from the Party tab.",
+            ))
             empty.setStyleSheet("font-size: 11px; color: #9AA4B2;")
             empty.setWordWrap(True)
             pl.addWidget(empty)
@@ -874,7 +911,10 @@ class DashboardWindow(QWidget):
 
         guests = self.store.visiting_guests
         if guests:
-            gh = QLabel(f"🤝 놀러온 친구 포켓몬 ({len(guests)}/{self.store.max_visiting_guests})")
+            gh = QLabel(L(
+                f"🤝 놀러온 친구 포켓몬 ({len(guests)}/{self.store.max_visiting_guests})",
+                f"🤝 Visiting Friends ({len(guests)}/{self.store.max_visiting_guests})",
+            ))
             gh.setStyleSheet("font-size: 11px; color: #5EEAD4; font-weight: bold; padding-top: 4px;")
             pl.addWidget(gh)
             for guest in guests:
@@ -889,7 +929,7 @@ class DashboardWindow(QWidget):
             ev_card.setObjectName("card")
             evl = QVBoxLayout(ev_card)
             evl.setSpacing(4)
-            evl.addWidget(QLabel("📜 최근 소식"))
+            evl.addWidget(QLabel(L("📜 최근 소식", "📜 Recent Activity")))
             for ev in self.store.recent_events[:4]:
                 ts = datetime.datetime.fromtimestamp(ev.timestamp).strftime("%H:%M")
                 row = QHBoxLayout()
@@ -907,9 +947,10 @@ class DashboardWindow(QWidget):
 
     def _render_box(self) -> None:
         self._clear_layout(self._box_layout)
-        hdr = QLabel(
-            f"보유 포켓몬 {len(self.store.owned)}마리 · 활동 중 {len(self.store.roaming_pokemon)}/{self.store.settings.max_roaming_count}"
-        )
+        hdr = QLabel(L(
+            f"보유 포켓몬 {len(self.store.owned)}마리 · 활동 중 {len(self.store.roaming_pokemon)}/{self.store.settings.max_roaming_count}",
+            f"Owned: {len(self.store.owned)} · Roaming {len(self.store.roaming_pokemon)}/{self.store.settings.max_roaming_count}",
+        ))
         hdr.setStyleSheet("font-size: 11px; color: #9AA4B2;")
         self._box_layout.addWidget(hdr)
 
@@ -937,9 +978,9 @@ class DashboardWindow(QWidget):
             sp, pet.is_shiny, self.sprites, size=44, special_form=active_form, animated=True
         )
         thumb.setToolTip(
-            "현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)"
+            L("현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)", "Current Lead Pokémon (top of party & friend visits)")
             if is_lead
-            else "클릭해서 대표 포켓몬으로 지정"
+            else L("클릭해서 대표 포켓몬으로 지정", "Click to set as Lead Pokémon")
         )
         if not is_lead:
             thumb.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -951,8 +992,9 @@ class DashboardWindow(QWidget):
         top = QHBoxLayout()
         shiny = " ✨" if pet.is_shiny else ""
         f_icon = ("💎 " if active_form.kind == "mega" else "🌋 ") if active_form else ""
+        lead_txt = L("👑 대표", "👑 Lead")
         lead_html = (
-            " <span style='background:rgba(245,158,11,0.22);color:#F59E0B;font-size:9px;font-weight:bold;padding:1px 4px;border-radius:4px;'>👑 대표</span>"
+            f" <span style='background:rgba(245,158,11,0.22);color:#F59E0B;font-size:9px;font-weight:bold;padding:1px 4px;border-radius:4px;'>{lead_txt}</span>"
             if is_lead
             else ""
         )
@@ -962,10 +1004,10 @@ class DashboardWindow(QWidget):
         elif pet.gender == "female":
             g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
         name_lbl = QLabel(
-            f"<b>{f_icon}{pet.display_name_ko}</b>{lead_html}{g_html}{shiny}  <span style='color:#9AA4B2;'>Lv.{pet.level}</span>"
+            f"<b>{f_icon}{pet.display_name}</b>{lead_html}{g_html}{shiny}  <span style='color:#9AA4B2;'>Lv.{pet.level}</span>"
         )
         name_lbl.setStyleSheet("font-size: 12px;")
-        rarity_lbl = QLabel(sp.rarity_label_ko)
+        rarity_lbl = QLabel(sp.rarity_label)
         rarity_lbl.setStyleSheet(
             f"font-size: 10px; padding: 1px 6px; border-radius: 6px; background: rgba(255,255,255,0.08); color: {sp.rarity_color_hex};"
         )
@@ -994,7 +1036,7 @@ class DashboardWindow(QWidget):
                 "QProgressBar { background-color: #1A1D24; border-radius: 4px; height: 8px; }"
                 f"QProgressBar::chunk {{ background-color: {chunk_color}; border-radius: 4px; }}"
             )
-            txt = "진화 잠금" if pet.is_holding_everstone else label
+            txt = L("진화 잠금", "Evo Locked") if pet.is_holding_everstone else label
         else:
             lvl_prog = pet.level_progress
             bar.setValue(int(lvl_prog * 1000))
@@ -1013,7 +1055,7 @@ class DashboardWindow(QWidget):
         mid.addLayout(prog_row)
         hl.addLayout(mid, 1)
 
-        btn = QPushButton("쉬기" if pet.is_roaming else "출동")
+        btn = QPushButton(L("쉬기", "Rest") if pet.is_roaming else L("출동", "Roam"))
         btn.setFixedWidth(48)
         if not pet.is_roaming:
             btn.setStyleSheet("background-color: #2E64B5; font-weight: bold;")
@@ -1067,8 +1109,11 @@ class DashboardWindow(QWidget):
                 if target_sp is None:
                     continue
                 qty = self.store.inventory.count(evo.item_id)
-                evbtn = QPushButton(f"{item_def.name_ko} → {target_sp.name_ko}")
-                evbtn.setToolTip(f"클릭해서 {target_sp.name_ko}(으)로 진화 (보유 {qty}개)")
+                evbtn = QPushButton(f"{item_def.display_name} → {target_sp.display_name}")
+                evbtn.setToolTip(L(
+                    f"클릭해서 {target_sp.name_ko}(으)로 진화 (보유 {qty}개)",
+                    f"Click to evolve into {target_sp.name_en} (Owned: {qty})",
+                ))
                 evbtn.setStyleSheet(
                     "font-size: 10px; padding: 3px 7px; background: rgba(20,184,166,0.25); color: #5EEAD4;"
                 )
@@ -1076,7 +1121,7 @@ class DashboardWindow(QWidget):
                 act_row.addWidget(evbtn)
 
             if pet.is_holding_everstone or can_equip_everstone:
-                ebtn = QPushButton("진화 잠금 해제" if pet.is_holding_everstone else "변함없는돌 장착")
+                ebtn = QPushButton(L("진화 잠금 해제", "Remove Everstone") if pet.is_holding_everstone else L("변함없는돌 장착", "Give Everstone"))
                 ebtn.setStyleSheet(
                     "font-size: 10px; padding: 3px 7px; background: rgba(245,158,11,0.24); color: #F59E0B;"
                     if pet.is_holding_everstone
@@ -1086,7 +1131,7 @@ class DashboardWindow(QWidget):
                 act_row.addWidget(ebtn)
 
             if self.store.inventory.rare_candies > 0 and not pet.is_mastered:
-                cbtn = QPushButton("🍬 사탕 +5Lv")
+                cbtn = QPushButton(L("🍬 사탕 +5Lv", "🍬 Candy +5Lv"))
                 cbtn.setStyleSheet(
                     "font-size: 10px; padding: 3px 7px; background: rgba(76,154,255,0.22); color: #7CC0FF;"
                 )
@@ -1094,7 +1139,7 @@ class DashboardWindow(QWidget):
                 act_row.addWidget(cbtn)
 
             if can_evolve_gimmighoul:
-                gbtn = QPushButton("🪙999 타부자고 진화")
+                gbtn = QPushButton(L("🪙999 타부자고 진화", "🪙999 → Gholdengo"))
                 gbtn.setStyleSheet(
                     "font-size: 10px; padding: 3px 7px; background: rgba(245,158,11,0.24); color: #F59E0B;"
                 )
@@ -1102,7 +1147,7 @@ class DashboardWindow(QWidget):
                 act_row.addWidget(gbtn)
 
             if pet.unlocked_form_ids and pet.active_form_id is not None:
-                nbtn = QPushButton("일반 폼")
+                nbtn = QPushButton(L("일반 폼", "Base Form"))
                 nbtn.setStyleSheet("font-size: 10px; padding: 3px 7px;")
                 nbtn.clicked.connect(lambda: self.store.set_active_form(pid, None))
                 act_row.addWidget(nbtn)
@@ -1111,10 +1156,11 @@ class DashboardWindow(QWidget):
                 unlocked = form.form_id in pet.unlocked_form_ids
                 is_active = pet.active_form_id == form.form_id
                 icon = "💎" if form.kind == "mega" else "🌋"
+                flbl = form.display_name(sp)
                 label = (
-                    (f"{icon} {form.name_ko} 적용중" if is_active else f"{icon} {form.name_ko}")
+                    (L(f"{icon} {flbl} 적용중", f"{icon} {flbl} Active") if is_active else f"{icon} {flbl}")
                     if unlocked
-                    else f"{icon} {form.name_ko} 해금"
+                    else L(f"{icon} {flbl} 해금", f"{icon} Unlock {flbl}")
                 )
                 fbtn = QPushButton(label)
                 if form.kind == "mega":
@@ -1155,20 +1201,20 @@ class DashboardWindow(QWidget):
         elif guest.pet.gender == "female":
             g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
         shiny = " ✨" if guest.pet.is_shiny else ""
-        dname = sform.name_ko if sform else sp.name_ko
+        dname = sform.display_name(sp) if sform else sp.display_name
         nl = QLabel(
             f"<span style='color:#5EEAD4;font-size:10px;'>[{guest.friend_nickname}]</span> "
             f"<b>{dname}</b>{g_html}{shiny}"
         )
         nl.setStyleSheet("font-size: 12px; background: transparent;")
         mid.addWidget(nl)
-        sl = QLabel(f"Lv.{guest.pet.level} · <span style='color:{sp.rarity_color_hex};'>{sp.rarity_label_ko}</span>")
+        sl = QLabel(f"Lv.{guest.pet.level} · <span style='color:{sp.rarity_color_hex};'>{sp.rarity_label}</span>")
         sl.setStyleSheet("font-size: 10px; color: #9AA4B2; background: transparent;")
         mid.addWidget(sl)
         hl.addLayout(mid, 1)
 
         fid = guest.friend_id
-        btn = QPushButton("돌려보내기")
+        btn = QPushButton(L("돌려보내기", "Send Home"))
         btn.setStyleSheet("font-size: 10px; padding: 3px 8px; background: rgba(245,158,11,0.24); color: #F59E0B;")
         btn.clicked.connect(lambda _c=False, k=fid: self.store.toggle_friend_visiting(k))
         hl.addWidget(btn)
@@ -1184,16 +1230,17 @@ class DashboardWindow(QWidget):
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(ItemIconLabel("gimmighoul-coin", self.sprites, size=18))
-        top.addWidget(QLabel("<b>모으령의 코인</b>"))
+        top.addWidget(QLabel(L("<b>모으령의 코인</b>", "<b>Gimmighoul Coins</b>")))
         top.addStretch()
-        clbl = QLabel(f"{self.store.coins} 코인")
+        clbl = QLabel(L(f"{self.store.coins} 코인", f"{self.store.coins} Coins"))
         clbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #F59E0B;")
         top.addWidget(clbl)
         bl.addLayout(top)
 
-        sub = QLabel(
-            f"토큰 1M당 +0.35 · 시간당 +0.5 · 부화 +15(이로치 +60) · 진화 +25 · 누적 {self.store.total_coins_earned}코인"
-        )
+        sub = QLabel(L(
+            f"토큰 1M당 +0.35 · 시간당 +0.5 · 부화 +15(이로치 +60) · 진화 +25 · 누적 {self.store.total_coins_earned}코인",
+            f"+0.35 / 1M tokens · +0.5/hr · Hatch +15 (Shiny +60) · Evo +25 · Total {self.store.total_coins_earned}",
+        ))
         sub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         sub.setWordWrap(True)
         bl.addWidget(sub)
@@ -1201,10 +1248,10 @@ class DashboardWindow(QWidget):
         inv_row = QHBoxLayout()
         inv_row.setSpacing(8)
         for key, label, cnt in [
-            ("mega-stone", "메가스톤", self.store.inventory.mega_stones),
-            ("max-soup", "다이수프", self.store.inventory.max_soups),
-            ("rare-candy", "사탕", self.store.inventory.rare_candies),
-            ("everstone", "변함없는돌", self.store.inventory.everstones),
+            ("mega-stone", L("메가스톤", "Mega"), self.store.inventory.mega_stones),
+            ("max-soup", L("다이수프", "Soup"), self.store.inventory.max_soups),
+            ("rare-candy", L("사탕", "Candy"), self.store.inventory.rare_candies),
+            ("everstone", L("변함없는돌", "Everstone"), self.store.inventory.everstones),
         ]:
             pill = QFrame()
             pill.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 8px;")
@@ -1222,9 +1269,9 @@ class DashboardWindow(QWidget):
         if self.store.next_egg_shiny_boost or self.store.next_egg_rare_boost:
             boosts = []
             if self.store.next_egg_shiny_boost:
-                boosts.append("다음 알 이로치 16배 활성")
+                boosts.append(L("다음 알 이로치 16배 활성", "Next Egg: 16x Shiny Active"))
             if self.store.next_egg_rare_boost:
-                boosts.append("다음 알 레어+ 부스터 활성")
+                boosts.append(L("다음 알 레어+ 부스터 활성", "Next Egg: Rare+ Active"))
             b_lbl = QLabel("  ·  ".join(boosts))
             b_lbl.setStyleSheet("font-size: 10px; color: #F59E0B; font-weight: bold;")
             bl.addWidget(b_lbl)
@@ -1234,7 +1281,7 @@ class DashboardWindow(QWidget):
         # Sub-tab switcher: 일반 상점 vs 진화 상점
         sub_row = QHBoxLayout()
         sub_row.setSpacing(6)
-        for sub_key, sub_label in [("general", "일반 상점"), ("evolution", "진화 상점")]:
+        for sub_key, sub_label in [("general", L("일반 상점", "General")), ("evolution", L("진화 상점", "Evolution"))]:
             sbtn = QPushButton(sub_label)
             active = self._shop_sub_tab == sub_key
             sbtn.setStyleSheet(
@@ -1255,7 +1302,10 @@ class DashboardWindow(QWidget):
                     continue
                 self._shop_layout.addWidget(self._make_general_shop_row(item))
 
-            tip = QLabel("구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 사용할 수 있어요.")
+            tip = QLabel(L(
+                "구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 사용할 수 있어요.",
+                "Use purchased Rare Candies & Everstones under each Pokémon in the Home or Party tab.",
+            ))
             tip.setStyleSheet("font-size: 10px; color: #9AA4B2; padding: 2px;")
             tip.setWordWrap(True)
             self._shop_layout.addWidget(tip)
@@ -1297,21 +1347,22 @@ class DashboardWindow(QWidget):
 
         info = QVBoxLayout()
         info.setSpacing(2)
+        qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
         qty_html = (
-            f"  <span style='color:#5EEAD4;font-size:10px;'>보유 x{owned_cnt}</span>"
+            f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
             if owned_cnt > 0
             else ""
         )
-        nl = QLabel(f"<b>{item.name_ko}</b>{qty_html}")
+        nl = QLabel(f"<b>{item.display_name}</b>{qty_html}")
         nl.setStyleSheet("font-size: 12px;")
-        dl = QLabel(subtitle or item.desc_ko)
+        dl = QLabel(subtitle or item.display_desc)
         dl.setStyleSheet(f"font-size: 10px; color: {'#5EEAD4' if highlight else '#9AA4B2'};")
         dl.setWordWrap(True)
         info.addWidget(nl)
         info.addWidget(dl)
         hl.addLayout(info, 1)
 
-        bbtn = QPushButton("적용중" if already else f"{item.price} 코인")
+        bbtn = QPushButton(L("적용중", "Active") if already else L(f"{item.price} 코인", f"{item.price}"))
         bbtn.setEnabled(can_buy)
         bbtn.setFixedWidth(74)
         if can_buy:
@@ -1336,8 +1387,8 @@ class DashboardWindow(QWidget):
             has_locked = any(
                 f.kind == kind and f.form_id not in pet.unlocked_form_ids for f in sp.special_forms
             )
-            if has_locked and sp.name_ko not in names:
-                names.append(sp.name_ko)
+            if has_locked and sp.display_name not in names:
+                names.append(sp.display_name)
         return names
 
     def _owned_names_using_evo_item(self, item_id: str) -> List[str]:
@@ -1348,8 +1399,8 @@ class DashboardWindow(QWidget):
             if sp is None:
                 continue
             if any(e.item_id == item_id for e in sp.eligible_item_evolutions(pet.gender or "genderless")):
-                if sp.name_ko not in names:
-                    names.append(sp.name_ko)
+                if sp.display_name not in names:
+                    names.append(sp.display_name)
         return names
 
     def _make_evo_shop_row(
@@ -1377,21 +1428,22 @@ class DashboardWindow(QWidget):
 
         info = QVBoxLayout()
         info.setSpacing(2)
+        qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
         qty_html = (
-            f"  <span style='color:#5EEAD4;font-size:10px;'>보유 x{owned_cnt}</span>"
+            f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
             if owned_cnt > 0
             else ""
         )
-        nl = QLabel(f"<b>{item.name_ko}</b>{qty_html}")
+        nl = QLabel(f"<b>{item.display_name}</b>{qty_html}")
         nl.setStyleSheet("font-size: 12px;")
-        dl = QLabel(subtitle or item.desc_ko)
+        dl = QLabel(subtitle or item.display_desc)
         dl.setStyleSheet(f"font-size: 10px; color: {'#5EEAD4' if highlight else '#9AA4B2'};")
         dl.setWordWrap(True)
         info.addWidget(nl)
         info.addWidget(dl)
         hl.addLayout(info, 1)
 
-        bbtn = QPushButton(f"{item.price} 코인")
+        bbtn = QPushButton(L(f"{item.price} 코인", f"{item.price}"))
         bbtn.setEnabled(can_buy)
         bbtn.setFixedWidth(74)
         if can_buy:
@@ -1414,12 +1466,18 @@ class DashboardWindow(QWidget):
         rl = QVBoxLayout(rec_box)
         rl.setContentsMargins(10, 8, 10, 8)
         rl.setSpacing(6)
-        rh = QLabel(f"<b>⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템</b> ({total_rec}종)")
+        rh = QLabel(L(
+            f"<b>⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템</b> ({total_rec}종)",
+            f"<b>⭐ Usable on Your Pokémon Now</b> ({total_rec})",
+        ))
         rh.setStyleSheet("font-size: 11px; color: #5EEAD4; background: transparent;")
         rl.addWidget(rh)
 
         if total_rec == 0:
-            empty = QLabel("현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
+            empty = QLabel(L(
+                "현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.",
+                "None of your Pokémon need an evolution or special form item right now. You can stock up below.",
+            ))
             empty.setStyleSheet("font-size: 10px; color: #9AA4B2; background: transparent;")
             empty.setWordWrap(True)
             rl.addWidget(empty)
@@ -1427,28 +1485,32 @@ class DashboardWindow(QWidget):
             if mega_targets:
                 rl.addWidget(
                     self._make_general_shop_row(
-                        mega_item, subtitle=f"사용 가능: {', '.join(mega_targets)}", highlight=True
+                        mega_item,
+                        subtitle=L(f"사용 가능: {', '.join(mega_targets)}", f"Usable on: {', '.join(mega_targets)}"),
+                        highlight=True,
                     )
                 )
             if gmax_targets:
                 rl.addWidget(
                     self._make_general_shop_row(
-                        gmax_item, subtitle=f"사용 가능: {', '.join(gmax_targets)}", highlight=True
+                        gmax_item,
+                        subtitle=L(f"사용 가능: {', '.join(gmax_targets)}", f"Usable on: {', '.join(gmax_targets)}"),
+                        highlight=True,
                     )
                 )
             for item in recommended:
                 targets = ", ".join(self._owned_names_using_evo_item(item.item_id))
-                rl.addWidget(self._make_evo_shop_row(item, subtitle=f"사용 가능: {targets}", highlight=True))
+                rl.addWidget(self._make_evo_shop_row(item, subtitle=L(f"사용 가능: {targets}", f"Usable on: {targets}"), highlight=True))
         self._shop_layout.addWidget(rec_box)
 
-        shdr = QLabel("<b>특수 진화 (메가진화 · 거다이맥스)</b>")
+        shdr = QLabel(L("<b>특수 진화 (메가진화 · 거다이맥스)</b>", "<b>Special Forms (Mega · Gigantamax)</b>"))
         shdr.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 4px 2px 0px 2px;")
         self._shop_layout.addWidget(shdr)
         self._shop_layout.addWidget(self._make_general_shop_row(mega_item))
         self._shop_layout.addWidget(self._make_general_shop_row(gmax_item))
 
         for cat_key in ("stone", "trade", "special"):
-            hdr = QLabel(f"<b>{EVO_CATEGORY_TITLE_KO[cat_key]}</b>")
+            hdr = QLabel(f"<b>{evo_category_title(cat_key)}</b>")
             hdr.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 4px 2px 0px 2px;")
             self._shop_layout.addWidget(hdr)
             for item in ALL_EVO_ITEMS:
@@ -1486,7 +1548,7 @@ class DashboardWindow(QWidget):
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(url)
-        self.store.friend_status_message = "공유 주소를 클립보드에 복사했어요!"
+        self.store.friend_status_message = L("공유 주소를 클립보드에 복사했어요!", "Share URL copied to clipboard!")
         self._render_friends()
 
     def _on_add_friend(self) -> None:
@@ -1499,30 +1561,32 @@ class DashboardWindow(QWidget):
     def _render_friends(self) -> None:
         self._pub_btn.setEnabled(not self.store.is_publishing_profile)
         self._pub_btn.setText(
-            "업로드 중…"
+            L("업로드 중…", "Uploading…")
             if self.store.is_publishing_profile
-            else ("내 파티 공유 시작" if not self.store.friend_share.gist_id else "지금 갱신")
+            else (L("내 파티 공유 시작", "Start Sharing") if not self.store.friend_share.gist_id else L("지금 갱신", "Sync Now"))
         )
         self._copy_url_btn.setVisible(bool(self.store.friend_share.share_url))
         status_msg = self.store.friend_status_message or ""
         if not status_msg and self.store.friend_share.last_published_at:
             ts = datetime.datetime.fromtimestamp(self.store.friend_share.last_published_at).strftime("%H:%M")
-            status_msg = f"마지막 공유 {ts}"
+            status_msg = L(f"마지막 공유 {ts}", f"Last synced {ts}")
         self._friend_status_lbl.setText(status_msg)
         self._friend_status_lbl.setVisible(bool(status_msg))
 
         self._clear_layout(self._friends_layout)
-        hdr = QLabel(
-            f"친구 {len(self.store.friends)}명 · 바탕화면 놀러오기 {len(self.store.visiting_guests)}/{self.store.max_visiting_guests}"
-        )
+        hdr = QLabel(L(
+            f"친구 {len(self.store.friends)}명 · 바탕화면 놀러오기 {len(self.store.visiting_guests)}/{self.store.max_visiting_guests}",
+            f"Friends ({len(self.store.friends)}) · Visiting {len(self.store.visiting_guests)}/{self.store.max_visiting_guests}",
+        ))
         hdr.setStyleSheet("font-size: 11px; color: #9AA4B2;")
         self._friends_layout.addWidget(hdr)
 
         if not self.store.friends:
-            empty = QLabel(
+            empty = QLabel(L(
                 "친구의 공유 주소(Gist URL 또는 ID)를 추가하면 친구의 파티·도감을 구경하고 "
-                "대표 포켓몬을 내 바탕화면으로 초대할 수 있어요."
-            )
+                "대표 포켓몬을 내 바탕화면으로 초대할 수 있어요.",
+                "Add a friend's Gist URL or ID to view their party & invite their Lead Pokémon onto your desktop.",
+            ))
             empty.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 8px;")
             empty.setWordWrap(True)
             self._friends_layout.addWidget(empty)
@@ -1540,7 +1604,7 @@ class DashboardWindow(QWidget):
         vl.setSpacing(6)
 
         top = QHBoxLayout()
-        nick = prof.nickname if prof else "불러오는 중…"
+        nick = prof.nickname if prof else L("불러오는 중…", "Loading…")
         plat_html = ""
         if prof:
             plat_txt = "Windows" if prof.platform == "windows" else "macOS"
@@ -1550,7 +1614,7 @@ class DashboardWindow(QWidget):
 
         fid = friend.id
         if prof is not None:
-            vbtn = QPushButton("돌려보내기" if friend.is_visiting else "놀러오기")
+            vbtn = QPushButton(L("돌려보내기", "Send Home") if friend.is_visiting else L("놀러오기", "Invite"))
             vbtn.setEnabled(bool(prof.roaming))
             vbtn.setStyleSheet(
                 "font-size: 10px; padding: 3px 8px; background: rgba(245,158,11,0.24); color: #F59E0B; font-weight: bold;"
@@ -1576,15 +1640,18 @@ class DashboardWindow(QWidget):
         if prof is not None:
             ts = datetime.datetime.fromtimestamp(prof.updated_at).strftime("%H:%M") if prof.updated_at else ""
             stat = QLabel(
-                f"도감 {prof.discovered_count}종 · ✨ {prof.shiny_count}종 · 보유 {prof.total_owned}마리"
+                L(
+                    f"도감 {prof.discovered_count}종 · ✨ {prof.shiny_count}종 · 보유 {prof.total_owned}마리",
+                    f"Dex {prof.discovered_count} · ✨ {prof.shiny_count} · Owned {prof.total_owned}",
+                )
                 + (f"  ({ts})" if ts else "")
             )
             stat.setStyleSheet("font-size: 10px; color: #9AA4B2;")
             vl.addWidget(stat)
 
             if prof.today_tokens is not None:
-                total_part = f" · 누적 {format_tokens(prof.total_tokens)}" if prof.total_tokens is not None else ""
-                tlbl = QLabel(f"⚡ 오늘 {format_tokens(prof.today_tokens)}{total_part}")
+                total_part = L(f" · 누적 {format_tokens(prof.total_tokens)}", f" · Total {format_tokens(prof.total_tokens)}") if prof.total_tokens is not None else ""
+                tlbl = QLabel(L(f"⚡ 오늘 {format_tokens(prof.today_tokens)}{total_part}", f"⚡ Today {format_tokens(prof.today_tokens)}{total_part}"))
                 tlbl.setStyleSheet("font-size: 10px; color: #F59E0B; font-weight: bold;")
                 vl.addWidget(tlbl)
 
@@ -1613,7 +1680,7 @@ class DashboardWindow(QWidget):
                         ),
                         alignment=Qt.AlignmentFlag.AlignCenter,
                     )
-                    dname = (sform.name_ko if sform else sp.name_ko)
+                    dname = (sform.display_name(sp) if sform else sp.display_name)
                     nl = QLabel(("✨" if rpet.is_shiny else "") + dname)
                     nl.setStyleSheet("font-size: 9px; font-weight: bold; background: transparent;")
                     nl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1657,7 +1724,7 @@ class DashboardWindow(QWidget):
             for sp in filtered
             if sp.id not in self.store.discovered_species_ids and sp.id in self.store.seen_species_ids
         )
-        seen_part = f" · 미포획 {seen_only_count}" if seen_only_count > 0 else ""
+        seen_part = L(f" · 미포획 {seen_only_count}", f" · Seen {seen_only_count}") if seen_only_count > 0 else ""
         self._dex_stat_lbl.setText(
             f"{disc_count}/{len(filtered)}{seen_part} · ✨ {len(self.store.discovered_shiny_ids)}"
         )
@@ -1675,7 +1742,7 @@ class DashboardWindow(QWidget):
             cell = QFrame()
             cell.setObjectName("petRow" if discovered else "card")
             if seen_only:
-                cell.setToolTip("친구 파티에서 본 포켓몬 (미포획)")
+                cell.setToolTip(L("친구 파티에서 본 포켓몬 (미포획)", "Seen in a friend's party (not caught)"))
             cl = QVBoxLayout(cell)
             cl.setContentsMargins(4, 6, 4, 6)
             cl.setSpacing(2)
@@ -1698,10 +1765,10 @@ class DashboardWindow(QWidget):
             cl.addLayout(meta_row)
 
             if discovered:
-                label_txt = f"✨{sp.name_ko}" if shiny else sp.name_ko
+                label_txt = f"✨{sp.display_name}" if shiny else sp.display_name
                 nm_style = "font-size: 10px; background: transparent;"
             elif seen_only:
-                label_txt = sp.name_ko
+                label_txt = sp.display_name
                 nm_style = "font-size: 10px; color: #9AA4B2; background: transparent;"
             else:
                 label_txt = "???"
@@ -1724,14 +1791,21 @@ class DashboardWindow(QWidget):
 
     def _sync_settings_controls(self) -> None:
         s = self.store.settings
+        self._lang_combo.blockSignals(True)
+        for i in range(self._lang_combo.count()):
+            if str(self._lang_combo.itemData(i)) == s.language:
+                self._lang_combo.setCurrentIndex(i)
+                break
+        self._lang_combo.blockSignals(False)
+
         self._scale_slider.blockSignals(True)
         self._scale_slider.setValue(int(round(s.sprite_scale / 0.25)))
-        self._scale_lbl.setText(f"도트 크기: {s.sprite_scale:.2f}x")
+        self._scale_lbl.setText(L(f"도트 크기: {s.sprite_scale:.2f}x", f"Sprite Scale: {s.sprite_scale:.2f}x"))
         self._scale_slider.blockSignals(False)
 
         self._speed_slider.blockSignals(True)
         self._speed_slider.setValue(int(round(s.walk_speed / 0.25)))
-        self._speed_lbl.setText(f"이동 속도: {s.walk_speed:.2f}x")
+        self._speed_lbl.setText(L(f"이동 속도: {s.walk_speed:.2f}x", f"Walk Speed: {s.walk_speed:.2f}x"))
         self._speed_slider.blockSignals(False)
 
         self._max_spin.blockSignals(True)
@@ -1760,18 +1834,84 @@ class DashboardWindow(QWidget):
         cmsg = self.store.cloud_sync_message or ""
         if not cmsg and self.store.friend_share.last_cloud_sync_at:
             ts = datetime.datetime.fromtimestamp(self.store.friend_share.last_cloud_sync_at).strftime("%H:%M")
-            cmsg = f"마지막 동기화 {ts}"
+            cmsg = L(f"마지막 동기화 {ts}", f"Last synced {ts}")
         self._cloud_status_lbl.setText(cmsg)
         self._cloud_status_lbl.setVisible(bool(cmsg))
 
+    def _apply_language_texts(self) -> None:
+        self._coin_box.setToolTip(L("모으령의 코인 (토큰 1M당 +0.35코인)", "Gimmighoul Coins (+0.35 per 1M tokens)"))
+        self._refresh_btn.setToolTip(L("토큰 로그 지금 새로고침", "Refresh token logs now"))
+        self._boss_btn.setToolTip(L("화면 공유용 전체 숨기기/보이기 (Ctrl+Alt+Shift+P)", "Hide/show all desktop Pokémon (Ctrl+Alt+Shift+P)"))
+        for i, (ko, en) in enumerate([("홈", "Home"), ("보유", "Party"), ("상점", "Shop"), ("친구", "Friends"), ("도감", "Dex"), ("설정", "Config")]):
+            self._tabs.setTabText(i, L(ko, en))
+        self._share_hdr_lbl.setText(L("<b>🤝 내 파티 공유 (macOS ↔ Windows)</b>", "<b>🤝 Share My Party (macOS ↔ Windows)</b>"))
+        self._tok_btn.setText(L("토큰 발급", "Create Token"))
+        self._nick_lbl.setText(L("닉네임", "Name"))
+        self._friend_nick_edit.setPlaceholderText(L("트레이너", "Trainer"))
+        self._tok_lbl.setText(L("토큰  ", "Token "))
+        self._friend_token_edit.setPlaceholderText(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"))
+        self._tok_eye_btn.setToolTip(L("토큰 표시/숨기기", "Show/Hide token"))
+        self._paste_tok_btn.setText(L("붙여넣기", "Paste"))
+        self._chk_auto_pub.setText(L("부화·진화 시 비공개 Gist 자동 갱신", "Auto-sync Secret Gist on hatch / evolution"))
+        self._chk_share_tokens.setText(L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"))
+        self._copy_url_btn.setText(L("공유 주소 복사", "Copy Share URL"))
+        self._friend_src_edit.setPlaceholderText(L("친구 Gist 주소 또는 ID 붙여넣기 (토큰 불필요)", "Paste friend's Gist URL or ID (no token needed)"))
+        self._add_friend_btn.setText(L("추가", "Add"))
+        self._ref_friends_btn.setToolTip(L("친구 파티 전체 새로고침", "Refresh all friends"))
+        self._dex_search.setPlaceholderText(L("이름 또는 번호 검색 (예: 피카츄, 0025)", "Search name or # (e.g. Pikachu, 0025)"))
+        self._gen_combo.setItemText(0, L("전체 세대 (1~9세대)", "All Gens (1–9)"))
+        for g in range(1, 10):
+            self._gen_combo.setItemText(g, L(f"{g}세대", f"Gen {g}"))
+        self._lang_lbl.setText(L("언어 / Language", "Language / 언어"))
+        self._lang_combo.setItemText(0, L("자동 (OS)", "Auto (OS)"))
+        self._max_lbl.setText(L("바탕화면 최대 마릿수", "Max Roaming Pokémon"))
+        self._pace_lbl.setText(L("성장 페이스", "Growth Pacing"))
+        for i, (ko, en) in enumerate([
+            ("0.5x (초장기전)", "0.5x (Slow)"),
+            ("1.0x (묵직함 · 기본)", "1.0x (Default)"),
+            ("1.5x (적당함)", "1.5x (Moderate)"),
+            ("2.5x (쾌속)", "2.5x (Fast)"),
+        ]):
+            self._pace_combo.setItemText(i, L(ko, en))
+        self._chk_mouse.setText(L("마우스 근처에 오면 반응 (♥ + 깡총)", "React to cursor nearby (♥ + Hop)"))
+        self._chk_hover.setText(L("마우스 올리면 이름·레벨 표시", "Show name & level on hover"))
+        self._chk_multi.setText(L("멀티 모니터 전체 돌아다니기", "Roam across all monitors"))
+        self._chk_top.setText(L("항상 앱 창 위에 표시 (기본: 바탕화면만)", "Always on top of windows (default: desktop only)"))
+        self._cloud_hdr_lbl.setText(L("<b>☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)</b>", "<b>☁️ Cloud Save Sync (macOS ↔ Windows)</b>"))
+        self._cloud_desc_lbl.setText(L(
+            "전용 비공개 Gist(pokeroam_save.json)에 포켓몬·도감·코인·알 진행도를 백업합니다. "
+            "다른 PC에서 같은 GitHub 토큰으로 불러오면 로컬 토큰 기준선과 화면 설정은 유지한 채 이어할 수 있어요.",
+            "Backs up Pokémon, Pokédex, coins, and egg progress to a separate private Gist (pokeroam_save.json). "
+            "Pull on another PC with the same GitHub token to continue seamlessly.",
+        ))
+        self._cloud_push_btn.setText(L("☁️ 클라우드에 백업", "☁️ Push Backup"))
+        self._cloud_pull_btn.setText(L("⬇️ 클라우드에서 불러오기", "⬇️ Pull Backup"))
+        self._info_lbl.setText(L(
+            "• 보스 키 (전체 숨기기/보이기): Ctrl + Alt + Shift + P\n"
+            "• 모든 토큰 통계는 로컬 파일만 읽기 전용으로 확인합니다.\n"
+            "• 저장 경로: %LOCALAPPDATA%\\PokeRoam\\state.json",
+            "• Boss Key (hide/show all): Ctrl + Alt + Shift + P\n"
+            "• Token stats are scanned read-only from local logs.\n"
+            "• Save path: %LOCALAPPDATA%\\PokeRoam\\state.json",
+        ))
+        self._quit_btn.setText(L("PokeRoam 종료", "Quit PokeRoam"))
+
+    def _on_lang_changed(self, _idx: int) -> None:
+        val = self._lang_combo.currentData()
+        if val is not None:
+            self.store.settings.language = str(val)
+            self.store.notify_settings_updated()
+            self._apply_language_texts()
+            self.refresh_ui()
+
     def _on_scale_changed(self, val: int) -> None:
         self.store.settings.sprite_scale = val * 0.25
-        self._scale_lbl.setText(f"도트 크기: {self.store.settings.sprite_scale:.2f}x")
+        self._scale_lbl.setText(L(f"도트 크기: {self.store.settings.sprite_scale:.2f}x", f"Sprite Scale: {self.store.settings.sprite_scale:.2f}x"))
         self.store.notify_settings_updated()
 
     def _on_speed_changed(self, val: int) -> None:
         self.store.settings.walk_speed = val * 0.25
-        self._speed_lbl.setText(f"이동 속도: {self.store.settings.walk_speed:.2f}x")
+        self._speed_lbl.setText(L(f"이동 속도: {self.store.settings.walk_speed:.2f}x", f"Walk Speed: {self.store.settings.walk_speed:.2f}x"))
         self.store.notify_settings_updated()
 
     def _on_max_changed(self, val: int) -> None:
@@ -1802,16 +1942,16 @@ class TrayController:
         self.tray.setToolTip("PokeRoam")
 
         menu = QMenu()
-        open_act = QAction("대시보드 열기", menu)
+        open_act = QAction(L("대시보드 열기", "Open Dashboard"), menu)
         open_act.triggered.connect(self.toggle_dashboard)
         menu.addAction(open_act)
 
-        self.boss_act = QAction("보스 키 (숨기기/보이기)", menu)
+        self.boss_act = QAction(L("보스 키 (숨기기/보이기)", "Boss Key (Hide/Show)"), menu)
         self.boss_act.triggered.connect(self.store.toggle_boss_key)
         menu.addAction(self.boss_act)
 
         menu.addSeparator()
-        quit_act = QAction("종료", menu)
+        quit_act = QAction(L("종료", "Quit"), menu)
         quit_act.triggered.connect(on_quit)
         menu.addAction(quit_act)
 
@@ -1823,11 +1963,12 @@ class TrayController:
     def update_tooltip(self) -> None:
         pct = int(self.store.egg.progress * 100.0)
         if self.store.settings.is_hidden_by_boss_key:
-            self.tray.setToolTip(f"PokeRoam (숨김 중 · 알 {pct}%)")
+            self.tray.setToolTip(L(f"PokeRoam (숨김 중 · 알 {pct}%)", f"PokeRoam (Hidden · Egg {pct}%)"))
         else:
-            self.tray.setToolTip(
-                f"PokeRoam · 알 {pct}% · 바탕화면 {len(self.store.roaming_pokemon)}마리"
-            )
+            self.tray.setToolTip(L(
+                f"PokeRoam · 알 {pct}% · 바탕화면 {len(self.store.roaming_pokemon)}마리",
+                f"PokeRoam · Egg {pct}% · Roaming {len(self.store.roaming_pokemon)}",
+            ))
 
     def _on_activated(self, reason) -> None:
         if reason in (

@@ -35,6 +35,7 @@ from .friend_sync import (
     load_local_version,
     normalized_source,
 )
+from .l10n import L, is_english, set_language
 
 # Apple NSDate reference epoch (2001-01-01 00:00:00 UTC) for cross-compatibility with macOS state.json
 APPLE_EPOCH_OFFSET = 978307200.0
@@ -95,15 +96,25 @@ class ShopItemDef:
     name_ko: str
     desc_ko: str
     price: int
+    name_en: str = ""
+    desc_en: str = ""
+
+    @property
+    def display_name(self) -> str:
+        return self.name_en if (is_english() and self.name_en) else self.name_ko
+
+    @property
+    def display_desc(self) -> str:
+        return self.desc_en if (is_english() and self.desc_en) else self.desc_ko
 
 
 SHOP_ITEMS: Tuple[ShopItemDef, ...] = (
-    ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 원하는 갈래(X/Y/Z 등) 1개 영구 해금", 700),
-    ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 800),
-    ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 250),
-    ShopItemDef("everstone", "🪨", "변함없는돌", "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)", 300),
-    ShopItemDef("shinyCharm", "✨", "빛나는 부적", "다음 알 1개의 이로치 확률을 16배(1/16)로 상승", 1200),
-    ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 500),
+    ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 원하는 갈래(X/Y/Z 등) 1개 영구 해금", 700, "Mega Stone", "Permanently unlocks 1 Mega Evolution branch (X/Y/Z, etc.)"),
+    ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 800, "Max Soup", "Permanently unlocks Gigantamax form for eligible Pokémon"),
+    ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 250, "Rare Candy", "Instantly grants +5 levels of XP & +15 Friendship"),
+    ShopItemDef("everstone", "🪨", "변함없는돌", "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)", 300, "Everstone", "Prevents evolution while held (reusable when removed)"),
+    ShopItemDef("shinyCharm", "✨", "빛나는 부적", "다음 알 1개의 이로치 확률을 16배(1/16)로 상승", 1200, "Shiny Charm", "Boosts Shiny odds 16x (1/16) for your next Egg"),
+    ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 500, "Rare Egg Booster", "Guarantees Rare+ from your next Egg (4x Legendary odds)"),
 )
 
 
@@ -164,6 +175,16 @@ class OwnedPokemon:
         return sp.name_ko if sp else "포켓몬"
 
     @property
+    def display_name(self) -> str:
+        sp = PokemonCatalog.shared().species(self.species_id)
+        if sp:
+            form = self.active_special_form
+            if form:
+                return form.display_name(sp)
+            return sp.display_name
+        return L("포켓몬", "Pokémon")
+
+    @property
     def max_growth_ep(self) -> float:
         return PokemonCatalog.shared().line_max_growth_ep(self.species_id)
 
@@ -196,21 +217,21 @@ class OwnedPokemon:
             prog = min(max(self.growth_ep / ep_needed, 0.0), 1.0) if ep_needed > 0 else 1.0
             tod = ""
             if lvl_evo.time_of_day == "day":
-                tod = "낮 "
+                tod = L("낮 ", "Day ")
             elif lvl_evo.time_of_day == "night":
-                tod = "밤 "
-            return prog, f"{tod}Lv.{lvl_evo.level} 진화", "level"
+                tod = L("밤 ", "Night ")
+            return prog, L(f"{tod}Lv.{lvl_evo.level} 진화", f"{tod}Lv.{lvl_evo.level} Evo"), "level"
 
         walk_evo = next((e for e in autos if e.kind == "walk"), None)
         if walk_evo is not None:
             req = walk_evo.steps or 1000
             prog = min(max(float(self.steps_walked) / float(req), 0.0), 1.0)
-            return prog, f"산책 {min(self.steps_walked, req)}/{req}", "walk"
+            return prog, L(f"산책 {min(self.steps_walked, req)}/{req}", f"Walk {min(self.steps_walked, req)}/{req}"), "walk"
 
         fr_evo = next((e for e in autos if e.kind == "friendship"), None)
         if fr_evo is not None:
             prog = min(max(self.friendship / 100.0, 0.0), 1.0)
-            return prog, f"♥ 친밀 {int(self.friendship)}%", "friendship"
+            return prog, L(f"♥ 친밀 {int(self.friendship)}%", f"♥ Bond {int(self.friendship)}%"), "friendship"
 
         return None
 
@@ -306,6 +327,7 @@ class AppSettings:
     show_across_all_screens: bool = False
     show_name_labels_on_hover: bool = True
     always_on_top: bool = False
+    language: str = "system"
 
     def to_dict(self) -> dict:
         return {
@@ -318,6 +340,7 @@ class AppSettings:
             "showAcrossAllScreens": self.show_across_all_screens,
             "showNameLabelsOnHover": self.show_name_labels_on_hover,
             "alwaysOnTop": self.always_on_top,
+            "language": self.language,
         }
 
     @classmethod
@@ -332,6 +355,7 @@ class AppSettings:
             show_across_all_screens=bool(d.get("showAcrossAllScreens", False)),
             show_name_labels_on_hover=bool(d.get("showNameLabelsOnHover", True)),
             always_on_top=bool(d.get("alwaysOnTop", False)),
+            language=str(d.get("language", "system")),
         )
 
 
@@ -453,10 +477,12 @@ class GameStore:
                     )
                     self.coins += retro
                     self.total_coins_earned += retro
+                set_language(self.settings.language)
                 return
             except Exception:
                 pass
 
+        set_language(self.settings.language)
         # Fresh start: hatch 1 welcome starter immediately
         sp, is_shiny = PokemonCatalog.shared().roll_random_hatch()
         starter = OwnedPokemon(
@@ -472,7 +498,10 @@ class GameStore:
         self.discovered_shiny_ids = {sp.id} if is_shiny else set()
         self.egg = EggState()
         self.last_tick_ts = _now_apple_ts()
-        self.push_event(f"첫 파트너 {sp.name_ko}{' ✨(이로치!)' if is_shiny else ''}가 합류했어요!")
+        self.push_event(L(
+            f"첫 파트너 {sp.name_ko}{' ✨(이로치!)' if is_shiny else ''}가 합류했어요!",
+            f"Your starter {sp.name_en}{' ✨(Shiny!)' if is_shiny else ''} joined!",
+        ))
         self.save_now()
 
     @property
@@ -643,13 +672,16 @@ class GameStore:
         self._earn_coins(float(bonus))
         self.egg = EggState(current_ep=overflow_ep)
 
-        shiny_tag = " ✨이로치" if is_shiny else ""
+        shiny_tag = L(" ✨이로치", " ✨Shiny") if is_shiny else ""
         rarity_tag = (
-            " 🌟전설!"
+            L(" 🌟전설!", " 🌟Legendary!")
             if sp.rarity == "legendary"
-            else (" 💜에픽!" if sp.rarity == "epic" else "")
+            else (L(" 💜에픽!", " 💜Epic!") if sp.rarity == "epic" else "")
         )
-        self.push_event(f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag} (+🪙{bonus})")
+        self.push_event(L(
+            f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag} (+🪙{bonus})",
+            f"{sp.name_en}{shiny_tag} hatched!{rarity_tag} (+🪙{bonus})",
+        ))
         if self.on_pokemon_hatched:
             self.on_pokemon_hatched(pet, sp)
         if self.on_overlay_config_changed:
@@ -677,11 +709,11 @@ class GameStore:
                         ready.append((evo, f"Lv.{evo.level}"))
                 elif evo.kind == "friendship":
                     if pet.friendship >= 100.0:
-                        ready.append((evo, "친밀도"))
+                        ready.append((evo, L("친밀도", "Friendship")))
                 elif evo.kind == "walk":
                     req = evo.steps or 1000
                     if pet.steps_walked >= req:
-                        ready.append((evo, f"산책 {req}걸음"))
+                        ready.append((evo, L(f"산책 {req}걸음", f"Walk {req} steps")))
 
             if not ready:
                 break
@@ -709,9 +741,10 @@ class GameStore:
             self.discovered_shiny_ids.add(new_sp.id)
         self._earn_coins(float(ProgressionConfig.EVOLUTION_COIN_BONUS))
 
-        self.push_event(
-            f"✨ [{reason}] {old_sp.name_ko} → {new_sp.name_ko}(으)로 진화! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})"
-        )
+        self.push_event(L(
+            f"✨ [{reason}] {old_sp.name_ko} → {new_sp.name_ko}(으)로 진화! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})",
+            f"✨ [{reason}] {old_sp.name_en} → {new_sp.name_en} evolved! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})",
+        ))
         self.save_now()
         if self.on_pokemon_evolved:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
@@ -726,7 +759,7 @@ class GameStore:
             return False
         self.coins -= item.price
         self.inventory.evo_items[item_id] = self.inventory.count(item_id) + 1
-        self.push_event(f"🪙 {item.name_ko} 구매! (-{item.price})")
+        self.push_event(L(f"🪙 {item.name_ko} 구매! (-{item.price})", f"🪙 Bought {item.name_en}! (-{item.price})"))
         self.save_now()
         self._emit_state_changed()
         return True
@@ -750,7 +783,7 @@ class GameStore:
         if pet.is_holding_everstone:
             pet.is_holding_everstone = False
             self.inventory.everstones += 1
-        item_name = EVO_ITEM_BY_ID[item_id].name_ko if item_id in EVO_ITEM_BY_ID else evolution.method
+        item_name = EVO_ITEM_BY_ID[item_id].display_name if item_id in EVO_ITEM_BY_ID else evolution.method
         self._perform_evolution(pet, old_sp, new_sp, item_name)
         return True
 
@@ -796,7 +829,7 @@ class GameStore:
             self.next_egg_rare_boost = True
         else:
             return False
-        self.push_event(f"🪙 {item.name_ko} 구매! (-{item.price})")
+        self.push_event(L(f"🪙 {item.name_ko} 구매! (-{item.price})", f"🪙 Bought {item.name_en}! (-{item.price})"))
         self.save_now()
         self._emit_state_changed()
         return True
@@ -820,7 +853,9 @@ class GameStore:
         pet.unlocked_form_ids.append(form.form_id)
         pet.active_form_id = form.form_id
         icon = "💎" if form.kind == "mega" else "🌋"
-        self.push_event(f"{icon} {form.name_ko} 해금!")
+        sp = PokemonCatalog.shared().species(pet.species_id)
+        fname = form.display_name(sp) if sp else form.name_ko
+        self.push_event(L(f"{icon} {form.name_ko} 해금!", f"{icon} Unlocked {fname}!"))
         self.save_now()
         if self.on_pokemon_transformed:
             self.on_pokemon_transformed(pet, form)
@@ -855,9 +890,10 @@ class GameStore:
         ep_jump = pet.max_growth_ep * (5.0 / 99.0)
         pet.growth_ep = min(pet.growth_ep + ep_jump, pet.max_growth_ep)
         pet.friendship = min(100.0, pet.friendship + ProgressionConfig.FRIENDSHIP_PER_RARE_CANDY)
-        self.push_event(
-            f"🍬 {pet.display_name_ko}에게 이상한사탕 사용! (Lv.{pet.level}, 친밀도 +{int(ProgressionConfig.FRIENDSHIP_PER_RARE_CANDY)})"
-        )
+        self.push_event(L(
+            f"🍬 {pet.display_name}에게 이상한사탕 사용! (Lv.{pet.level}, 친밀도 +{int(ProgressionConfig.FRIENDSHIP_PER_RARE_CANDY)})",
+            f"🍬 Used Rare Candy on {pet.display_name}! (Lv.{pet.level}, Bond +{int(ProgressionConfig.FRIENDSHIP_PER_RARE_CANDY)})",
+        ))
         self._check_evolution(pet)
         self._check_lv100_mastery_reward(pet)
         self.save_now()
@@ -876,24 +912,27 @@ class GameStore:
         pet.mastery_reward_claimed = True
         bonus = sp.mastery_coin_bonus
         self._earn_coins(float(bonus))
-        self.push_event(f"🏆 {pet.display_name_ko} Lv.100 달성! [{sp.rarity_label_ko}] (+🪙{bonus})")
+        self.push_event(L(
+            f"🏆 {pet.display_name} Lv.100 달성! [{sp.rarity_label}] (+🪙{bonus})",
+            f"🏆 {pet.display_name} reached Lv.100! [{sp.rarity_label}] (+🪙{bonus})",
+        ))
 
     def toggle_everstone(self, pet_id: str) -> bool:
         pet = next((p for p in self.owned if p.id == pet_id), None)
         if pet is None:
             return False
-        name = pet.display_name_ko
+        name = pet.display_name
         if pet.is_holding_everstone:
             pet.is_holding_everstone = False
             self.inventory.everstones += 1
-            self.push_event(f"{name}의 변함없는돌 해제 (회수)")
+            self.push_event(L(f"{name}의 변함없는돌 해제 (회수)", f"Removed Everstone from {name}"))
             self._check_evolution(pet)
         else:
             if self.inventory.everstones <= 0:
                 return False
             self.inventory.everstones -= 1
             pet.is_holding_everstone = True
-            self.push_event(f"{name}에게 변함없는돌 장착 (진화 잠금)")
+            self.push_event(L(f"{name}에게 변함없는돌 장착 (진화 잠금)", f"Equipped Everstone on {name} (evo locked)"))
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
@@ -918,7 +957,7 @@ class GameStore:
         self.discovered_species_ids.add(1000)
         if pet.is_shiny:
             self.discovered_shiny_ids.add(1000)
-        self.push_event("🪙999 모으령 → 타부자고 진화 달성!")
+        self.push_event(L("🪙999 모으령 → 타부자고 진화 달성!", "🪙999 Gimmighoul → Gholdengo evolved!"))
         self.save_now()
         if self.on_pokemon_evolved:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
@@ -960,7 +999,7 @@ class GameStore:
                         break
             pet.is_roaming = True
         self.owned.insert(0, pet)
-        self.push_event(f"⭐ {pet.display_name_ko}을(를) 대표 포켓몬으로 지정!")
+        self.push_event(L(f"⭐ {pet.display_name}을(를) 대표 포켓몬으로 지정!", f"⭐ Set {pet.display_name} as Lead Pokémon!"))
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
@@ -984,6 +1023,7 @@ class GameStore:
                     p.is_roaming = False
 
     def notify_settings_updated(self) -> None:
+        set_language(self.settings.language)
         self.enforce_roaming_limit()
         self.save_now()
         if self.on_overlay_config_changed:
@@ -1147,19 +1187,19 @@ class GameStore:
     def add_friend(self, source_input: str) -> None:
         parsed = normalized_source(source_input)
         if parsed is None:
-            self.friend_status_message = "올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요."
+            self.friend_status_message = L("올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요.", "Please enter a valid Gist URL, Gist ID, or JSON URL.")
             self._emit_state_changed()
             return
         src_url, gid = parsed
         for f in self.friends:
             if (gid and f.gist_id == gid) or f.source_url == src_url:
-                self.friend_status_message = "이미 등록된 친구입니다. 새로고침합니다."
+                self.friend_status_message = L("이미 등록된 친구입니다. 새로고침합니다.", "Friend already added. Refreshing…")
                 self._emit_state_changed()
                 self.refresh_all_friends()
                 return
         entry = FriendEntry(id=str(uuid.uuid4()).upper(), source_url=src_url, gist_id=gid)
         self.friends.insert(0, entry)
-        self.friend_status_message = "친구 파티 불러오는 중…"
+        self.friend_status_message = L("친구 파티 불러오는 중…", "Loading friend's party…")
         self.save_now()
         self._emit_state_changed()
         self.refresh_friend(entry.id)
@@ -1184,7 +1224,7 @@ class GameStore:
             self._emit_state_changed()
             return
         if target.cached_profile is None or not target.cached_profile.roaming:
-            self.friend_status_message = "불러온 포켓몬이 없어 초대할 수 없습니다."
+            self.friend_status_message = L("불러온 포켓몬이 없어 초대할 수 없습니다.", "No loaded Pokémon to invite.")
             self._emit_state_changed()
             return
         active = [f for f in self.friends if f.is_visiting]
@@ -1225,7 +1265,7 @@ class GameStore:
                     cur.last_fetched_at = time.time()
                     cur.last_error = None
                     self._record_seen_from_profile(prof)
-                    self.friend_status_message = f"{prof.nickname}님의 파티를 불러왔어요!"
+                    self.friend_status_message = L(f"{prof.nickname}님의 파티를 불러왔어요!", f"Loaded {prof.nickname}'s party!")
                     self.save_now()
                     if cur.is_visiting and self.on_overlay_config_changed:
                         self.on_overlay_config_changed()
@@ -1314,14 +1354,14 @@ class GameStore:
     def push_cloud_save(self) -> None:
         token = self.friend_sync.load_token()
         if not token:
-            self.cloud_sync_message = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            self.cloud_sync_message = L("먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요.", "Please save a GitHub token (gist scope) in the Friends tab first.")
             self._emit_state_changed()
             return
         if self.is_cloud_syncing:
             return
         self.apply_time_tick()
         self.is_cloud_syncing = True
-        self.cloud_sync_message = "클라우드에 백업하는 중…"
+        self.cloud_sync_message = L("클라우드에 백업하는 중…", "Backing up to cloud…")
         self._emit_state_changed()
 
         state_json = json.dumps(self._serialize_state_dict(), ensure_ascii=False, separators=(",", ":"))
@@ -1335,7 +1375,7 @@ class GameStore:
                     self.friend_share.cloud_save_gist_id = gid
                     self.friend_share.last_cloud_sync_at = time.time()
                     self.is_cloud_syncing = False
-                    self.cloud_sync_message = "백업 완료! 다른 기기에서 [불러오기]로 이어할 수 있어요."
+                    self.cloud_sync_message = L("백업 완료! 다른 기기에서 [불러오기]로 이어할 수 있어요.", "Backup complete! Use Pull on another device to continue.")
                     self.save_now()
                     self._emit_state_changed()
 
@@ -1355,13 +1395,13 @@ class GameStore:
     def pull_cloud_save(self) -> None:
         token = self.friend_sync.load_token()
         if not token:
-            self.cloud_sync_message = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            self.cloud_sync_message = L("먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요.", "Please save a GitHub token (gist scope) in the Friends tab first.")
             self._emit_state_changed()
             return
         if self.is_cloud_syncing:
             return
         self.is_cloud_syncing = True
-        self.cloud_sync_message = "클라우드 백업을 찾는 중…"
+        self.cloud_sync_message = L("클라우드 백업을 찾는 중…", "Looking for cloud backup…")
         self._emit_state_changed()
 
         existing_gid = self.friend_share.cloud_save_gist_id
@@ -1391,8 +1431,8 @@ class GameStore:
                     self.friend_share.last_cloud_sync_at = time.time()
                     self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
                     self.is_cloud_syncing = False
-                    self.cloud_sync_message = f"불러오기 완료! ({len(self.owned)}마리 · {self.coins}코인)"
-                    self.push_event(f"☁️ 클라우드 세이브 동기화 완료 ({len(self.owned)}마리)")
+                    self.cloud_sync_message = L(f"불러오기 완료! ({len(self.owned)}마리 · {self.coins}코인)", f"Pulled save! ({len(self.owned)} Pokémon · {self.coins} coins)")
+                    self.push_event(L(f"☁️ 클라우드 세이브 동기화 완료 ({len(self.owned)}마리)", f"☁️ Cloud save synced ({len(self.owned)} Pokémon)"))
                     self.save_now()
                     if self.on_overlay_config_changed:
                         self.on_overlay_config_changed()
@@ -1437,9 +1477,9 @@ class GameStore:
                 self.seen_species_ids.add(sid)
                 sp = cat.species(sid)
                 if sp is not None:
-                    newly_seen.append(sp.name_ko)
+                    newly_seen.append(sp.display_name)
             else:
                 self.seen_species_ids.add(sid)
         if newly_seen:
-            summary = newly_seen[0] if len(newly_seen) == 1 else f"{newly_seen[0]} 외 {len(newly_seen) - 1}종"
-            self.push_event(f"👀 {profile.nickname}의 {summary} 도감에 '본 포켓몬' 등록!")
+            summary = newly_seen[0] if len(newly_seen) == 1 else L(f"{newly_seen[0]} 외 {len(newly_seen) - 1}종", f"{newly_seen[0]} +{len(newly_seen) - 1} more")
+            self.push_event(L(f"👀 {profile.nickname}의 {summary} 도감에 '본 포켓몬' 등록!", f"👀 Registered {summary} from {profile.nickname} as Seen in Pokédex!"))

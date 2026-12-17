@@ -45,6 +45,19 @@ enum ShopItem: String, CaseIterable, Identifiable {
         }
     }
 
+    var nameEn: String {
+        switch self {
+        case .megaStone: return "Mega Stone"
+        case .maxSoup: return "Max Soup"
+        case .rareCandy: return "Rare Candy"
+        case .everstone: return "Everstone"
+        case .shinyCharm: return "Shiny Charm"
+        case .rareEggCharm: return "Rare Egg Booster"
+        }
+    }
+
+    var displayName: String { L(nameKo, nameEn) }
+
     var icon: String {
         switch self {
         case .megaStone: return "💎"
@@ -66,6 +79,19 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .rareEggCharm: return "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)"
         }
     }
+
+    var descriptionEn: String {
+        switch self {
+        case .megaStone: return "Permanently unlocks 1 Mega Evolution branch (X/Y/Z, etc.)"
+        case .maxSoup: return "Permanently unlocks Gigantamax form for eligible Pokémon"
+        case .rareCandy: return "Instantly grants +5 levels of XP & +15 Friendship"
+        case .everstone: return "Prevents evolution while held (reusable when removed)"
+        case .shinyCharm: return "Boosts Shiny odds 16x (1/16) for your next Egg"
+        case .rareEggCharm: return "Guarantees Rare+ from your next Egg (4x Legendary odds)"
+        }
+    }
+
+    var displayDescription: String { L(descriptionKo, descriptionEn) }
 
     var price: Int {
         switch self {
@@ -160,6 +186,16 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         return PokemonCatalog.shared.species(id: speciesId)?.nameKo ?? "포켓몬"
     }
 
+    var displayName: String {
+        if let sp = PokemonCatalog.shared.species(id: speciesId) {
+            if let form = activeSpecialForm {
+                return form.displayName(for: sp)
+            }
+            return sp.displayName
+        }
+        return L("포켓몬", "Pokémon")
+    }
+
     var maxGrowthEP: Double {
         PokemonCatalog.shared.lineMaxGrowthEP(for: speciesId)
     }
@@ -186,17 +222,17 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         if let lvlEvo = autos.first(where: { $0.kind == .level }), let reqLvl = lvlEvo.level {
             let threshold = PokemonCatalog.shared.epThreshold(for: speciesId, level: reqLvl)
             let prog = threshold > 0 ? min(max(growthEP / threshold, 0), 1.0) : 1.0
-            let todPrefix = lvlEvo.timeOfDay == "day" ? "낮 " : (lvlEvo.timeOfDay == "night" ? "밤 " : "")
-            return (prog, "\(todPrefix)Lv.\(reqLvl) 진화", .level)
+            let todPrefix = lvlEvo.timeOfDay == "day" ? L("낮 ", "Day ") : (lvlEvo.timeOfDay == "night" ? L("밤 ", "Night ") : "")
+            return (prog, L("\(todPrefix)Lv.\(reqLvl) 진화", "\(todPrefix)Lv.\(reqLvl) Evo"), .level)
         }
         if let walkEvo = autos.first(where: { $0.kind == .walk }), let target = walkEvo.steps {
             let prog = target > 0 ? min(max(Double(stepsWalked) / Double(target), 0), 1.0) : 1.0
-            return (prog, "산책 \(min(stepsWalked, target))/\(target)", .walk)
+            return (prog, L("산책 \(min(stepsWalked, target))/\(target)", "Walk \(min(stepsWalked, target))/\(target)"), .walk)
         }
         if let frEvo = autos.first(where: { $0.kind == .friendship }) {
             let prog = min(max(friendship / 100.0, 0), 1.0)
-            let todPrefix = frEvo.timeOfDay == "day" ? "낮 " : (frEvo.timeOfDay == "night" ? "밤 " : "")
-            return (prog, "\(todPrefix)친밀 \(Int(friendship))%", .friendship)
+            let todPrefix = frEvo.timeOfDay == "day" ? L("낮 ", "Day ") : (frEvo.timeOfDay == "night" ? L("밤 ", "Night ") : "")
+            return (prog, L("\(todPrefix)친밀 \(Int(friendship))%", "\(todPrefix)Bond \(Int(friendship))%"), .friendship)
         }
         return nil
     }
@@ -240,6 +276,7 @@ struct AppSettings: Codable, Equatable {
     var showAcrossAllScreens: Bool = false
     var showNameLabelsOnHover: Bool = true
     var alwaysOnTop: Bool = false
+    var language: AppLanguage = .system
 
     init() {}
 
@@ -254,6 +291,7 @@ struct AppSettings: Codable, Equatable {
         showAcrossAllScreens = try c.decodeIfPresent(Bool.self, forKey: .showAcrossAllScreens) ?? false
         showNameLabelsOnHover = try c.decodeIfPresent(Bool.self, forKey: .showNameLabelsOnHover) ?? true
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
     }
 }
 
@@ -404,8 +442,10 @@ final class GameStore: ObservableObject {
                 }
             }
             self.state = migrated
+            L10n.currentLanguage = migrated.settings.language
         } else {
             var initial = PersistedState()
+            L10n.currentLanguage = initial.settings.language
             // Welcome starter hatch so the desktop immediately has 1 adorable companion on first launch!
             let roll = PokemonCatalog.shared.rollRandomHatch()
             let starter = OwnedPokemon(
@@ -425,7 +465,10 @@ final class GameStore: ObservableObject {
             initial.lastTickDate = Date()
             self.state = initial
             saveNow()
-            pushEvent("첫 파트너 \(roll.species.nameKo)\(roll.isShiny ? " ✨(이로치!)" : "")가 합류했어요!")
+            pushEvent(L(
+                "첫 파트너 \(roll.species.nameKo)\(roll.isShiny ? " ✨(이로치!)" : "")가 합류했어요!",
+                "Your starter \(roll.species.nameEn)\(roll.isShiny ? " ✨(Shiny!)" : "") joined!"
+            ))
         }
     }
 
@@ -610,14 +653,17 @@ final class GameStore: ObservableObject {
         nextEgg.currentEP = overflowEP
         state.egg = nextEgg
 
-        let shinyTag = roll.isShiny ? " ✨이로치" : ""
+        let shinyTag = roll.isShiny ? L(" ✨이로치", " ✨Shiny") : ""
         let rarityTag: String
         switch roll.species.rarity {
-        case .legendary: rarityTag = " 🌟전설!"
-        case .epic: rarityTag = " 💜에픽!"
+        case .legendary: rarityTag = L(" 🌟전설!", " 🌟Legendary!")
+        case .epic: rarityTag = L(" 💜에픽!", " 💜Epic!")
         default: rarityTag = ""
         }
-        pushEvent("알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag) (+🪙\(bonus))")
+        pushEvent(L(
+            "알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag) (+🪙\(bonus))",
+            "\(roll.species.nameEn)\(shinyTag) hatched!\(rarityTag) (+🪙\(bonus))"
+        ))
         onPokemonHatched?(pet, roll.species)
         onOverlayConfigChanged?()
         saveNow()
@@ -668,7 +714,10 @@ final class GameStore: ObservableObject {
         }
         earnCoins(Double(ProgressionConfig.evolutionCoinBonus))
 
-        pushEvent("✨ \(oldSpecies.nameKo) → \(newSpecies.nameKo) 진화! (\(reason), +🪙\(ProgressionConfig.evolutionCoinBonus))")
+        pushEvent(L(
+            "✨ \(oldSpecies.nameKo) → \(newSpecies.nameKo) 진화! (\(reason), +🪙\(ProgressionConfig.evolutionCoinBonus))",
+            "✨ \(oldSpecies.nameEn) → \(newSpecies.nameEn) evolved! (\(reason), +🪙\(ProgressionConfig.evolutionCoinBonus))"
+        ))
         onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
         onOverlayConfigChanged?()
         saveNow()
@@ -685,7 +734,7 @@ final class GameStore: ObservableObject {
         }
         state.coins -= def.price
         state.inventory.evoItems[itemId, default: 0] += 1
-        pushEvent("🪙 \(def.nameKo) 구매! (-\(def.price))")
+        pushEvent(L("🪙 \(def.nameKo) 구매! (-\(def.price))", "🪙 Bought \(def.nameEn)! (-\(def.price))"))
         saveNow()
         return true
     }
@@ -708,7 +757,7 @@ final class GameStore: ObservableObject {
             state.owned[idx].isHoldingEverstone = false
             state.inventory.everstones += 1
         }
-        let itemName = PokemonCatalog.evoItemById[itemId]?.nameKo ?? evolution.method
+        let itemName = PokemonCatalog.evoItemById[itemId]?.displayName ?? evolution.method
         performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: itemName)
         return true
     }
@@ -754,7 +803,7 @@ final class GameStore: ObservableObject {
             state.coins -= item.price
             state.nextEggRareBoost = true
         }
-        pushEvent("🪙 \(item.nameKo) 구매! (-\(item.price))")
+        pushEvent(L("🪙 \(item.nameKo) 구매! (-\(item.price))", "🪙 Bought \(item.nameEn)! (-\(item.price))"))
         saveNow()
         return true
     }
@@ -776,7 +825,12 @@ final class GameStore: ObservableObject {
         }
         state.owned[idx].unlockedFormIds.append(form.formId)
         state.owned[idx].activeFormId = form.formId
-        pushEvent("\(form.kind == .mega ? "💎" : "🌋") \(form.nameKo) 해금!")
+        let sp = PokemonCatalog.shared.species(id: state.owned[idx].speciesId)
+        let formName = sp.map { form.displayName(for: $0) } ?? form.nameKo
+        pushEvent(L(
+            "\(form.kind == .mega ? "💎" : "🌋") \(form.nameKo) 해금!",
+            "\(form.kind == .mega ? "💎" : "🌋") Unlocked \(formName)!"
+        ))
         onPokemonTransformed?(state.owned[idx], form)
         onOverlayConfigChanged?()
         saveNow()
@@ -807,8 +861,11 @@ final class GameStore: ObservableObject {
         let epJump = state.owned[idx].maxGrowthEP * (5.0 / 99.0)
         state.owned[idx].growthEP = min(state.owned[idx].growthEP + epJump, state.owned[idx].maxGrowthEP)
         state.owned[idx].friendship = min(100.0, state.owned[idx].friendship + ProgressionConfig.friendshipPerRareCandy)
-        let name = state.owned[idx].displayNameKo
-        pushEvent("🍬 \(name)에게 이상한사탕 사용! (Lv.\(state.owned[idx].level), 친밀도 +\(Int(ProgressionConfig.friendshipPerRareCandy)))")
+        let name = state.owned[idx].displayName
+        pushEvent(L(
+            "🍬 \(name)에게 이상한사탕 사용! (Lv.\(state.owned[idx].level), 친밀도 +\(Int(ProgressionConfig.friendshipPerRareCandy)))",
+            "🍬 Used Rare Candy on \(name)! (Lv.\(state.owned[idx].level), Bond +\(Int(ProgressionConfig.friendshipPerRareCandy)))"
+        ))
         checkEvolution(at: idx)
         checkLv100MasteryReward(at: idx)
         onOverlayConfigChanged?()
@@ -826,24 +883,27 @@ final class GameStore: ObservableObject {
         state.owned[idx].masteryRewardClaimed = true
         let bonus = sp.rarity.masteryCoinBonus
         earnCoins(Double(bonus))
-        pushEvent("🏆 \(state.owned[idx].displayNameKo) Lv.100 달성! [\(sp.rarity.labelKo)] (+🪙\(bonus))")
+        pushEvent(L(
+            "🏆 \(state.owned[idx].displayName) Lv.100 달성! [\(sp.rarity.label)] (+🪙\(bonus))",
+            "🏆 \(state.owned[idx].displayName) reached Lv.100! [\(sp.rarity.label)] (+🪙\(bonus))"
+        ))
     }
 
     /// Equip or unequip an Everstone to prevent/resume evolution (unequipping returns it to inventory).
     @discardableResult
     func toggleEverstone(on petId: UUID) -> Bool {
         guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return false }
-        let name = state.owned[idx].displayNameKo
+        let name = state.owned[idx].displayName
         if state.owned[idx].isHoldingEverstone {
             state.owned[idx].isHoldingEverstone = false
             state.inventory.everstones += 1
-            pushEvent("\(name)의 변함없는돌 해제 (회수)")
+            pushEvent(L("\(name)의 변함없는돌 해제 (회수)", "Removed Everstone from \(name)"))
             checkEvolution(at: idx)
         } else {
             guard state.inventory.everstones > 0 else { return false }
             state.inventory.everstones -= 1
             state.owned[idx].isHoldingEverstone = true
-            pushEvent("\(name)에게 변함없는돌 장착 (진화 잠금)")
+            pushEvent(L("\(name)에게 변함없는돌 장착 (진화 잠금)", "Equipped Everstone on \(name) (evo locked)"))
         }
         onOverlayConfigChanged?()
         saveNow()
@@ -867,7 +927,7 @@ final class GameStore: ObservableObject {
         if state.owned[idx].isShiny {
             state.discoveredShinyIds.insert(1000)
         }
-        pushEvent("🪙999 모으령 → 타부자고 진화 달성!")
+        pushEvent(L("🪙999 모으령 → 타부자고 진화 달성!", "🪙999 Gimmighoul → Gholdengo evolved!"))
         onPokemonEvolved?(state.owned[idx], oldSp, newSp)
         onOverlayConfigChanged?()
         saveNow()
@@ -905,7 +965,7 @@ final class GameStore: ObservableObject {
             pet.isRoaming = true
         }
         state.owned.insert(pet, at: 0)
-        pushEvent("⭐ \(pet.displayNameKo)을(를) 대표 포켓몬으로 지정!")
+        pushEvent(L("⭐ \(pet.displayName)을(를) 대표 포켓몬으로 지정!", "⭐ Set \(pet.displayName) as Lead Pokémon!"))
         onOverlayConfigChanged?()
         saveNow()
         publishMyProfile(force: false)
@@ -919,6 +979,7 @@ final class GameStore: ObservableObject {
 
     func updateSettings(_ mutate: (inout AppSettings) -> Void) {
         mutate(&state.settings)
+        L10n.currentLanguage = state.settings.language
         // Enforce max roaming count if lowered
         var roamingCount = 0
         for idx in state.owned.indices {
@@ -1015,7 +1076,7 @@ final class GameStore: ObservableObject {
         let token = FriendSyncService.shared.loadToken()
         guard !token.isEmpty else {
             if force {
-                friendStatusMessage = "GitHub 토큰(gist 권한)을 입력한 뒤 공유해 주세요."
+                friendStatusMessage = L("GitHub 토큰(gist 권한)을 입력한 뒤 공유해 주세요.", "Please enter a GitHub token (gist scope) to share.")
             }
             return
         }
@@ -1029,7 +1090,7 @@ final class GameStore: ObservableObject {
         guard !isPublishingProfile else { return }
         lastAutoPublishAttempt = Date()
         isPublishingProfile = true
-        if force { friendStatusMessage = "파티를 Gist에 업로드하는 중…" }
+        if force { friendStatusMessage = L("파티를 Gist에 업로드하는 중…", "Uploading party to Gist…") }
 
         let profile = buildMyFriendProfile()
         let existingId = state.friendShare.gistId
@@ -1046,7 +1107,7 @@ final class GameStore: ObservableObject {
                 self.state.friendShare.lastPublishedAt = Date().timeIntervalSince1970
                 self.isPublishingProfile = false
                 if force {
-                    self.friendStatusMessage = "공유 완료! 주소를 친구에게 보내보세요."
+                    self.friendStatusMessage = L("공유 완료! 주소를 친구에게 보내보세요.", "Shared! Send the URL to your friends.")
                 }
                 self.saveNow()
             } catch {
@@ -1067,7 +1128,7 @@ final class GameStore: ObservableObject {
         if state.friends.contains(where: {
             ($0.gistId != nil && $0.gistId == parsed.gistId) || $0.sourceUrl == parsed.sourceUrl
         }) {
-            friendStatusMessage = "이미 등록된 친구입니다. 새로고침합니다."
+            friendStatusMessage = L("이미 등록된 친구입니다. 새로고침합니다.", "Friend already added. Refreshing…")
             refreshAllFriends()
             return
         }
@@ -1081,7 +1142,7 @@ final class GameStore: ObservableObject {
             lastError: nil
         )
         state.friends.insert(entry, at: 0)
-        friendStatusMessage = "친구 파티 불러오는 중…"
+        friendStatusMessage = L("친구 파티 불러오는 중…", "Loading friend's party…")
         saveNow()
         refreshFriend(id: entry.id)
     }
@@ -1104,7 +1165,7 @@ final class GameStore: ObservableObject {
             return
         }
         guard let prof = state.friends[idx].cachedProfile, let lead = prof.roaming.first else {
-            friendStatusMessage = "불러온 포켓몬이 없어 초대할 수 없습니다."
+            friendStatusMessage = L("불러온 포켓몬이 없어 초대할 수 없습니다.", "No loaded Pokémon to invite.")
             return
         }
         // Enforce max 3 simultaneous guest visitors
@@ -1133,7 +1194,7 @@ final class GameStore: ObservableObject {
                     self.state.friends[idx].lastFetchedAt = Date().timeIntervalSince1970
                     self.state.friends[idx].lastError = nil
                     self.recordSeenFromFriendProfile(prof)
-                    self.friendStatusMessage = "\(prof.nickname)님의 파티를 불러왔어요!"
+                    self.friendStatusMessage = L("\(prof.nickname)님의 파티를 불러왔어요!", "Loaded \(prof.nickname)'s party!")
                     self.saveNow()
                     if self.state.friends[idx].isVisiting {
                         self.onOverlayConfigChanged?()
@@ -1189,17 +1250,17 @@ final class GameStore: ObservableObject {
     func pushCloudSave() {
         let token = FriendSyncService.shared.loadToken()
         guard !token.isEmpty else {
-            cloudSyncMessage = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            cloudSyncMessage = L("먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요.", "Please save a GitHub token (gist scope) in the Friends tab first.")
             return
         }
         guard !isCloudSyncing else { return }
         applyTimeTick()
         isCloudSyncing = true
-        cloudSyncMessage = "클라우드에 백업하는 중…"
+        cloudSyncMessage = L("클라우드에 백업하는 중…", "Backing up to cloud…")
 
         guard let encoded = try? JSONEncoder().encode(state) else {
             isCloudSyncing = false
-            cloudSyncMessage = "세이브 인코딩 실패"
+            cloudSyncMessage = L("세이브 인코딩 실패", "Failed to encode save data")
             return
         }
         let existingId = state.friendShare.cloudSaveGistId
@@ -1214,7 +1275,7 @@ final class GameStore: ObservableObject {
                 self.state.friendShare.cloudSaveGistId = gid
                 self.state.friendShare.lastCloudSyncAt = Date().timeIntervalSince1970
                 self.isCloudSyncing = false
-                self.cloudSyncMessage = "백업 완료! 다른 기기에서 [불러오기]로 이어할 수 있어요."
+                self.cloudSyncMessage = L("백업 완료! 다른 기기에서 [불러오기]로 이어할 수 있어요.", "Backup complete! Use Pull on another device to continue.")
                 self.saveNow()
             } catch {
                 self.isCloudSyncing = false
@@ -1226,12 +1287,12 @@ final class GameStore: ObservableObject {
     func pullCloudSave() {
         let token = FriendSyncService.shared.loadToken()
         guard !token.isEmpty else {
-            cloudSyncMessage = "먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요."
+            cloudSyncMessage = L("먼저 [친구] 탭에서 GitHub 토큰(gist 권한)을 입력·저장해 주세요.", "Please save a GitHub token (gist scope) in the Friends tab first.")
             return
         }
         guard !isCloudSyncing else { return }
         isCloudSyncing = true
-        cloudSyncMessage = "클라우드 백업을 찾는 중…"
+        cloudSyncMessage = L("클라우드 백업을 찾는 중…", "Looking for cloud backup…")
 
         let existingId = state.friendShare.cloudSaveGistId
 
@@ -1243,7 +1304,7 @@ final class GameStore: ObservableObject {
                 )
                 guard var remote = try? JSONDecoder().decode(PersistedState.self, from: data) else {
                     self.isCloudSyncing = false
-                    self.cloudSyncMessage = "백업 파일 형식이 올바르지 않습니다."
+                    self.cloudSyncMessage = L("백업 파일 형식이 올바르지 않습니다.", "Invalid backup file format.")
                     return
                 }
                 // Keep THIS machine's local token baseline & display settings so tokens from both PCs add up cleanly!
@@ -1255,8 +1316,8 @@ final class GameStore: ObservableObject {
 
                 self.state = remote
                 self.isCloudSyncing = false
-                self.cloudSyncMessage = "불러오기 완료! (\(remote.owned.count)마리 · \(remote.coins)코인)"
-                self.pushEvent("☁️ 클라우드 세이브 동기화 완료 (\(remote.owned.count)마리)")
+                self.cloudSyncMessage = L("불러오기 완료! (\(remote.owned.count)마리 · \(remote.coins)코인)", "Pulled save! (\(remote.owned.count) Pokémon · \(remote.coins) coins)")
+                self.pushEvent(L("☁️ 클라우드 세이브 동기화 완료 (\(remote.owned.count)마리)", "☁️ Cloud save synced (\(remote.owned.count) Pokémon)"))
                 self.saveNow()
                 self.onOverlayConfigChanged?()
             } catch {
@@ -1285,7 +1346,7 @@ final class GameStore: ObservableObject {
             if !state.discoveredSpeciesIds.contains(sid) && !state.seenSpeciesIds.contains(sid) {
                 state.seenSpeciesIds.insert(sid)
                 if let sp = PokemonCatalog.shared.species(id: sid) {
-                    newlySeenNames.append(sp.nameKo)
+                    newlySeenNames.append(sp.displayName)
                 }
             } else {
                 state.seenSpeciesIds.insert(sid)
@@ -1294,8 +1355,8 @@ final class GameStore: ObservableObject {
         if !newlySeenNames.isEmpty {
             let summary = newlySeenNames.count == 1
                 ? newlySeenNames[0]
-                : "\(newlySeenNames[0]) 외 \(newlySeenNames.count - 1)종"
-            pushEvent("👀 \(profile.nickname)의 \(summary) 도감에 '본 포켓몬' 등록!")
+                : L("\(newlySeenNames[0]) 외 \(newlySeenNames.count - 1)종", "\(newlySeenNames[0]) +\(newlySeenNames.count - 1) more")
+            pushEvent(L("👀 \(profile.nickname)의 \(summary) 도감에 '본 포켓몬' 등록!", "👀 Registered \(summary) from \(profile.nickname) as Seen in Pokédex!"))
         }
     }
 }

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from .catalog import GENDER_SYMBOL, PokemonCatalog, PokemonSpecialForm, PokemonSpecies
 from .friend_sync import VisitingGuest
 from .game_state import GameStore, OwnedPokemon
+from .l10n import L
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 from .win_desktop import (
     IS_WINDOWS,
@@ -274,7 +275,7 @@ class RoamingOverlayWindow(QWidget):
         actor.action = "Hop"
         actor.state_until = now + 3.2
         shiny = " ✨" if pet.is_shiny else ""
-        actor.show_bubble(f"🥚 {species.name_ko}{shiny} 합류!", 4.5, now)
+        actor.show_bubble(L(f"🥚 {species.name_ko}{shiny} 합류!", f"🥚 {species.name_en}{shiny} joined!"), 4.5, now)
 
     def celebrate_evolution(
         self, pet: OwnedPokemon, _old_sp: PokemonSpecies, new_sp: PokemonSpecies
@@ -287,7 +288,7 @@ class RoamingOverlayWindow(QWidget):
         actor.state = "hopping"
         actor.action = "Hop"
         actor.state_until = now + 3.5
-        actor.show_bubble(f"✨ {new_sp.name_ko}(으)로 진화!", 5.0, now)
+        actor.show_bubble(L(f"✨ {new_sp.name_ko}(으)로 진화!", f"✨ Evolved into {new_sp.name_en}!"), 5.0, now)
 
     def celebrate_transform(self, pet: OwnedPokemon, form: PokemonSpecialForm) -> None:
         self.sync_actors()
@@ -299,7 +300,7 @@ class RoamingOverlayWindow(QWidget):
         actor.action = "Hop"
         actor.state_until = now + 3.2
         icon = "💎" if form.kind == "mega" else "🌋"
-        actor.show_bubble(f"{icon} {form.name_ko}!", 4.5, now)
+        actor.show_bubble(f"{icon} {form.display_name(actor.species)}!", 4.5, now)
 
     def celebrate_guest_arrival(self, guest: VisitingGuest) -> None:
         self.sync_actors()
@@ -310,7 +311,7 @@ class RoamingOverlayWindow(QWidget):
         actor.state = "hopping"
         actor.action = "Hop"
         actor.state_until = now + 3.0
-        actor.show_bubble(f"🤝 {guest.friend_nickname} 놀러옴!", 4.0, now)
+        actor.show_bubble(L(f"🤝 {guest.friend_nickname} 놀러옴!", f"🤝 {guest.friend_nickname} visited!"), 4.0, now)
 
     def celebrate_tokens(self, delta: int) -> None:
         if self.store.settings.is_hidden_by_boss_key or not self.actors:
@@ -661,9 +662,9 @@ class RoamingOverlayWindow(QWidget):
             if settings.show_name_labels_on_hover and (is_dragged or dist_mouse < 46.0):
                 shiny = "✨ " if actor.is_shiny else ""
                 f_prefix = ("💎 " if form.kind == "mega" else "🌋 ") if form else ""
-                d_name = form.name_ko if form else actor.species.name_ko
+                d_name = form.display_name(actor.species) if form else actor.species.display_name
                 if actor.is_guest:
-                    owner = actor.guest_owner_nickname or "친구"
+                    owner = actor.guest_owner_nickname or L("친구", "Friend")
                     g_sym = f" {GENDER_SYMBOL.get(actor.guest_gender, '')}" if GENDER_SYMBOL.get(actor.guest_gender) else ""
                     tag = f"🤝 [{owner}] {f_prefix}{shiny}{d_name}{g_sym} Lv.{actor.guest_level}"
                     bg_c = QColor(20, 108, 132, 190)

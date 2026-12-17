@@ -410,7 +410,7 @@ final class RoamingOverlayController {
         actor.behavior = .hopping(until: now + 3.2)
         actor.currentAction = .hop
         let shiny = pet.isShiny ? " ✨" : ""
-        actor.showBubble("🥚 \(species.nameKo)\(shiny) 합류!", duration: 4.5, now: now)
+        actor.showBubble(L("🥚 \(species.nameKo)\(shiny) 합류!", "🥚 \(species.nameEn)\(shiny) joined!"), duration: 4.5, now: now)
     }
 
     func celebrateEvolution(pet: OwnedPokemon, oldSpecies: PokemonSpecies, newSpecies: PokemonSpecies) {
@@ -419,7 +419,7 @@ final class RoamingOverlayController {
         guard let actor = actors[pet.id] else { return }
         actor.behavior = .hopping(until: now + 3.5)
         actor.currentAction = .hop
-        actor.showBubble("✨ \(newSpecies.nameKo)(으)로 진화!", duration: 5.0, now: now)
+        actor.showBubble(L("✨ \(newSpecies.nameKo)(으)로 진화!", "✨ Evolved into \(newSpecies.nameEn)!"), duration: 5.0, now: now)
     }
 
     func celebrateTransform(pet: OwnedPokemon, form: PokemonSpecialForm) {
@@ -429,7 +429,8 @@ final class RoamingOverlayController {
         actor.behavior = .hopping(until: now + 3.2)
         actor.currentAction = .hop
         let icon = form.kind == .mega ? "💎" : "🌋"
-        actor.showBubble("\(icon) \(form.nameKo)!", duration: 4.5, now: now)
+        let formName = form.displayName(for: actor.species)
+        actor.showBubble("\(icon) \(formName)!", duration: 4.5, now: now)
     }
 
     func celebrateGuestArrival(_ guest: VisitingGuest) {
@@ -438,7 +439,7 @@ final class RoamingOverlayController {
         guard let actor = actors[guest.friendId] else { return }
         actor.behavior = .hopping(until: now + 3.0)
         actor.currentAction = .hop
-        actor.showBubble("🤝 \(guest.friendNickname) 놀러옴!", duration: 4.0, now: now)
+        actor.showBubble(L("🤝 \(guest.friendNickname) 놀러옴!", "🤝 \(guest.friendNickname) visited!"), duration: 4.0, now: now)
     }
 
     func celebrateTokens(delta: Int64) {
@@ -686,10 +687,10 @@ final class RoamingOverlayController {
                 } else {
                     formPrefix = ""
                 }
-                let displayName = actor.activeForm?.nameKo ?? actor.species.nameKo
+                let displayName = actor.activeForm?.displayName(for: actor.species) ?? actor.species.displayName
                 let labelText: String
                 if actor.isGuest {
-                    let owner = actor.guestOwnerNickname ?? "친구"
+                    let owner = actor.guestOwnerNickname ?? L("친구", "Friend")
                     let gLvl = actor.guestLevel ?? 1
                     let gSym = (actor.guestGender?.symbol.isEmpty == false) ? " \(actor.guestGender!.symbol)" : ""
                     labelText = "🤝 [\(owner)] \(formPrefix)\(shinyMark)\(displayName)\(gSym) Lv.\(gLvl)"

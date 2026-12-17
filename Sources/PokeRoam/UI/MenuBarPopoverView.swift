@@ -2,17 +2,35 @@ import AppKit
 import SwiftUI
 
 enum MainTab: String, CaseIterable {
-    case home = "홈"
-    case box = "보유"
-    case shop = "상점"
-    case friends = "친구"
-    case dex = "도감"
-    case settings = "설정"
+    case home
+    case box
+    case shop
+    case friends
+    case dex
+    case settings
+
+    var label: String {
+        switch self {
+        case .home: return L("홈", "Home")
+        case .box: return L("보유", "Party")
+        case .shop: return L("상점", "Shop")
+        case .friends: return L("친구", "Friends")
+        case .dex: return L("도감", "Dex")
+        case .settings: return L("설정", "Config")
+        }
+    }
 }
 
 enum ShopSubTab: String, CaseIterable {
-    case general = "일반 상점"
-    case evolution = "진화 상점"
+    case general
+    case evolution
+
+    var label: String {
+        switch self {
+        case .general: return L("일반 상점", "General")
+        case .evolution: return L("진화 상점", "Evolution")
+        }
+    }
 }
 
 @MainActor
@@ -314,7 +332,7 @@ struct MenuBarPopoverView: View {
 
             Picker("", selection: $uiState.selectedTab) {
                 ForEach(MainTab.allCases, id: \.self) { tab in
-                    Text(tab.rawValue).tag(tab)
+                    Text(tab.label).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
@@ -365,10 +383,16 @@ struct MenuBarPopoverView: View {
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .help("새 업데이트 있음 (현재 v\(store.localAppVersion) → v\(upd.version))\n\(upd.notes)\n클릭해서 GitHub 열기 (git pull 후 재실행)")
+                        .help(L(
+                            "새 업데이트 있음 (현재 v\(store.localAppVersion) → v\(upd.version))\n\(upd.notes)\n클릭해서 GitHub 열기 (git pull 후 재실행)",
+                            "Update available (v\(store.localAppVersion) → v\(upd.version))\n\(upd.notes)\nClick to open GitHub"
+                        ))
                     }
                 }
-                Text("도감 \(store.state.discoveredSpeciesIds.count) / \(PokemonCatalog.shared.allSpecies.count) · 바탕화면 \(store.roamingPokemon.count + store.visitingGuests.count)마리")
+                Text(L(
+                    "도감 \(store.state.discoveredSpeciesIds.count) / \(PokemonCatalog.shared.allSpecies.count) · 바탕화면 \(store.roamingPokemon.count + store.visitingGuests.count)마리",
+                    "Dex \(store.state.discoveredSpeciesIds.count) / \(PokemonCatalog.shared.allSpecies.count) · Roaming \(store.roamingPokemon.count + store.visitingGuests.count)"
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -385,7 +409,7 @@ struct MenuBarPopoverView: View {
             .background(Color.yellow.opacity(0.18))
             .foregroundStyle(.orange)
             .clipShape(Capsule())
-            .help("모으령의 코인 (토큰 1M당 +0.35코인)")
+            .help(L("모으령의 코인 (토큰 1M당 +0.35코인)", "Gimmighoul Coins (+0.35 per 1M tokens)"))
 
             Button {
                 TokenTracker.shared.scanNow()
@@ -393,14 +417,14 @@ struct MenuBarPopoverView: View {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.borderless)
-            .help("토큰 로그 지금 새로고침")
+            .help(L("토큰 로그 지금 새로고침", "Refresh token logs now"))
 
             Button {
                 store.toggleBossKey()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: store.state.settings.isHiddenByBossKey ? "eye.slash.fill" : "eye.fill")
-                    Text(store.state.settings.isHiddenByBossKey ? "숨김 중" : "보스 키")
+                    Text(store.state.settings.isHiddenByBossKey ? L("숨김 중", "Hidden") : L("보스 키", "Boss Key"))
                         .font(.caption.weight(.semibold))
                 }
                 .padding(.horizontal, 8)
@@ -410,7 +434,7 @@ struct MenuBarPopoverView: View {
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("화면 공유용 전체 숨기기/보이기 (⌘⌥⇧P)")
+            .help(L("화면 공유용 전체 숨기기/보이기 (⌘⌥⇧P)", "Hide/show all desktop Pokémon (⌘⌥⇧P)"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -442,7 +466,7 @@ struct MenuBarPopoverView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 ItemSpriteView(kind: .pokemonEgg, size: 17)
-                Text("부화 중인 알")
+                Text(L("부화 중인 알", "Incubating Egg"))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text("\(pct)%")
@@ -458,7 +482,7 @@ struct MenuBarPopoverView: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("시간 \(100 - tokenSharePct)% · 토큰 가속 \(tokenSharePct)%")
+                Text(L("시간 \(100 - tokenSharePct)% · 토큰 가속 \(tokenSharePct)%", "Time \(100 - tokenSharePct)% · Token Boost \(tokenSharePct)%"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -471,7 +495,7 @@ struct MenuBarPopoverView: View {
     private var tokenCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("⚡ 오늘의 토큰 가속")
+                Text(L("⚡ 오늘의 토큰 가속", "⚡ Today's Token Boost"))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text(formatTokens(store.todayTotalTokens))
@@ -484,12 +508,12 @@ struct MenuBarPopoverView: View {
             }
 
             HStack {
-                Text("누적 추적 토큰: \(formatTokens(store.state.totalTokensTracked))")
+                Text(L("누적 추적 토큰: \(formatTokens(store.state.totalTokensTracked))", "Total tracked: \(formatTokens(store.state.totalTokensTracked))"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let last = store.lastTokenScanDate {
-                    Text("동기화 \(Self.timeFormatter.string(from: last))")
+                    Text(L("동기화 \(Self.timeFormatter.string(from: last))", "Synced \(Self.timeFormatter.string(from: last))"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -520,14 +544,14 @@ struct MenuBarPopoverView: View {
         let guests = store.visitingGuests
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("🐾 바탕화면 활동 중 (\(party.count)/\(store.state.settings.maxRoamingCount))")
+                Text(L("🐾 바탕화면 활동 중 (\(party.count)/\(store.state.settings.maxRoamingCount))", "🐾 Roaming (\(party.count)/\(store.state.settings.maxRoamingCount))"))
                     .font(.subheadline.weight(.semibold))
-                Text("· 도트 클릭 시 대표")
+                Text(L("· 도트 클릭 시 대표", "· Click sprite for Lead"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if store.state.owned.count > party.count {
-                    Button("보유함 보기") {
+                    Button(L("보유함 보기", "View Party")) {
                         uiState.selectedTab = .box
                     }
                     .font(.caption)
@@ -536,7 +560,7 @@ struct MenuBarPopoverView: View {
             }
 
             if party.isEmpty {
-                Text("현재 바탕화면에 나와 있는 포켓몬이 없어요. 보유 탭에서 꺼내줄 수 있습니다.")
+                Text(L("현재 바탕화면에 나와 있는 포켓몬이 없어요. 보유 탭에서 꺼내줄 수 있습니다.", "No Pokémon roaming right now. Send them out from the Party tab."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -552,7 +576,7 @@ struct MenuBarPopoverView: View {
                 Divider()
                     .padding(.vertical, 2)
                 HStack {
-                    Text("🤝 놀러온 친구 포켓몬 (\(guests.count)/\(GameStore.maxVisitingGuests))")
+                    Text(L("🤝 놀러온 친구 포켓몬 (\(guests.count)/\(GameStore.maxVisitingGuests))", "🤝 Visiting Friends (\(guests.count)/\(GameStore.maxVisitingGuests))"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.teal)
                     Spacer()
@@ -588,7 +612,7 @@ struct MenuBarPopoverView: View {
                         .background(Color.teal.opacity(0.22))
                         .foregroundStyle(.teal)
                         .clipShape(Capsule())
-                    Text(sform?.nameKo ?? species.nameKo)
+                    Text(sform?.displayName(for: species) ?? species.displayName)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     if guest.pet.gender != .genderless {
@@ -604,7 +628,7 @@ struct MenuBarPopoverView: View {
                     Text("Lv.\(guest.pet.level)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Text(species.rarity.labelKo)
+                    Text(species.rarity.label)
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -617,7 +641,7 @@ struct MenuBarPopoverView: View {
             Button {
                 store.toggleFriendVisiting(guest.friendId)
             } label: {
-                Text("돌려보내기")
+                Text(L("돌려보내기", "Send Home"))
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -634,7 +658,7 @@ struct MenuBarPopoverView: View {
 
     private var recentEventsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("📜 최근 소식")
+            Text(L("📜 최근 소식", "📜 Recent Activity"))
                 .font(.subheadline.weight(.semibold))
             ForEach(store.recentEvents.prefix(4)) { ev in
                 HStack {
@@ -659,11 +683,11 @@ struct MenuBarPopoverView: View {
         ScrollView {
             VStack(spacing: 8) {
                 HStack {
-                    Text("보유 포켓몬 \(store.state.owned.count)마리")
+                    Text(L("보유 포켓몬 \(store.state.owned.count)마리", "Owned: \(store.state.owned.count)"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("활동 중 \(store.roamingPokemon.count) / 최대 \(store.state.settings.maxRoamingCount)")
+                    Text(L("활동 중 \(store.roamingPokemon.count) / 최대 \(store.state.settings.maxRoamingCount)", "Roaming \(store.roamingPokemon.count) / \(store.state.settings.maxRoamingCount)"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -699,21 +723,23 @@ struct MenuBarPopoverView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help(isLead ? "현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)" : "클릭해서 대표 포켓몬으로 지정")
+                .help(isLead
+                    ? L("현재 대표 포켓몬 (파티 최상단 · 친구 방문 대표)", "Current Lead Pokémon (top of party & friend visits)")
+                    : L("클릭해서 대표 포켓몬으로 지정", "Click to set as Lead Pokémon"))
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         if let form = activeForm {
                             ItemSpriteView(kind: form.kind == .mega ? .megaStone : .maxSoup, size: 13)
                         }
-                        Text(pet.displayNameKo)
+                        Text(pet.displayName)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         if isLead {
                             HStack(spacing: 2) {
                                 Image(systemName: "crown.fill")
                                     .font(.system(size: 8.5))
-                                Text("대표")
+                                Text(L("대표", "Lead"))
                                     .font(.system(size: 9.5, weight: .bold))
                             }
                             .padding(.horizontal, 5)
@@ -735,7 +761,7 @@ struct MenuBarPopoverView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text(species.rarity.labelKo)
+                        Text(species.rarity.label)
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
@@ -752,7 +778,7 @@ struct MenuBarPopoverView: View {
                             ProgressView(value: evo.progress)
                                 .progressViewStyle(.linear)
                                 .tint(barTint)
-                            Text(pet.isHoldingEverstone ? "진화 잠금" : evo.label)
+                            Text(pet.isHoldingEverstone ? L("진화 잠금", "Evo Locked") : evo.label)
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(pet.isHoldingEverstone ? .orange : .secondary)
                                 .frame(minWidth: 68, alignment: .trailing)
@@ -776,7 +802,7 @@ struct MenuBarPopoverView: View {
                 Button {
                     store.toggleRoaming(for: pet.id)
                 } label: {
-                    Text(pet.isRoaming ? "쉬기" : "출동")
+                    Text(pet.isRoaming ? L("쉬기", "Rest") : L("출동", "Roam"))
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -821,7 +847,7 @@ struct MenuBarPopoverView: View {
                                 } label: {
                                     HStack(spacing: 3) {
                                         EvoItemSpriteView(slug: itemId, size: 12)
-                                        Text("\(itemDef.nameKo) → \(targetSp.nameKo)")
+                                        Text("\(itemDef.displayName) → \(targetSp.displayName)")
                                     }
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 7)
@@ -831,7 +857,7 @@ struct MenuBarPopoverView: View {
                                     .clipShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
-                                .help("클릭해서 \(targetSp.nameKo)(으)로 진화 (보유 \(ownedQty)개)")
+                                .help(L("클릭해서 \(targetSp.nameKo)(으)로 진화 (보유 \(ownedQty)개)", "Click to evolve into \(targetSp.nameEn) (Owned: \(ownedQty))"))
                             }
                         }
                         if pet.isHoldingEverstone || canEquipEverstone {
@@ -840,7 +866,7 @@ struct MenuBarPopoverView: View {
                             } label: {
                                 HStack(spacing: 3) {
                                     ItemSpriteView(kind: .everstone, size: 12)
-                                    Text(pet.isHoldingEverstone ? "진화 잠금 해제" : "변함없는돌 장착")
+                                    Text(pet.isHoldingEverstone ? L("진화 잠금 해제", "Remove Everstone") : L("변함없는돌 장착", "Give Everstone"))
                                 }
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
@@ -858,7 +884,7 @@ struct MenuBarPopoverView: View {
                             } label: {
                                 HStack(spacing: 3) {
                                     ItemSpriteView(kind: .rareCandy, size: 12)
-                                    Text("사탕 +5Lv")
+                                    Text(L("사탕 +5Lv", "Candy +5Lv"))
                                 }
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
@@ -876,7 +902,7 @@ struct MenuBarPopoverView: View {
                             } label: {
                                 HStack(spacing: 3) {
                                     ItemSpriteView(kind: .gimmighoulCoin, size: 12)
-                                    Text("999 타부자고 진화")
+                                    Text(L("999 타부자고 진화", "999 → Gholdengo"))
                                 }
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
@@ -892,7 +918,7 @@ struct MenuBarPopoverView: View {
                             Button {
                                 store.setActiveForm(petId: pet.id, formId: nil)
                             } label: {
-                                Text("일반 폼")
+                                Text(L("일반 폼", "Base Form"))
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
@@ -907,6 +933,7 @@ struct MenuBarPopoverView: View {
                             let isActive = pet.activeFormId == form.formId
                             let spriteKind: ItemSpriteKind = form.kind == .mega ? .megaStone : .maxSoup
                             let tint: Color = form.kind == .mega ? .purple : .red
+                            let formLabel = form.displayName(for: species)
 
                             Button {
                                 if unlocked {
@@ -916,8 +943,8 @@ struct MenuBarPopoverView: View {
                                 }
                             } label: {
                                 let label = unlocked
-                                    ? (isActive ? "\(form.nameKo) 적용중" : form.nameKo)
-                                    : "\(form.nameKo) 해금"
+                                    ? (isActive ? L("\(formLabel) 적용중", "\(formLabel) Active") : formLabel)
+                                    : L("\(formLabel) 해금", "Unlock \(formLabel)")
                                 HStack(spacing: 3) {
                                     ItemSpriteView(kind: spriteKind, size: 12)
                                     Text(label)
@@ -930,7 +957,7 @@ struct MenuBarPopoverView: View {
                                 .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
-                            .help(unlocked ? "클릭해서 폼 전환" : "클릭해서 \(form.nameKo) 해금")
+                            .help(unlocked ? L("클릭해서 폼 전환", "Click to switch form") : L("클릭해서 \(formLabel) 해금", "Click to unlock \(formLabel)"))
                         }
                     }
                 }
@@ -941,11 +968,11 @@ struct MenuBarPopoverView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .contextMenu {
             if !isLead {
-                Button("👑 대표 포켓몬으로 지정") {
+                Button(L("👑 대표 포켓몬으로 지정", "👑 Set as Lead Pokémon")) {
                     store.setLeadPokemon(pet.id)
                 }
             }
-            Button(pet.isRoaming ? "바탕화면에서 쉬기" : "바탕화면으로 출동") {
+            Button(pet.isRoaming ? L("바탕화면에서 쉬기", "Rest from Desktop") : L("바탕화면으로 출동", "Send to Desktop")) {
                 store.toggleRoaming(for: pet.id)
             }
         }
@@ -960,23 +987,26 @@ struct MenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         ItemSpriteView(kind: .gimmighoulCoin, size: 18)
-                        Text("모으령의 코인")
+                        Text(L("모으령의 코인", "Gimmighoul Coins"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text("\(store.state.coins) 코인")
+                        Text(L("\(store.state.coins) 코인", "\(store.state.coins) Coins"))
                             .font(.title3.monospacedDigit().weight(.bold))
                             .foregroundStyle(.orange)
                     }
-                    Text("토큰 1M당 +0.35 · 시간당 +0.5 · 부화 +15(이로치 +60) · 진화 +25 · 누적 \(store.state.totalCoinsEarned)코인")
+                    Text(L(
+                        "토큰 1M당 +0.35 · 시간당 +0.5 · 부화 +15(이로치 +60) · 진화 +25 · 누적 \(store.state.totalCoinsEarned)코인",
+                        "+0.35 / 1M tokens · +0.5/hr · Hatch +15 (Shiny +60) · Evo +25 · Total \(store.state.totalCoinsEarned)"
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            invBadge(.megaStone, "메가스톤", store.state.inventory.megaStones)
-                            invBadge(.maxSoup, "다이수프", store.state.inventory.maxSoups)
-                            invBadge(.rareCandy, "사탕", store.state.inventory.rareCandies)
-                            invBadge(.everstone, "변함없는돌", store.state.inventory.everstones)
+                            invBadge(.megaStone, L("메가스톤", "Mega"), store.state.inventory.megaStones)
+                            invBadge(.maxSoup, L("다이수프", "Soup"), store.state.inventory.maxSoups)
+                            invBadge(.rareCandy, L("사탕", "Candy"), store.state.inventory.rareCandies)
+                            invBadge(.everstone, L("변함없는돌", "Everstone"), store.state.inventory.everstones)
                         }
                     }
                     .padding(.top, 2)
@@ -986,7 +1016,7 @@ struct MenuBarPopoverView: View {
                             if store.state.nextEggShinyBoost {
                                 HStack(spacing: 3) {
                                     ItemSpriteView(kind: .shinyCharm, size: 14)
-                                    Text("다음 알 이로치 16배 활성")
+                                    Text(L("다음 알 이로치 16배 활성", "Next Egg: 16x Shiny Active"))
                                 }
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
@@ -998,7 +1028,7 @@ struct MenuBarPopoverView: View {
                             if store.state.nextEggRareBoost {
                                 HStack(spacing: 3) {
                                     ItemSpriteView(kind: .pokemonEgg, size: 14)
-                                    Text("다음 알 레어+ 부스터 활성")
+                                    Text(L("다음 알 레어+ 부스터 활성", "Next Egg: Rare+ Active"))
                                 }
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
@@ -1017,7 +1047,7 @@ struct MenuBarPopoverView: View {
                 // Sub-tab Picker: 일반 상점 vs 진화 상점
                 Picker("", selection: $uiState.shopSubTab) {
                     ForEach(ShopSubTab.allCases, id: \.self) { sub in
-                        Text(sub.rawValue).tag(sub)
+                        Text(sub.label).tag(sub)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -1029,7 +1059,10 @@ struct MenuBarPopoverView: View {
                         generalShopRow(item: item, subtitleOverride: nil, highlight: false)
                     }
 
-                    Text("구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 사용할 수 있어요.")
+                    Text(L(
+                        "구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 사용할 수 있어요.",
+                        "Use purchased Rare Candies & Everstones directly under each Pokémon in the Home or Party tab."
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
@@ -1062,10 +1095,10 @@ struct MenuBarPopoverView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(item.nameKo)
+                    Text(item.displayName)
                         .font(.subheadline.weight(.semibold))
                     if ownedSpecialCount > 0 {
-                        Text("보유 x\(ownedSpecialCount)")
+                        Text(L("보유 x\(ownedSpecialCount)", "Owned x\(ownedSpecialCount)"))
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
@@ -1074,7 +1107,7 @@ struct MenuBarPopoverView: View {
                             .clipShape(Capsule())
                     }
                 }
-                Text(subtitleOverride ?? item.descriptionKo)
+                Text(subtitleOverride ?? item.displayDescription)
                     .font(.caption2)
                     .foregroundStyle(highlight ? .teal : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1089,7 +1122,7 @@ struct MenuBarPopoverView: View {
                     if !alreadyActive {
                         ItemSpriteView(kind: .gimmighoulCoin, size: 13)
                     }
-                    Text(alreadyActive ? "적용중" : "\(item.price)")
+                    Text(alreadyActive ? L("적용중", "Active") : "\(item.price)")
                 }
                 .font(.caption.monospacedDigit().weight(.bold))
                 .padding(.horizontal, 10)
@@ -1116,19 +1149,22 @@ struct MenuBarPopoverView: View {
         // Recommended section for currently owned Pokémon (includes Mega Stone, Max Soup, and 26 Evo Items!)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text("⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템")
+                Text(L("⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템", "⭐ Usable on Your Pokémon Now"))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.teal)
                 Spacer()
                 if totalRecommended > 0 {
-                    Text("\(totalRecommended)종")
+                    Text(L("\(totalRecommended)종", "\(totalRecommended)"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
 
             if totalRecommended == 0 {
-                Text("현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.")
+                Text(L(
+                    "현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.",
+                    "None of your Pokémon need an evolution or special form item right now. You can stock up below."
+                ))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
@@ -1136,20 +1172,20 @@ struct MenuBarPopoverView: View {
                 if !megaTargets.isEmpty {
                     generalShopRow(
                         item: .megaStone,
-                        subtitleOverride: "사용 가능: \(megaTargets.joined(separator: ", "))",
+                        subtitleOverride: L("사용 가능: \(megaTargets.joined(separator: ", "))", "Usable on: \(megaTargets.joined(separator: ", "))"),
                         highlight: true
                     )
                 }
                 if !gmaxTargets.isEmpty {
                     generalShopRow(
                         item: .maxSoup,
-                        subtitleOverride: "사용 가능: \(gmaxTargets.joined(separator: ", "))",
+                        subtitleOverride: L("사용 가능: \(gmaxTargets.joined(separator: ", "))", "Usable on: \(gmaxTargets.joined(separator: ", "))"),
                         highlight: true
                     )
                 }
                 ForEach(recommendedEvo) { item in
                     let targetNames = ownedNamesUsingEvoItem(item.id)
-                    evoShopRow(item: item, subtitleOverride: "사용 가능: \(targetNames.joined(separator: ", "))", highlight: true)
+                    evoShopRow(item: item, subtitleOverride: L("사용 가능: \(targetNames.joined(separator: ", "))", "Usable on: \(targetNames.joined(separator: ", "))"), highlight: true)
                 }
             }
         }
@@ -1159,7 +1195,7 @@ struct MenuBarPopoverView: View {
 
         // Special Forms (Mega Stone & Max Soup)
         VStack(alignment: .leading, spacing: 6) {
-            Text("특수 진화 (메가진화 · 거다이맥스)")
+            Text(L("특수 진화 (메가진화 · 거다이맥스)", "Special Forms (Mega · Gigantamax)"))
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
@@ -1172,7 +1208,7 @@ struct MenuBarPopoverView: View {
         ForEach(EvoItemCategory.allCases, id: \.self) { category in
             let items = PokemonCatalog.allEvoItems.filter { $0.category == category }
             VStack(alignment: .leading, spacing: 6) {
-                Text(category.titleKo)
+                Text(category.title)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
@@ -1190,8 +1226,9 @@ struct MenuBarPopoverView: View {
         for pet in store.state.owned {
             guard let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { continue }
             let hasLocked = sp.specialForms.contains { $0.kind == kind && !pet.unlockedFormIds.contains($0.formId) }
-            if hasLocked && !names.contains(sp.nameKo) {
-                names.append(sp.nameKo)
+            let n = sp.displayName
+            if hasLocked && !names.contains(n) {
+                names.append(n)
             }
         }
         return names
@@ -1202,8 +1239,9 @@ struct MenuBarPopoverView: View {
         for pet in store.state.owned {
             guard let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { continue }
             if sp.eligibleItemEvolutions(for: pet.gender).contains(where: { $0.itemId == itemId }) {
-                if !names.contains(sp.nameKo) {
-                    names.append(sp.nameKo)
+                let n = sp.displayName
+                if !names.contains(n) {
+                    names.append(n)
                 }
             }
         }
@@ -1222,10 +1260,10 @@ struct MenuBarPopoverView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(item.nameKo)
+                    Text(item.displayName)
                         .font(.subheadline.weight(.semibold))
                     if ownedCount > 0 {
-                        Text("보유 x\(ownedCount)")
+                        Text(L("보유 x\(ownedCount)", "Owned x\(ownedCount)"))
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
@@ -1234,7 +1272,7 @@ struct MenuBarPopoverView: View {
                             .clipShape(Capsule())
                     }
                 }
-                Text(subtitleOverride ?? item.descriptionKo)
+                Text(subtitleOverride ?? item.displayDescription)
                     .font(.caption2)
                     .foregroundStyle(highlight ? .teal : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1295,10 +1333,10 @@ struct MenuBarPopoverView: View {
                 // 1. My Party Share Card
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("🤝 내 파티 공유 (macOS ↔ Windows)")
+                        Text(L("🤝 내 파티 공유 (macOS ↔ Windows)", "🤝 Share My Party (macOS ↔ Windows)"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Button(uiState.showShareSetup ? "접기" : "설정") {
+                        Button(uiState.showShareSetup ? L("접기", "Hide") : L("설정", "Setup")) {
                             uiState.showShareSetup.toggle()
                         }
                         .font(.caption)
@@ -1308,23 +1346,23 @@ struct MenuBarPopoverView: View {
                     if uiState.showShareSetup {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                Text("닉네임")
+                                Text(L("닉네임", "Name"))
                                     .font(.caption)
                                     .frame(width: 44, alignment: .leading)
-                                TextField("트레이너", text: $uiState.friendNicknameInput)
+                                TextField(L("트레이너", "Trainer"), text: $uiState.friendNicknameInput)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.caption)
                             }
                             HStack(spacing: 4) {
-                                Text("토큰")
+                                Text(L("토큰", "Token"))
                                     .font(.caption)
                                     .frame(width: 40, alignment: .leading)
                                 if uiState.showFriendToken {
-                                    TextField("GitHub PAT (gist 권한만 필요)", text: $uiState.friendTokenInput)
+                                    TextField(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"), text: $uiState.friendTokenInput)
                                         .textFieldStyle(.roundedBorder)
                                         .font(.caption)
                                 } else {
-                                    SecureField("GitHub PAT (gist 권한만 필요)", text: $uiState.friendTokenInput)
+                                    SecureField(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"), text: $uiState.friendTokenInput)
                                         .textFieldStyle(.roundedBorder)
                                         .font(.caption)
                                 }
@@ -1335,7 +1373,7 @@ struct MenuBarPopoverView: View {
                                         .font(.caption)
                                 }
                                 .buttonStyle(.borderless)
-                                .help(uiState.showFriendToken ? "토큰 숨기기" : "토큰 표시 (오타 확인)")
+                                .help(uiState.showFriendToken ? L("토큰 숨기기", "Hide token") : L("토큰 표시 (오타 확인)", "Show token"))
 
                                 Button {
                                     if let clip = NSPasteboard.general.string(forType: .string) {
@@ -1346,11 +1384,11 @@ struct MenuBarPopoverView: View {
                                         .font(.caption)
                                 }
                                 .buttonStyle(.borderless)
-                                .help("클립보드에서 붙여넣기")
+                                .help(L("클립보드에서 붙여넣기", "Paste from clipboard"))
                             }
                             HStack {
                                 Toggle(
-                                    "부화·진화 시 자동 갱신",
+                                    L("부화·진화 시 자동 갱신", "Auto-sync on hatch / evolution"),
                                     isOn: Binding(
                                         get: { store.state.friendShare.autoPublish },
                                         set: { val in
@@ -1364,7 +1402,7 @@ struct MenuBarPopoverView: View {
                                 )
                                 .font(.caption2)
                                 Spacer()
-                                Button("토큰 발급 열기") {
+                                Button(L("토큰 발급 열기", "Create Token")) {
                                     if let url = URL(string: "https://github.com/settings/tokens/new?scopes=gist&description=PokeRoam") {
                                         NSWorkspace.shared.open(url)
                                     }
@@ -1373,7 +1411,7 @@ struct MenuBarPopoverView: View {
                                 .buttonStyle(.link)
                             }
                             Toggle(
-                                "오늘·누적 토큰 사용량도 친구에게 공유",
+                                L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"),
                                 isOn: Binding(
                                     get: { store.state.friendShare.shareTokens },
                                     set: { val in
@@ -1387,7 +1425,10 @@ struct MenuBarPopoverView: View {
                                 )
                             )
                             .font(.caption2)
-                            Text("※ 비공개 Gist에 닉네임·활동 포켓몬·도감 수만 올라갑니다. (토큰 사용량은 위 옵션을 켠 경우에만 포함)")
+                            Text(L(
+                                "※ 비공개 Gist에 닉네임·활동 포켓몬·도감 수만 올라갑니다. (토큰 사용량은 위 옵션을 켠 경우에만 포함)",
+                                "* Only nickname, roaming party, and Dex count are uploaded to a Secret Gist. (Tokens included only if enabled above.)"
+                            ))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -1402,7 +1443,9 @@ struct MenuBarPopoverView: View {
                             )
                             store.publishMyProfile(force: true)
                         } label: {
-                            Text(store.isPublishingProfile ? "업로드 중…" : (store.state.friendShare.gistId == nil ? "내 파티 공유 시작" : "지금 갱신"))
+                            Text(store.isPublishingProfile
+                                ? L("업로드 중…", "Uploading…")
+                                : (store.state.friendShare.gistId == nil ? L("내 파티 공유 시작", "Start Sharing") : L("지금 갱신", "Sync Now")))
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
@@ -1417,9 +1460,9 @@ struct MenuBarPopoverView: View {
                             Button {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(shareUrl, forType: .string)
-                                store.friendStatusMessage = "공유 주소를 클립보드에 복사했어요!"
+                                store.friendStatusMessage = L("공유 주소를 클립보드에 복사했어요!", "Share URL copied to clipboard!")
                             } label: {
-                                Text("공유 주소 복사")
+                                Text(L("공유 주소 복사", "Copy Share URL"))
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
@@ -1432,7 +1475,7 @@ struct MenuBarPopoverView: View {
 
                         Spacer()
                         if let ts = store.state.friendShare.lastPublishedAt {
-                            Text("공유 \(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))")
+                            Text(L("공유 \(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))", "Synced \(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))"))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -1451,7 +1494,7 @@ struct MenuBarPopoverView: View {
 
                 // 2. Add Friend Bar
                 HStack(spacing: 5) {
-                    TextField("친구 Gist 주소 또는 ID 붙여넣기", text: $uiState.friendSourceInput)
+                    TextField(L("친구 Gist 주소 또는 ID 붙여넣기", "Paste friend's Gist URL or ID"), text: $uiState.friendSourceInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption)
                     Button {
@@ -1463,8 +1506,8 @@ struct MenuBarPopoverView: View {
                             .font(.caption)
                     }
                     .buttonStyle(.borderless)
-                    .help("클립보드에서 붙여넣기")
-                    Button("추가") {
+                    .help(L("클립보드에서 붙여넣기", "Paste from clipboard"))
+                    Button(L("추가", "Add")) {
                         let input = uiState.friendSourceInput
                         uiState.friendSourceInput = ""
                         store.addFriend(sourceInput: input)
@@ -1481,23 +1524,26 @@ struct MenuBarPopoverView: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(store.isRefreshingFriends)
-                    .help("친구 파티 전체 새로고침")
+                    .help(L("친구 파티 전체 새로고침", "Refresh all friends"))
                 }
 
                 // 3. Friends List
                 HStack {
-                    Text("친구 \(store.state.friends.count)명")
+                    Text(L("친구 \(store.state.friends.count)명", "Friends (\(store.state.friends.count))"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("바탕화면 놀러오기 \(store.visitingGuests.count) / \(GameStore.maxVisitingGuests)")
+                    Text(L("바탕화면 놀러오기 \(store.visitingGuests.count) / \(GameStore.maxVisitingGuests)", "Visiting \(store.visitingGuests.count) / \(GameStore.maxVisitingGuests)"))
                         .font(.caption)
                         .foregroundStyle(.teal)
                 }
                 .padding(.horizontal, 4)
 
                 if store.state.friends.isEmpty {
-                    Text("친구의 공유 주소(Gist URL 또는 ID)를 추가하면 친구의 파티·도감을 구경하고 대표 포켓몬을 내 바탕화면으로 초대할 수 있어요. (친구 추가에는 GitHub 토큰이 필요 없습니다)")
+                    Text(L(
+                        "친구의 공유 주소(Gist URL 또는 ID)를 추가하면 친구의 파티·도감을 구경하고 대표 포켓몬을 내 바탕화면으로 초대할 수 있어요. (친구 추가에는 GitHub 토큰이 필요 없습니다)",
+                        "Add a friend's Gist URL or ID to view their party & invite their Lead Pokémon onto your desktop. (No GitHub token needed to add friends.)"
+                    ))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(12)
@@ -1519,7 +1565,7 @@ struct MenuBarPopoverView: View {
         let prof = friend.cachedProfile
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(prof?.nickname ?? "불러오는 중…")
+                Text(prof?.nickname ?? L("불러오는 중…", "Loading…"))
                     .font(.subheadline.weight(.semibold))
                 if let plat = prof?.platform {
                     Text(plat == "windows" ? "Windows" : "macOS")
@@ -1535,7 +1581,7 @@ struct MenuBarPopoverView: View {
                     Button {
                         store.toggleFriendVisiting(friend.id)
                     } label: {
-                        Text(friend.isVisiting ? "돌려보내기" : "놀러오기")
+                        Text(friend.isVisiting ? L("돌려보내기", "Send Home") : L("놀러오기", "Invite"))
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -1553,7 +1599,7 @@ struct MenuBarPopoverView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.borderless)
-                .help("이 친구 새로고침")
+                .help(L("이 친구 새로고침", "Refresh friend"))
 
                 Button {
                     store.removeFriend(friend.id)
@@ -1563,12 +1609,12 @@ struct MenuBarPopoverView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help("친구 삭제")
+                .help(L("친구 삭제", "Remove friend"))
             }
 
             if let prof {
                 HStack(spacing: 8) {
-                    Text("도감 \(prof.discoveredCount)종 · ✨ \(prof.shinyCount)종 · 보유 \(prof.totalOwned)마리")
+                    Text(L("도감 \(prof.discoveredCount)종 · ✨ \(prof.shinyCount)종 · 보유 \(prof.totalOwned)마리", "Dex \(prof.discoveredCount) · ✨ \(prof.shinyCount) · Owned \(prof.totalOwned)"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -1578,14 +1624,14 @@ struct MenuBarPopoverView: View {
                 }
 
                 if let todayTok = prof.todayTokens {
-                    let totalPart = prof.totalTokens.map { " · 누적 \(formatTokens($0))" } ?? ""
-                    Text("⚡ 오늘 \(formatTokens(todayTok))\(totalPart)")
+                    let totalPart = prof.totalTokens.map { L(" · 누적 \(formatTokens($0))", " · Total \(formatTokens($0))") } ?? ""
+                    Text(L("⚡ 오늘 \(formatTokens(todayTok))\(totalPart)", "⚡ Today \(formatTokens(todayTok))\(totalPart)"))
                         .font(.caption2.monospacedDigit().weight(.medium))
                         .foregroundStyle(.orange)
                 }
 
                 if prof.roaming.isEmpty {
-                    Text("활동 중인 포켓몬이 없습니다.")
+                    Text(L("활동 중인 포켓몬이 없습니다.", "No roaming Pokémon."))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 } else {
@@ -1602,7 +1648,7 @@ struct MenuBarPopoverView: View {
                                             size: 38,
                                             animated: true
                                         )
-                                        Text("\(rpet.isShiny ? "✨" : "")\(sform?.nameKo ?? sp.nameKo)")
+                                        Text("\(rpet.isShiny ? "✨" : "")\(sform?.displayName(for: sp) ?? sp.displayName)")
                                             .font(.system(size: 9.5, weight: .semibold))
                                             .lineLimit(1)
                                         Text("\(rpet.gender.symbol) Lv.\(rpet.level)")
@@ -1638,7 +1684,7 @@ struct MenuBarPopoverView: View {
 
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
-                TextField("이름 또는 번호 검색 (예: 피카츄, 0025)", text: $uiState.dexSearch)
+                TextField(L("이름 또는 번호 검색 (예: 피카츄, 0025)", "Search name or # (e.g. Pikachu, 0025)"), text: $uiState.dexSearch)
                     .textFieldStyle(.roundedBorder)
                     .font(.caption)
             }
@@ -1646,9 +1692,9 @@ struct MenuBarPopoverView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    genChip(gen: 0, title: "전체")
+                    genChip(gen: 0, title: L("전체", "All"))
                     ForEach(1...9, id: \.self) { g in
-                        genChip(gen: g, title: "\(g)세대")
+                        genChip(gen: g, title: L("\(g)세대", "Gen \(g)"))
                     }
                 }
                 .padding(.horizontal, 12)
@@ -1672,7 +1718,7 @@ struct MenuBarPopoverView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    .help("친구 파티에서 본 포켓몬 (미포획)")
+                    .help(L("친구 파티에서 본 포켓몬 (미포획)", "Seen in a friend's party (not caught)"))
                 }
                 Spacer()
                 Text("✨ \(store.state.discoveredShinyIds.count)")
@@ -1687,7 +1733,7 @@ struct MenuBarPopoverView: View {
                         let discovered = store.state.discoveredSpeciesIds.contains(sp.id)
                         let seenOnly = !discovered && store.state.seenSpeciesIds.contains(sp.id)
                         let shinyFound = store.state.discoveredShinyIds.contains(sp.id)
-                        let nameText = (discovered || seenOnly) ? sp.nameKo : "???"
+                        let nameText = (discovered || seenOnly) ? sp.displayName : "???"
                         let nameColor: Color = discovered ? .primary : .secondary
                         let cardBg: Color = discovered
                             ? Color.accentColor.opacity(0.08)
@@ -1724,7 +1770,7 @@ struct MenuBarPopoverView: View {
                         .padding(.horizontal, 4)
                         .background(cardBg)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .help(seenOnly ? "친구 파티에서 본 포켓몬 (미포획)" : "")
+                        .help(seenOnly ? L("친구 파티에서 본 포켓몬 (미포획)", "Seen in a friend's party (not caught)") : "")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -1765,12 +1811,29 @@ struct MenuBarPopoverView: View {
     private var settingsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("언어 / Language", "Language / 언어"))
+                        .font(.subheadline.weight(.semibold))
+                    Picker("", selection: Binding(
+                        get: { store.state.settings.language },
+                        set: { val in store.updateSettings { $0.language = val } }
+                    )) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(lang.displayLabel).tag(lang)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("화면 표시")
+                    Text(L("화면 표시", "Display"))
                         .font(.subheadline.weight(.semibold))
 
                     HStack {
-                        Text("도트 크기: \(String(format: "%.1fx", store.state.settings.spriteScale))")
+                        Text(L("도트 크기: \(String(format: "%.1fx", store.state.settings.spriteScale))", "Sprite Scale: \(String(format: "%.1fx", store.state.settings.spriteScale))"))
                             .font(.caption)
                         Spacer()
                         Slider(
@@ -1785,7 +1848,7 @@ struct MenuBarPopoverView: View {
                     }
 
                     HStack {
-                        Text("이동 속도: \(String(format: "%.1fx", store.state.settings.walkSpeed))")
+                        Text(L("이동 속도: \(String(format: "%.1fx", store.state.settings.walkSpeed))", "Walk Speed: \(String(format: "%.1fx", store.state.settings.walkSpeed))"))
                             .font(.caption)
                         Spacer()
                         Slider(
@@ -1800,7 +1863,7 @@ struct MenuBarPopoverView: View {
                     }
 
                     Stepper(
-                        "바탕화면 최대 마릿수: \(store.state.settings.maxRoamingCount)마리",
+                        L("바탕화면 최대 마릿수: \(store.state.settings.maxRoamingCount)마리", "Max Roaming Pokémon: \(store.state.settings.maxRoamingCount)"),
                         value: Binding(
                             get: { store.state.settings.maxRoamingCount },
                             set: { val in store.updateSettings { $0.maxRoamingCount = val } }
@@ -1809,25 +1872,25 @@ struct MenuBarPopoverView: View {
                     )
                     .font(.caption)
 
-                    Toggle("마우스 근처에 오면 반응 (♥ + 깡총)", isOn: Binding(
+                    Toggle(L("마우스 근처에 오면 반응 (♥ + 깡총)", "React to cursor nearby (♥ + Hop)"), isOn: Binding(
                         get: { store.state.settings.mouseReactionEnabled },
                         set: { val in store.updateSettings { $0.mouseReactionEnabled = val } }
                     ))
                     .font(.caption)
 
-                    Toggle("마우스 올리면 이름·레벨 표시", isOn: Binding(
+                    Toggle(L("마우스 올리면 이름·레벨 표시", "Show name & level on hover"), isOn: Binding(
                         get: { store.state.settings.showNameLabelsOnHover },
                         set: { val in store.updateSettings { $0.showNameLabelsOnHover = val } }
                     ))
                     .font(.caption)
 
-                    Toggle("멀티 모니터 전체 돌아다니기", isOn: Binding(
+                    Toggle(L("멀티 모니터 전체 돌아다니기", "Roam across all monitors"), isOn: Binding(
                         get: { store.state.settings.showAcrossAllScreens },
                         set: { val in store.updateSettings { $0.showAcrossAllScreens = val } }
                     ))
                     .font(.caption)
 
-                    Toggle("항상 앱 창 위에 표시 (기본: 바탕화면만)", isOn: Binding(
+                    Toggle(L("항상 앱 창 위에 표시 (기본: 바탕화면만)", "Always on top of windows (default: desktop only)"), isOn: Binding(
                         get: { store.state.settings.alwaysOnTop },
                         set: { val in store.updateSettings { $0.alwaysOnTop = val } }
                     ))
@@ -1838,21 +1901,24 @@ struct MenuBarPopoverView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("성장 페이스")
+                    Text(L("성장 페이스", "Growth Pacing"))
                         .font(.subheadline.weight(.semibold))
 
-                    Picker("진행 배율", selection: Binding(
+                    Picker(L("진행 배율", "Pace"), selection: Binding(
                         get: { store.state.settings.paceMultiplier },
                         set: { val in store.updateSettings { $0.paceMultiplier = val } }
                     )) {
-                        Text("0.5x (초장기전)").tag(0.5)
-                        Text("1.0x (묵직함 · 기본)").tag(1.0)
-                        Text("1.5x (적당함)").tag(1.5)
-                        Text("2.5x (쾌속)").tag(2.5)
+                        Text(L("0.5x (초장기전)", "0.5x (Slow)")).tag(0.5)
+                        Text(L("1.0x (묵직함 · 기본)", "1.0x (Default)")).tag(1.0)
+                        Text(L("1.5x (적당함)", "1.5x (Moderate)")).tag(1.5)
+                        Text(L("2.5x (쾌속)", "2.5x (Fast)")).tag(2.5)
                     }
                     .font(.caption)
 
-                    Text("기본 1.0x 기준: 순수 시간만으로 약 3.5일에 1알, Claude/agy 토큰 하루 5천만~1억 소모 시 약 1.3~2일에 1알 부화합니다.")
+                    Text(L(
+                        "기본 1.0x 기준: 순수 시간만으로 약 3.5일에 1알, Claude/agy 토큰 하루 5천만~1억 소모 시 약 1.3~2일에 1알 부화합니다.",
+                        "At 1.0x: ~3.5 days per Egg on time alone, or ~1.3–2 days at 50M–100M tokens/day."
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1861,11 +1927,14 @@ struct MenuBarPopoverView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("단축키 & 프라이버시")
+                    Text(L("단축키 & 프라이버시", "Shortcuts & Privacy"))
                         .font(.subheadline.weight(.semibold))
-                    Text("• 보스 키 (전체 숨기기/보이기): ⌘ + ⌥ + ⇧ + P")
+                    Text(L("• 보스 키 (전체 숨기기/보이기): ⌘ + ⌥ + ⇧ + P", "• Boss Key (hide/show all): ⌘ + ⌥ + ⇧ + P"))
                         .font(.caption)
-                    Text("• 모든 토큰 통계는 로컬 파일만 읽기 전용으로 확인하며 외부 서버로 전송하지 않습니다. 스프라이트만 GitHub(PMDCollab)에서 캐시합니다.")
+                    Text(L(
+                        "• 모든 토큰 통계는 로컬 파일만 읽기 전용으로 확인하며 외부 서버로 전송하지 않습니다. 스프라이트만 GitHub(PMDCollab)에서 캐시합니다.",
+                        "• Token stats are scanned read-only from local logs and never sent to any server. Only sprites are cached from GitHub (PMDCollab)."
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1875,7 +1944,7 @@ struct MenuBarPopoverView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)")
+                        Text(L("☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)", "☁️ Cloud Save Sync (macOS ↔ Windows)"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         if let ts = store.state.friendShare.lastCloudSyncAt {
@@ -1884,7 +1953,10 @@ struct MenuBarPopoverView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Text("친구 공유 Gist와 분리된 전용 비공개 Gist(pokeroam_save.json)에 포켓몬·도감·코인·알 진행도를 백업합니다. 다른 PC에서 같은 GitHub 토큰으로 불러오면 로컬 토큰 기준선과 화면 설정은 유지한 채 이어할 수 있어요.")
+                    Text(L(
+                        "친구 공유 Gist와 분리된 전용 비공개 Gist(pokeroam_save.json)에 포켓몬·도감·코인·알 진행도를 백업합니다. 다른 PC에서 같은 GitHub 토큰으로 불러오면 로컬 토큰 기준선과 화면 설정은 유지한 채 이어할 수 있어요.",
+                        "Backs up Pokémon, Pokédex, coins, and egg progress to a separate private Gist (pokeroam_save.json). Pull on another PC with the same GitHub token to continue seamlessly."
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
@@ -1892,7 +1964,7 @@ struct MenuBarPopoverView: View {
                         Button {
                             store.pushCloudSave()
                         } label: {
-                            Text(store.isCloudSyncing ? "동기화 중…" : "☁️ 클라우드에 백업")
+                            Text(store.isCloudSyncing ? L("동기화 중…", "Syncing…") : L("☁️ 클라우드에 백업", "☁️ Push Backup"))
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
@@ -1906,7 +1978,7 @@ struct MenuBarPopoverView: View {
                         Button {
                             store.pullCloudSave()
                         } label: {
-                            Text("⬇️ 클라우드에서 불러오기")
+                            Text(L("⬇️ 클라우드에서 불러오기", "⬇️ Pull Backup"))
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
@@ -1935,7 +2007,7 @@ struct MenuBarPopoverView: View {
                         store.saveNow()
                         NSApp.terminate(nil)
                     } label: {
-                        Text("PokeRoam 종료")
+                        Text(L("PokeRoam 종료", "Quit PokeRoam"))
                     }
                     .buttonStyle(.bordered)
                 }

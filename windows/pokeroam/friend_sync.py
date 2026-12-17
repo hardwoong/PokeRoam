@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
+from .l10n import L
+
 PROFILE_FILE_NAME = "pokeroam_profile.json"
 CLOUD_SAVE_FILE_NAME = "pokeroam_save.json"
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/hardwoong/PokeRoam/main/Sources/PokeRoam/Resources/version.json"
@@ -310,7 +312,7 @@ class FriendSyncService:
     ) -> Tuple[str, str]:
         clean_token = token.strip()
         if not clean_token:
-            raise ValueError("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.")
+            raise ValueError(L("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.", "Please enter a GitHub token (gist scope) first."))
 
         profile_json = json.dumps(profile.to_dict(), ensure_ascii=False, indent=2, sort_keys=True)
         is_update = bool(existing_gist_id)
@@ -343,13 +345,13 @@ class FriendSyncService:
         except urllib.error.HTTPError as e:
             if e.code == 404 and is_update:
                 return self.publish_profile(profile, None, clean_token)
-            raise RuntimeError(f"네트워크 오류: HTTP {e.code}") from e
+            raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e
         except Exception as e:
-            raise RuntimeError(f"네트워크 오류: {e}") from e
+            raise RuntimeError(L(f"네트워크 오류: {e}", f"Network error: {e}")) from e
 
         gid = obj.get("id")
         if not gid:
-            raise RuntimeError("PokeRoam 프로필 형식이 올바르지 않습니다.")
+            raise RuntimeError(L("PokeRoam 프로필 형식이 올바르지 않습니다.", "Invalid PokeRoam profile format."))
         share_url = obj.get("html_url") or f"https://gist.github.com/{gid}"
         return str(gid), str(share_url)
 
@@ -368,9 +370,9 @@ class FriendSyncService:
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     obj = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
-                raise RuntimeError(f"네트워크 오류: HTTP {e.code}") from e
+                raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e
             except Exception as e:
-                raise RuntimeError(f"네트워크 오류: {e}") from e
+                raise RuntimeError(L(f"네트워크 오류: {e}", f"Network error: {e}")) from e
 
             files = obj.get("files") or {}
             file_obj = files.get(PROFILE_FILE_NAME)
@@ -380,7 +382,7 @@ class FriendSyncService:
                         file_obj = v
                         break
             if not isinstance(file_obj, dict):
-                raise RuntimeError("PokeRoam 프로필 형식이 올바르지 않습니다.")
+                raise RuntimeError(L("PokeRoam 프로필 형식이 올바르지 않습니다.", "Invalid PokeRoam profile format."))
 
             content = file_obj.get("content")
             if isinstance(content, str) and content.strip():
@@ -389,14 +391,14 @@ class FriendSyncService:
             if isinstance(raw_url, str):
                 with urllib.request.urlopen(raw_url, timeout=20) as r:
                     return FriendProfile.from_dict(json.loads(r.read().decode("utf-8")))
-            raise RuntimeError("PokeRoam 프로필 형식이 올바르지 않습니다.")
+            raise RuntimeError(L("PokeRoam 프로필 형식이 올바르지 않습니다.", "Invalid PokeRoam profile format."))
 
         req = urllib.request.Request(source_url, headers={"User-Agent": "PokeRoam-Win/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
                 return FriendProfile.from_dict(json.loads(resp.read().decode("utf-8")))
         except Exception as e:
-            raise RuntimeError(f"URL 로드 실패: {e}") from e
+            raise RuntimeError(L(f"URL 로드 실패: {e}", f"Failed to load URL: {e}")) from e
 
     # MARK: - Private Cloud Save Sync (Dedicated Secret Gist)
 
@@ -427,7 +429,7 @@ class FriendSyncService:
     ) -> str:
         clean_token = token.strip()
         if not clean_token:
-            raise ValueError("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.")
+            raise ValueError(L("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.", "Please enter a GitHub token (gist scope) first."))
 
         target_gid = existing_gist_id or self._find_cloud_save_gist_id(clean_token)
         is_update = bool(target_gid)
@@ -460,13 +462,13 @@ class FriendSyncService:
         except urllib.error.HTTPError as e:
             if e.code == 404 and is_update:
                 return self.push_cloud_save(state_json, None, clean_token)
-            raise RuntimeError(f"네트워크 오류: HTTP {e.code}") from e
+            raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e
         except Exception as e:
-            raise RuntimeError(f"네트워크 오류: {e}") from e
+            raise RuntimeError(L(f"네트워크 오류: {e}", f"Network error: {e}")) from e
 
         gid = obj.get("id")
         if not gid:
-            raise RuntimeError("클라우드 백업 응답이 올바르지 않습니다.")
+            raise RuntimeError(L("클라우드 백업 응답이 올바르지 않습니다.", "Invalid cloud backup response."))
         return str(gid)
 
     def pull_cloud_save(
@@ -474,11 +476,11 @@ class FriendSyncService:
     ) -> Tuple[str, dict]:
         clean_token = token.strip()
         if not clean_token:
-            raise ValueError("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.")
+            raise ValueError(L("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.", "Please enter a GitHub token (gist scope) first."))
 
         gid = existing_gist_id or self._find_cloud_save_gist_id(clean_token)
         if not gid:
-            raise RuntimeError("클라우드에 저장된 백업(pokeroam_save.json)이 없습니다.")
+            raise RuntimeError(L("클라우드에 저장된 백업(pokeroam_save.json)이 없습니다.", "No cloud backup (pokeroam_save.json) found."))
 
         req = urllib.request.Request(
             f"https://api.github.com/gists/{gid}",
@@ -492,12 +494,12 @@ class FriendSyncService:
             with urllib.request.urlopen(req, timeout=20) as resp:
                 obj = json.loads(resp.read().decode("utf-8"))
         except Exception as e:
-            raise RuntimeError(f"백업 다운로드 실패: {e}") from e
+            raise RuntimeError(L(f"백업 다운로드 실패: {e}", f"Failed to download backup: {e}")) from e
 
         files = obj.get("files") or {}
         file_obj = files.get(CLOUD_SAVE_FILE_NAME)
         if not isinstance(file_obj, dict):
-            raise RuntimeError("백업 파일 형식이 올바르지 않습니다.")
+            raise RuntimeError(L("백업 파일 형식이 올바르지 않습니다.", "Invalid backup file format."))
         content = file_obj.get("content")
         if isinstance(content, str) and not file_obj.get("truncated"):
             return gid, json.loads(content)
@@ -505,4 +507,4 @@ class FriendSyncService:
         if isinstance(raw_url, str):
             with urllib.request.urlopen(raw_url, timeout=20) as r:
                 return gid, json.loads(r.read().decode("utf-8"))
-        raise RuntimeError("백업 파일 형식이 올바르지 않습니다.")
+        raise RuntimeError(L("백업 파일 형식이 올바르지 않습니다.", "Invalid backup file format."))
