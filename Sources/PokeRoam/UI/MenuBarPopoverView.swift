@@ -502,9 +502,21 @@ struct MenuBarPopoverView: View {
                     .font(.subheadline.monospacedDigit().weight(.bold))
             }
 
-            HStack(spacing: 10) {
-                tokenPill(title: "Claude Code", value: store.todayClaudeTokens, tint: .orange)
-                tokenPill(title: "Antigravity (agy)", value: store.todayAntigravityTokens, tint: .blue)
+            let allProviders: [(title: String, value: Int64, tint: Color)] = [
+                ("Claude Code", store.todayClaudeTokens, .orange),
+                ("Antigravity (agy)", store.todayAntigravityTokens, .blue),
+                ("Codex CLI", store.todayCodexTokens, .green),
+                ("Gemini CLI", store.todayGeminiCliTokens, .purple),
+                ("OpenCode", store.todayOpenCodeTokens, .teal),
+                ("Cursor", store.todayCursorTokens, .pink),
+            ]
+            let active = allProviders.filter { $0.value > 0 }
+            let shown = active.count >= 2 ? active : Array(allProviders.prefix(2))
+            let gridCols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+            LazyVGrid(columns: gridCols, spacing: 8) {
+                ForEach(shown, id: \.title) { item in
+                    tokenPill(title: item.title, value: item.value, tint: item.tint)
+                }
             }
 
             HStack {

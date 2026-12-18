@@ -1,4 +1,4 @@
 {
-  "version": "1.6.0",
-  "notes": "한국어 / English 다국어 지원 (OS 언어 자동 감지 + 설정에서 즉시 전환)"
+  "version": "1.7.0",
+  "notes": "AI 코딩 툴 6종 통합 토큰 추적 지원 (Claude Code · Antigravity · Codex CLI · Gemini CLI · OpenCode · Cursor)"
 }

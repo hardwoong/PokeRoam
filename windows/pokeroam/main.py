@@ -120,7 +120,15 @@ def run_gui() -> int:
         def worker() -> None:
             res = tracker.scan_today()
             dispatcher.invoke(
-                lambda: store.apply_token_snapshot(res.day_key, res.claude_today, res.antigravity_today)
+                lambda: store.apply_token_snapshot(
+                    res.day_key,
+                    res.claude_today,
+                    res.antigravity_today,
+                    res.codex_today,
+                    res.gemini_cli_today,
+                    res.opencode_today,
+                    res.cursor_today,
+                )
             )
 
         threading.Thread(target=worker, daemon=True, name="pokeroam-tokens").start()

@@ -30,6 +30,10 @@ class TokenScanResult:
     day_key: str
     claude_today: int
     antigravity_today: int
+    codex_today: int = 0
+    gemini_cli_today: int = 0
+    opencode_today: int = 0
+    cursor_today: int = 0
 
 
 @dataclass
@@ -53,7 +57,19 @@ class TokenTracker:
 
         claude = self._scan_claude_today(start_of_today, day_key)
         agy = self._scan_antigravity_today(start_of_today, day_key)
-        return TokenScanResult(day_key=day_key, claude_today=claude, antigravity_today=agy)
+        codex = self._scan_codex_today(start_of_today, day_key)
+        gemini_cli = self._scan_gemini_cli_today(start_of_today, day_key)
+        opencode = self._scan_opencode_today(start_of_today, day_key)
+        cursor = self._scan_cursor_today(start_of_today, day_key)
+        return TokenScanResult(
+            day_key=day_key,
+            claude_today=claude,
+            antigravity_today=agy,
+            codex_today=codex,
+            gemini_cli_today=gemini_cli,
+            opencode_today=opencode,
+            cursor_today=cursor,
+        )
 
     # MARK: - Claude Code JSONL
 
@@ -256,6 +272,294 @@ class TokenTracker:
                             if w3 == 0 and f3 in (2, 3, 5) and isinstance(v3, int):
                                 total += v3
         return total
+
+    # MARK: - OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl)
+
+    def _scan_codex_today(self, start_of_today: datetime.datetime, day_key: str) -> int:
+        root = Path.home() / ".codex" / "sessions"
+        if not root.is_dir():
+            return 0
+        today_epoch = start_of_today.timestamp()
+        start_utc = start_of_today.astimezone(datetime.timezone.utc)
+        total = 0
+
+        for dirpath, _dirnames, filenames in os.walk(_win_long_path(root)):
+            for fname in filenames:
+                if not fname.endswith(".jsonl"):
+                    continue
+                fpath = _win_long_path(os.path.join(dirpath, fname))
+                try:
+                    st = os.stat(fpath)
+                except OSError:
+                    continue
+                if st.st_mtime < today_epoch:
+                    continue
+                cached = self._cache.get(fpath)
+                if cached and cached.mtime == st.st_mtime and cached.size == st.st_size and cached.day_key == day_key:
+                    total += cached.today_tokens
+                    continue
+                parsed = self._parse_codex_jsonl_today(fpath, start_utc)
+                self._cache[fpath] = _FileCache(st.st_mtime, st.st_size, 0.0, 0, parsed, day_key)
+                total += parsed
+        return total
+
+    @staticmethod
+    def _extract_codex_tokens(d: object) -> int:
+        if not isinstance(d, dict):
+            return 0
+        tot = int(d.get("total_tokens") or 0)
+        if tot > 0:
+            return tot
+        return (
+            int(d.get("input_tokens") or 0)
+            + int(d.get("output_tokens") or 0)
+            + int(d.get("cached_input_tokens") or 0)
+        )
+
+    @classmethod
+    def _parse_codex_jsonl_today(cls, fpath: str, start_utc: datetime.datetime) -> int:
+        total = 0
+        prev_cum = -1
+        try:
+            with open(fpath, "rb") as f:
+                for raw_line in f:
+                    if b'"token_count"' not in raw_line:
+                        continue
+                    try:
+                        obj = json.loads(raw_line)
+                    except Exception:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    payload = obj.get("payload")
+                    if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                        continue
+                    info = payload.get("info")
+                    if not isinstance(info, dict):
+                        continue
+                    ts_str = obj.get("timestamp")
+                    dt = _parse_iso8601(ts_str) if isinstance(ts_str, str) else None
+                    ts_ok = (dt is None) or (dt >= start_utc)
+                    cum = cls._extract_codex_tokens(info.get("total_token_usage"))
+                    if ts_ok:
+                        if cum > 0 and cum == prev_cum:
+                            pass
+                        elif isinstance(info.get("last_token_usage"), dict):
+                            turn = cls._extract_codex_tokens(info.get("last_token_usage"))
+                            if turn > 0:
+                                total += turn
+                        elif cum > 0:
+                            total += max(0, cum - prev_cum) if prev_cum >= 0 else cum
+                    if cum > 0:
+                        prev_cum = cum
+        except OSError:
+            return 0
+        return total
+
+    # MARK: - Gemini CLI (~/.gemini/tmp/**/chats/session-*.json)
+
+    def _scan_gemini_cli_today(self, start_of_today: datetime.datetime, day_key: str) -> int:
+        root = Path.home() / ".gemini" / "tmp"
+        if not root.is_dir():
+            return 0
+        today_epoch = start_of_today.timestamp()
+        start_utc = start_of_today.astimezone(datetime.timezone.utc)
+        total = 0
+
+        for dirpath, _dirnames, filenames in os.walk(_win_long_path(root)):
+            if os.path.basename(dirpath) != "chats":
+                continue
+            for fname in filenames:
+                if not (fname.startswith("session-") and fname.endswith(".json")):
+                    continue
+                fpath = _win_long_path(os.path.join(dirpath, fname))
+                try:
+                    st = os.stat(fpath)
+                except OSError:
+                    continue
+                if st.st_mtime < today_epoch:
+                    continue
+                cached = self._cache.get(fpath)
+                if cached and cached.mtime == st.st_mtime and cached.size == st.st_size and cached.day_key == day_key:
+                    total += cached.today_tokens
+                    continue
+                parsed = 0
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        obj = json.load(f)
+                    for msg in (obj.get("messages") or []) if isinstance(obj, dict) else []:
+                        if not isinstance(msg, dict):
+                            continue
+                        ts_str = msg.get("timestamp")
+                        if isinstance(ts_str, str):
+                            dt = _parse_iso8601(ts_str)
+                            if dt is not None and dt < start_utc:
+                                continue
+                        tok = msg.get("tokens")
+                        if isinstance(tok, dict):
+                            t = int(tok.get("total") or 0)
+                            if t > 0:
+                                parsed += t
+                            else:
+                                parsed += (
+                                    int(tok.get("input") or 0)
+                                    + int(tok.get("output") or 0)
+                                    + int(tok.get("cached") or 0)
+                                    + int(tok.get("thoughts") or 0)
+                                )
+                except Exception:
+                    parsed = 0
+                self._cache[fpath] = _FileCache(st.st_mtime, st.st_size, 0.0, 0, parsed, day_key)
+                total += parsed
+        return total
+
+    # MARK: - OpenCode (~/.local/share/opencode/storage/message/**/*.json)
+
+    def _scan_opencode_today(self, start_of_today: datetime.datetime, day_key: str) -> int:
+        root = Path.home() / ".local" / "share" / "opencode" / "storage" / "message"
+        if not root.is_dir():
+            return 0
+        today_epoch = start_of_today.timestamp()
+        total = 0
+
+        for dirpath, _dirnames, filenames in os.walk(_win_long_path(root)):
+            for fname in filenames:
+                if not fname.endswith(".json"):
+                    continue
+                fpath = _win_long_path(os.path.join(dirpath, fname))
+                try:
+                    st = os.stat(fpath)
+                except OSError:
+                    continue
+                if st.st_mtime < today_epoch:
+                    continue
+                cached = self._cache.get(fpath)
+                if cached and cached.mtime == st.st_mtime and cached.size == st.st_size and cached.day_key == day_key:
+                    total += cached.today_tokens
+                    continue
+                parsed = 0
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        obj = json.load(f)
+                    if isinstance(obj, dict) and isinstance(obj.get("tokens"), dict):
+                        ts_ok = True
+                        t_obj = obj.get("time")
+                        if isinstance(t_obj, dict) and t_obj.get("created") is not None:
+                            sec = float(t_obj["created"])
+                            if sec > 1_000_000_000_000:
+                                sec /= 1000.0
+                            ts_ok = sec >= today_epoch
+                        if ts_ok:
+                            tok = obj["tokens"]
+                            c_obj = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
+                            parsed = (
+                                int(tok.get("input") or 0)
+                                + int(tok.get("output") or 0)
+                                + int(tok.get("reasoning") or 0)
+                                + int(c_obj.get("read") or 0)
+                                + int(c_obj.get("write") or 0)
+                            )
+                except Exception:
+                    parsed = 0
+                self._cache[fpath] = _FileCache(st.st_mtime, st.st_size, 0.0, 0, parsed, day_key)
+                total += parsed
+        return total
+
+    # MARK: - Cursor (state.vscdb)
+
+    def _scan_cursor_today(self, start_of_today: datetime.datetime, day_key: str) -> int:
+        if sys.platform == "win32":
+            base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+            db_path = Path(base) / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+        elif sys.platform == "darwin":
+            db_path = Path.home() / "Library" / "Application Support" / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+        else:
+            db_path = Path.home() / ".config" / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+        if not db_path.is_file():
+            return 0
+        fpath = str(db_path)
+        try:
+            st = os.stat(fpath)
+        except OSError:
+            return 0
+        try:
+            wst = os.stat(fpath + "-wal")
+            wal_mtime, wal_size = wst.st_mtime, wst.st_size
+        except OSError:
+            wal_mtime, wal_size = 0.0, 0
+
+        today_epoch = start_of_today.timestamp()
+        if max(st.st_mtime, wal_mtime) < today_epoch:
+            return 0
+
+        cached = self._cache.get(fpath)
+        if (
+            cached
+            and cached.mtime == st.st_mtime
+            and cached.size == st.st_size
+            and cached.wal_mtime == wal_mtime
+            and cached.wal_size == wal_size
+            and cached.day_key == day_key
+        ):
+            return cached.today_tokens
+
+        start_utc = start_of_today.astimezone(datetime.timezone.utc)
+        uri_path = urllib.parse.quote(fpath.replace("\\", "/"), safe="/:")
+        if not uri_path.startswith("/"):
+            uri_path = "/" + uri_path
+
+        tokens = 0
+        for suffix in ("mode=ro", "mode=ro&immutable=1"):
+            con = None
+            try:
+                con = sqlite3.connect(f"file:{uri_path}?{suffix}", uri=True, timeout=0.4)
+                cur = con.execute("SELECT value FROM cursorDiskKV WHERE key LIKE 'bubbleId:%'")
+                for (val,) in cur:
+                    if not val:
+                        continue
+                    if isinstance(val, (bytes, bytearray)) and len(val) > 2_000_000:
+                        continue
+                    if isinstance(val, str) and len(val) > 2_000_000:
+                        continue
+                    try:
+                        obj = json.loads(val)
+                    except Exception:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    is_today = False
+                    created_str = obj.get("createdAt")
+                    if isinstance(created_str, str):
+                        dt = _parse_iso8601(created_str)
+                        is_today = dt is not None and dt >= start_utc
+                    elif isinstance(obj.get("timingInfo"), dict) and obj["timingInfo"].get("clientStartTime") is not None:
+                        sec = float(obj["timingInfo"]["clientStartTime"])
+                        if sec > 1_000_000_000_000:
+                            sec /= 1000.0
+                        is_today = sec >= today_epoch
+                    if not is_today:
+                        continue
+                    tc = obj.get("tokenCount")
+                    if isinstance(tc, dict):
+                        s = int(tc.get("inputTokens") or 0) + int(tc.get("outputTokens") or 0)
+                        if s > 0:
+                            tokens += s
+                            continue
+                    txt = obj.get("text")
+                    if isinstance(txt, str) and txt:
+                        tokens += max(1, len(txt.encode("utf-8")) // 4)
+                break
+            except sqlite3.Error:
+                continue
+            finally:
+                if con is not None:
+                    try:
+                        con.close()
+                    except Exception:
+                        pass
+
+        self._cache[fpath] = _FileCache(st.st_mtime, st.st_size, wal_mtime, wal_size, tokens, day_key)
+        return tokens
 
 
 def _iter_protobuf(buf: bytes | memoryview) -> Iterator[Tuple[int, int, int | memoryview]]:

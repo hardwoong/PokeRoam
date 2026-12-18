@@ -364,6 +364,10 @@ class TokenBaseline:
     day_key: str = ""
     claude_code_today: int = 0
     antigravity_today: int = 0
+    codex_today: int = 0
+    gemini_cli_today: int = 0
+    opencode_today: int = 0
+    cursor_today: int = 0
     initialized: bool = False
 
     def to_dict(self) -> dict:
@@ -371,6 +375,10 @@ class TokenBaseline:
             "dayKey": self.day_key,
             "claudeCodeToday": self.claude_code_today,
             "antigravityToday": self.antigravity_today,
+            "codexToday": self.codex_today,
+            "geminiCliToday": self.gemini_cli_today,
+            "openCodeToday": self.opencode_today,
+            "cursorToday": self.cursor_today,
             "initialized": self.initialized,
         }
 
@@ -380,6 +388,10 @@ class TokenBaseline:
             day_key=str(d.get("dayKey", "")),
             claude_code_today=int(d.get("claudeCodeToday", 0)),
             antigravity_today=int(d.get("antigravityToday", 0)),
+            codex_today=int(d.get("codexToday", 0)),
+            gemini_cli_today=int(d.get("geminiCliToday", 0)),
+            opencode_today=int(d.get("openCodeToday", 0)),
+            cursor_today=int(d.get("cursorToday", 0)),
             initialized=bool(d.get("initialized", False)),
         )
 
@@ -424,6 +436,10 @@ class GameStore:
 
         self.today_claude_tokens: int = 0
         self.today_antigravity_tokens: int = 0
+        self.today_codex_tokens: int = 0
+        self.today_gemini_cli_tokens: int = 0
+        self.today_opencode_tokens: int = 0
+        self.today_cursor_tokens: int = 0
         self.last_token_scan_ts: Optional[float] = None
         self.recent_events: List[RecentEvent] = []
 
@@ -510,7 +526,14 @@ class GameStore:
 
     @property
     def today_total_tokens(self) -> int:
-        return self.today_claude_tokens + self.today_antigravity_tokens
+        return (
+            self.today_claude_tokens
+            + self.today_antigravity_tokens
+            + self.today_codex_tokens
+            + self.today_gemini_cli_tokens
+            + self.today_opencode_tokens
+            + self.today_cursor_tokens
+        )
 
     def apply_time_tick(self, now_apple_ts: Optional[float] = None) -> None:
         now_ts = _now_apple_ts() if now_apple_ts is None else now_apple_ts
@@ -557,10 +580,21 @@ class GameStore:
         self._emit_state_changed()
 
     def apply_token_snapshot(
-        self, day_key: str, claude_today: int, antigravity_today: int
+        self,
+        day_key: str,
+        claude_today: int,
+        antigravity_today: int,
+        codex_today: int = 0,
+        gemini_cli_today: int = 0,
+        opencode_today: int = 0,
+        cursor_today: int = 0,
     ) -> None:
         self.today_claude_tokens = claude_today
         self.today_antigravity_tokens = antigravity_today
+        self.today_codex_tokens = codex_today
+        self.today_gemini_cli_tokens = gemini_cli_today
+        self.today_opencode_tokens = opencode_today
+        self.today_cursor_tokens = cursor_today
         self.last_token_scan_ts = time.time()
 
         if not self.token_baseline.initialized:
@@ -568,24 +602,37 @@ class GameStore:
                 day_key=day_key,
                 claude_code_today=claude_today,
                 antigravity_today=antigravity_today,
+                codex_today=codex_today,
+                gemini_cli_today=gemini_cli_today,
+                opencode_today=opencode_today,
+                cursor_today=cursor_today,
                 initialized=True,
             )
             self.save_now()
             self._emit_state_changed()
             return
 
-        if self.token_baseline.day_key == day_key:
-            delta_claude = max(0, claude_today - self.token_baseline.claude_code_today)
-            delta_agy = max(0, antigravity_today - self.token_baseline.antigravity_today)
-        else:
-            delta_claude = min(max(0, claude_today), 150_000_000)
-            delta_agy = min(max(0, antigravity_today), 150_000_000)
+        same_day = self.token_baseline.day_key == day_key
+
+        def _delta(cur: int, prev: int) -> int:
+            return max(0, cur - prev) if same_day else min(max(0, cur), 150_000_000)
+
+        total_delta = (
+            _delta(claude_today, self.token_baseline.claude_code_today)
+            + _delta(antigravity_today, self.token_baseline.antigravity_today)
+            + _delta(codex_today, self.token_baseline.codex_today)
+            + _delta(gemini_cli_today, self.token_baseline.gemini_cli_today)
+            + _delta(opencode_today, self.token_baseline.opencode_today)
+            + _delta(cursor_today, self.token_baseline.cursor_today)
+        )
 
         self.token_baseline.day_key = day_key
         self.token_baseline.claude_code_today = claude_today
         self.token_baseline.antigravity_today = antigravity_today
-
-        total_delta = delta_claude + delta_agy
+        self.token_baseline.codex_today = codex_today
+        self.token_baseline.gemini_cli_today = gemini_cli_today
+        self.token_baseline.opencode_today = opencode_today
+        self.token_baseline.cursor_today = cursor_today
         if total_delta <= 0:
             self._emit_state_changed()
             return

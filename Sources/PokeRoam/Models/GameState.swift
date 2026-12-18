@@ -300,7 +300,43 @@ struct TokenBaseline: Codable, Equatable {
     var dayKey: String = ""
     var claudeCodeToday: Int64 = 0
     var antigravityToday: Int64 = 0
+    var codexToday: Int64 = 0
+    var geminiCliToday: Int64 = 0
+    var openCodeToday: Int64 = 0
+    var cursorToday: Int64 = 0
     var initialized: Bool = false
+
+    init(
+        dayKey: String = "",
+        claudeCodeToday: Int64 = 0,
+        antigravityToday: Int64 = 0,
+        codexToday: Int64 = 0,
+        geminiCliToday: Int64 = 0,
+        openCodeToday: Int64 = 0,
+        cursorToday: Int64 = 0,
+        initialized: Bool = false
+    ) {
+        self.dayKey = dayKey
+        self.claudeCodeToday = claudeCodeToday
+        self.antigravityToday = antigravityToday
+        self.codexToday = codexToday
+        self.geminiCliToday = geminiCliToday
+        self.openCodeToday = openCodeToday
+        self.cursorToday = cursorToday
+        self.initialized = initialized
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dayKey = try c.decodeIfPresent(String.self, forKey: .dayKey) ?? ""
+        claudeCodeToday = try c.decodeIfPresent(Int64.self, forKey: .claudeCodeToday) ?? 0
+        antigravityToday = try c.decodeIfPresent(Int64.self, forKey: .antigravityToday) ?? 0
+        codexToday = try c.decodeIfPresent(Int64.self, forKey: .codexToday) ?? 0
+        geminiCliToday = try c.decodeIfPresent(Int64.self, forKey: .geminiCliToday) ?? 0
+        openCodeToday = try c.decodeIfPresent(Int64.self, forKey: .openCodeToday) ?? 0
+        cursorToday = try c.decodeIfPresent(Int64.self, forKey: .cursorToday) ?? 0
+        initialized = try c.decodeIfPresent(Bool.self, forKey: .initialized) ?? false
+    }
 }
 
 struct PersistedState: Codable {
@@ -393,6 +429,10 @@ final class GameStore: ObservableObject {
     @Published var state: PersistedState
     @Published var todayClaudeTokens: Int64 = 0
     @Published var todayAntigravityTokens: Int64 = 0
+    @Published var todayCodexTokens: Int64 = 0
+    @Published var todayGeminiCliTokens: Int64 = 0
+    @Published var todayOpenCodeTokens: Int64 = 0
+    @Published var todayCursorTokens: Int64 = 0
     @Published var recentEvents: [RecentEvent] = []
     @Published var lastTokenScanDate: Date?
     @Published var isPublishingProfile: Bool = false
@@ -477,7 +517,8 @@ final class GameStore: ObservableObject {
     }
 
     var todayTotalTokens: Int64 {
-        todayClaudeTokens + todayAntigravityTokens
+        todayClaudeTokens + todayAntigravityTokens + todayCodexTokens
+            + todayGeminiCliTokens + todayOpenCodeTokens + todayCursorTokens
     }
 
     func applyTimeTick(now: Date = Date()) {
@@ -525,42 +566,51 @@ final class GameStore: ObservableObject {
         scheduleSave()
     }
 
-    func applyTokenSnapshot(
-        dayKey: String,
-        claudeToday: Int64,
-        antigravityToday: Int64
-    ) {
-        self.todayClaudeTokens = claudeToday
-        self.todayAntigravityTokens = antigravityToday
+    func applyTokenSnapshot(_ result: TokenScanResult) {
+        self.todayClaudeTokens = result.claudeToday
+        self.todayAntigravityTokens = result.antigravityToday
+        self.todayCodexTokens = result.codexToday
+        self.todayGeminiCliTokens = result.geminiCliToday
+        self.todayOpenCodeTokens = result.openCodeToday
+        self.todayCursorTokens = result.cursorToday
         self.lastTokenScanDate = Date()
 
         if !state.tokenBaseline.initialized {
             state.tokenBaseline = TokenBaseline(
-                dayKey: dayKey,
-                claudeCodeToday: claudeToday,
-                antigravityToday: antigravityToday,
+                dayKey: result.dayKey,
+                claudeCodeToday: result.claudeToday,
+                antigravityToday: result.antigravityToday,
+                codexToday: result.codexToday,
+                geminiCliToday: result.geminiCliToday,
+                openCodeToday: result.openCodeToday,
+                cursorToday: result.cursorToday,
                 initialized: true
             )
             scheduleSave()
             return
         }
 
-        let deltaClaude: Int64
-        let deltaAgy: Int64
-        if state.tokenBaseline.dayKey == dayKey {
-            deltaClaude = max(0, claudeToday - state.tokenBaseline.claudeCodeToday)
-            deltaAgy = max(0, antigravityToday - state.tokenBaseline.antigravityToday)
-        } else {
-            // New calendar day: count tokens burned since midnight (capped sensibly per catch-up tick)
-            deltaClaude = min(max(0, claudeToday), 150_000_000)
-            deltaAgy = min(max(0, antigravityToday), 150_000_000)
+        let sameDay = (state.tokenBaseline.dayKey == result.dayKey)
+        func calcDelta(_ cur: Int64, _ prev: Int64) -> Int64 {
+            sameDay ? max(0, cur - prev) : min(max(0, cur), 150_000_000)
         }
 
-        state.tokenBaseline.dayKey = dayKey
-        state.tokenBaseline.claudeCodeToday = claudeToday
-        state.tokenBaseline.antigravityToday = antigravityToday
+        let totalDelta =
+            calcDelta(result.claudeToday, state.tokenBaseline.claudeCodeToday)
+            + calcDelta(result.antigravityToday, state.tokenBaseline.antigravityToday)
+            + calcDelta(result.codexToday, state.tokenBaseline.codexToday)
+            + calcDelta(result.geminiCliToday, state.tokenBaseline.geminiCliToday)
+            + calcDelta(result.openCodeToday, state.tokenBaseline.openCodeToday)
+            + calcDelta(result.cursorToday, state.tokenBaseline.cursorToday)
 
-        let totalDelta = deltaClaude + deltaAgy
+        state.tokenBaseline.dayKey = result.dayKey
+        state.tokenBaseline.claudeCodeToday = result.claudeToday
+        state.tokenBaseline.antigravityToday = result.antigravityToday
+        state.tokenBaseline.codexToday = result.codexToday
+        state.tokenBaseline.geminiCliToday = result.geminiCliToday
+        state.tokenBaseline.openCodeToday = result.openCodeToday
+        state.tokenBaseline.cursorToday = result.cursorToday
+
         guard totalDelta > 0 else {
             scheduleSave()
             return

@@ -861,11 +861,19 @@ class DashboardWindow(QWidget):
         th.addWidget(tt)
         tl.addLayout(th)
 
-        pills = QHBoxLayout()
-        for label, val, color in [
+        all_providers = [
             ("Claude Code", self.store.today_claude_tokens, "#F59E0B"),
             ("Antigravity (agy)", self.store.today_antigravity_tokens, "#4C9AFF"),
-        ]:
+            ("Codex CLI", self.store.today_codex_tokens, "#22C55E"),
+            ("Gemini CLI", self.store.today_gemini_cli_tokens, "#A855F7"),
+            ("OpenCode", self.store.today_opencode_tokens, "#14B8A6"),
+            ("Cursor", self.store.today_cursor_tokens, "#EC4899"),
+        ]
+        active_providers = [p for p in all_providers if p[1] > 0]
+        shown = active_providers if len(active_providers) >= 2 else all_providers[:2]
+        pills = QGridLayout()
+        pills.setSpacing(6)
+        for idx, (label, val, color) in enumerate(shown):
             pill = QFrame()
             pill.setStyleSheet("background: rgba(255,255,255,0.05); border-radius: 8px; padding: 6px;")
             pl = QVBoxLayout(pill)
@@ -877,7 +885,7 @@ class DashboardWindow(QWidget):
             b.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {color};")
             pl.addWidget(a)
             pl.addWidget(b)
-            pills.addWidget(pill)
+            pills.addWidget(pill, idx // 2, idx % 2)
         tl.addLayout(pills)
         self._home_layout.addWidget(tok_card)
 

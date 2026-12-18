@@ -5,12 +5,16 @@ struct TokenScanResult {
     let dayKey: String
     let claudeToday: Int64
     let antigravityToday: Int64
+    let codexToday: Int64
+    let geminiCliToday: Int64
+    let openCodeToday: Int64
+    let cursorToday: Int64
 }
 
-/// Fast, read-only local scanner for today's Claude Code (~/.claude/projects/**/*.jsonl)
-/// and Antigravity (~/.gemini/antigravity*/conversations/*.db) token usage.
+/// Fast, read-only local scanner for today's AI coding token usage:
+/// Claude Code, Antigravity, OpenAI Codex CLI, Gemini CLI, OpenCode, and Cursor.
 /// Only inspects files modified since start-of-today and caches by (mtime, size),
-/// keeping scan time under ~50ms and memory footprint tiny even with GBs of old logs.
+/// keeping scan time tiny and memory footprint minimal even with GBs of old logs.
 final class TokenTracker {
     static let shared = TokenTracker()
 
@@ -28,6 +32,7 @@ final class TokenTracker {
     private var timer: Timer?
 
     private static let usageNeedle = Data("\"usage\"".utf8)
+    private static let tokenCountNeedle = Data("\"token_count\"".utf8)
 
     private init() {}
 
@@ -49,11 +54,7 @@ final class TokenTracker {
             guard let self else { return }
             let result = self.performScan()
             Task { @MainActor in
-                GameStore.shared.applyTokenSnapshot(
-                    dayKey: result.dayKey,
-                    claudeToday: result.claudeToday,
-                    antigravityToday: result.antigravityToday
-                )
+                GameStore.shared.applyTokenSnapshot(result)
             }
         }
     }
@@ -69,11 +70,19 @@ final class TokenTracker {
 
         let claudeToday = scanClaudeCodeToday(startOfToday: startOfToday, dayKey: dayKey)
         let agyToday = scanAntigravityToday(startOfToday: startOfToday, dayKey: dayKey)
+        let codexToday = scanCodexToday(startOfToday: startOfToday, dayKey: dayKey)
+        let geminiCliToday = scanGeminiCLIToday(startOfToday: startOfToday, dayKey: dayKey)
+        let openCodeToday = scanOpenCodeToday(startOfToday: startOfToday, dayKey: dayKey)
+        let cursorToday = scanCursorToday(startOfToday: startOfToday, dayKey: dayKey)
 
         return TokenScanResult(
             dayKey: dayKey,
             claudeToday: claudeToday,
-            antigravityToday: agyToday
+            antigravityToday: agyToday,
+            codexToday: codexToday,
+            geminiCliToday: geminiCliToday,
+            openCodeToday: openCodeToday,
+            cursorToday: cursorToday
         )
     }
 
@@ -309,6 +318,296 @@ final class TokenTracker {
             }
         }
         return total
+    }
+
+    // MARK: - OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl)
+
+    private func scanCodexToday(startOfToday: Date, dayKey: String) -> Int64 {
+        let fm = FileManager.default
+        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions", isDirectory: true)
+        guard fm.fileExists(atPath: root.path) else { return 0 }
+
+        var todaySum: Int64 = 0
+        let todayEpoch = startOfToday.timeIntervalSince1970
+
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+
+        for case let fileURL as URL in enumerator {
+            guard fileURL.pathExtension == "jsonl",
+                  let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]),
+                  values.isRegularFile == true else { continue }
+            let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+            guard mtime >= todayEpoch else { continue }
+            let size = UInt64(values.fileSize ?? 0)
+            let path = fileURL.path
+            if let cached = cache[path], cached.mtime == mtime, cached.size == size, cached.dayKey == dayKey {
+                todaySum += cached.todayTokens
+                continue
+            }
+            let parsed = parseCodexJSONLToday(url: fileURL, startOfToday: startOfToday)
+            cache[path] = FileCacheEntry(mtime: mtime, size: size, walMtime: 0, walSize: 0, todayTokens: parsed, dayKey: dayKey)
+            todaySum += parsed
+        }
+        return todaySum
+    }
+
+    private func parseCodexJSONLToday(url: URL, startOfToday: Date) -> Int64 {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else { return 0 }
+        let newline: UInt8 = 0x0A
+        let needle = Self.tokenCountNeedle
+        var lineStart = data.startIndex
+        let end = data.endIndex
+        var sum: Int64 = 0
+        var prevTotalSeen: Int64 = -1
+
+        while lineStart < end {
+            let lineEnd = data[lineStart..<end].firstIndex(of: newline) ?? end
+            if lineEnd > lineStart {
+                let slice = data[lineStart..<lineEnd]
+                if slice.range(of: needle) != nil,
+                   let obj = try? JSONSerialization.jsonObject(with: slice) as? [String: Any],
+                   let payload = obj["payload"] as? [String: Any],
+                   (payload["type"] as? String) == "token_count",
+                   let info = payload["info"] as? [String: Any] {
+                    let tsOk: Bool = {
+                        if let tsStr = obj["timestamp"] as? String, let d = Self.parseISO8601(tsStr) {
+                            return d >= startOfToday
+                        }
+                        return true
+                    }()
+                    let totalObj = info["total_token_usage"] as? [String: Any]
+                    let cumTotal = Self.extractCodexTokens(totalObj)
+                    if tsOk {
+                        if cumTotal > 0, cumTotal == prevTotalSeen {
+                            // Duplicate snapshot emitted without new turn
+                        } else if let lastObj = info["last_token_usage"] as? [String: Any] {
+                            let turnTok = Self.extractCodexTokens(lastObj)
+                            if turnTok > 0 { sum += turnTok }
+                        } else if cumTotal > 0 {
+                            let delta = prevTotalSeen >= 0 ? max(0, cumTotal - prevTotalSeen) : cumTotal
+                            sum += delta
+                        }
+                    }
+                    if cumTotal > 0 { prevTotalSeen = cumTotal }
+                }
+            }
+            lineStart = (lineEnd < end) ? data.index(after: lineEnd) : end
+        }
+        return sum
+    }
+
+    private static func extractCodexTokens(_ dict: [String: Any]?) -> Int64 {
+        guard let d = dict else { return 0 }
+        if let tot = (d["total_tokens"] as? NSNumber)?.int64Value, tot > 0 { return tot }
+        let inp = (d["input_tokens"] as? NSNumber)?.int64Value ?? 0
+        let out = (d["output_tokens"] as? NSNumber)?.int64Value ?? 0
+        let cached = (d["cached_input_tokens"] as? NSNumber)?.int64Value ?? 0
+        return inp + out + cached
+    }
+
+    // MARK: - Gemini CLI (~/.gemini/tmp/**/chats/session-*.json)
+
+    private func scanGeminiCLIToday(startOfToday: Date, dayKey: String) -> Int64 {
+        let fm = FileManager.default
+        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/tmp", isDirectory: true)
+        guard fm.fileExists(atPath: root.path) else { return 0 }
+
+        var todaySum: Int64 = 0
+        let todayEpoch = startOfToday.timeIntervalSince1970
+
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+
+        for case let fileURL as URL in enumerator {
+            guard fileURL.pathExtension == "json",
+                  fileURL.lastPathComponent.hasPrefix("session-"),
+                  fileURL.deletingLastPathComponent().lastPathComponent == "chats",
+                  let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]),
+                  values.isRegularFile == true else { continue }
+            let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+            guard mtime >= todayEpoch else { continue }
+            let size = UInt64(values.fileSize ?? 0)
+            let path = fileURL.path
+            if let cached = cache[path], cached.mtime == mtime, cached.size == size, cached.dayKey == dayKey {
+                todaySum += cached.todayTokens
+                continue
+            }
+            var parsed: Int64 = 0
+            if let data = try? Data(contentsOf: fileURL),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let messages = obj["messages"] as? [[String: Any]] {
+                for msg in messages {
+                    if let tsStr = msg["timestamp"] as? String,
+                       let d = Self.parseISO8601(tsStr),
+                       d < startOfToday {
+                        continue
+                    }
+                    if let tok = msg["tokens"] as? [String: Any] {
+                        let tot = (tok["total"] as? NSNumber)?.int64Value ?? 0
+                        if tot > 0 {
+                            parsed += tot
+                        } else {
+                            let inp = (tok["input"] as? NSNumber)?.int64Value ?? 0
+                            let out = (tok["output"] as? NSNumber)?.int64Value ?? 0
+                            let cached = (tok["cached"] as? NSNumber)?.int64Value ?? 0
+                            let thoughts = (tok["thoughts"] as? NSNumber)?.int64Value ?? 0
+                            parsed += inp + out + cached + thoughts
+                        }
+                    }
+                }
+            }
+            cache[path] = FileCacheEntry(mtime: mtime, size: size, walMtime: 0, walSize: 0, todayTokens: parsed, dayKey: dayKey)
+            todaySum += parsed
+        }
+        return todaySum
+    }
+
+    // MARK: - OpenCode (~/.local/share/opencode/storage/message/**/*.json)
+
+    private func scanOpenCodeToday(startOfToday: Date, dayKey: String) -> Int64 {
+        let fm = FileManager.default
+        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/opencode/storage/message", isDirectory: true)
+        guard fm.fileExists(atPath: root.path) else { return 0 }
+
+        var todaySum: Int64 = 0
+        let todayEpoch = startOfToday.timeIntervalSince1970
+
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+
+        for case let fileURL as URL in enumerator {
+            guard fileURL.pathExtension == "json",
+                  let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]),
+                  values.isRegularFile == true else { continue }
+            let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+            guard mtime >= todayEpoch else { continue }
+            let size = UInt64(values.fileSize ?? 0)
+            let path = fileURL.path
+            if let cached = cache[path], cached.mtime == mtime, cached.size == size, cached.dayKey == dayKey {
+                todaySum += cached.todayTokens
+                continue
+            }
+            var parsed: Int64 = 0
+            if let data = try? Data(contentsOf: fileURL),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let tok = obj["tokens"] as? [String: Any] {
+                let tsOk: Bool = {
+                    if let t = obj["time"] as? [String: Any], let created = (t["created"] as? NSNumber)?.doubleValue {
+                        let sec = created > 1_000_000_000_000 ? created / 1000.0 : created
+                        return sec >= todayEpoch
+                    }
+                    return true
+                }()
+                if tsOk {
+                    let inp = (tok["input"] as? NSNumber)?.int64Value ?? 0
+                    let out = (tok["output"] as? NSNumber)?.int64Value ?? 0
+                    let reas = (tok["reasoning"] as? NSNumber)?.int64Value ?? 0
+                    let cacheObj = tok["cache"] as? [String: Any]
+                    let cRead = (cacheObj?["read"] as? NSNumber)?.int64Value ?? 0
+                    let cWrite = (cacheObj?["write"] as? NSNumber)?.int64Value ?? 0
+                    parsed = inp + out + reas + cRead + cWrite
+                }
+            }
+            cache[path] = FileCacheEntry(mtime: mtime, size: size, walMtime: 0, walSize: 0, todayTokens: parsed, dayKey: dayKey)
+            todaySum += parsed
+        }
+        return todaySum
+    }
+
+    // MARK: - Cursor (~/Library/Application Support/Cursor/User/globalStorage/state.vscdb)
+
+    private func scanCursorToday(startOfToday: Date, dayKey: String) -> Int64 {
+        let fm = FileManager.default
+        let dbURL = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
+        guard fm.fileExists(atPath: dbURL.path),
+              let values = try? dbURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+            return 0
+        }
+        let todayEpoch = startOfToday.timeIntervalSince1970
+        let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let size = UInt64(values.fileSize ?? 0)
+        let walURL = URL(fileURLWithPath: dbURL.path + "-wal")
+        let walValues = try? walURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let walMtime = walValues?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let walSize = UInt64(walValues?.fileSize ?? 0)
+        guard max(mtime, walMtime) >= todayEpoch else { return 0 }
+
+        let path = dbURL.path
+        if let cached = cache[path],
+           cached.mtime == mtime, cached.size == size,
+           cached.walMtime == walMtime, cached.walSize == walSize,
+           cached.dayKey == dayKey {
+            return cached.todayTokens
+        }
+
+        let escaped = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        let tokens = queryCursorURI("file:\(escaped)?mode=ro", startOfToday: startOfToday, todayEpoch: todayEpoch)
+            ?? queryCursorURI("file:\(escaped)?mode=ro&immutable=1", startOfToday: startOfToday, todayEpoch: todayEpoch)
+            ?? 0
+        cache[path] = FileCacheEntry(mtime: mtime, size: size, walMtime: walMtime, walSize: walSize, todayTokens: tokens, dayKey: dayKey)
+        return tokens
+    }
+
+    private func queryCursorURI(_ uri: String, startOfToday: Date, todayEpoch: TimeInterval) -> Int64? {
+        var db: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
+        guard sqlite3_open_v2(uri, &db, flags, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 400)
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT value FROM cursorDiskKV WHERE key LIKE 'bubbleId:%'", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else {
+            return nil
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var sum: Int64 = 0
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let ptr = sqlite3_column_blob(stmt, 0) else { continue }
+            let len = Int(sqlite3_column_bytes(stmt, 0))
+            guard len > 20, len < 2_000_000 else { continue }
+            let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: len, deallocator: .none)
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+
+            // Verify bubble belongs to today
+            var isToday = false
+            if let createdStr = obj["createdAt"] as? String, let d = Self.parseISO8601(createdStr) {
+                isToday = d >= startOfToday
+            } else if let timing = obj["timingInfo"] as? [String: Any],
+                      let startMs = (timing["clientStartTime"] as? NSNumber)?.doubleValue {
+                let sec = startMs > 1_000_000_000_000 ? startMs / 1000.0 : startMs
+                isToday = sec >= todayEpoch
+            }
+            guard isToday else { continue }
+
+            if let tc = obj["tokenCount"] as? [String: Any] {
+                let inp = (tc["inputTokens"] as? NSNumber)?.int64Value ?? 0
+                let out = (tc["outputTokens"] as? NSNumber)?.int64Value ?? 0
+                if inp + out > 0 {
+                    sum += inp + out
+                    continue
+                }
+            }
+            if let text = obj["text"] as? String, !text.isEmpty {
+                sum += Int64(max(1, text.utf8.count / 4))
+            }
+        }
+        return sum
     }
 
     private static func iterateProtobuf(

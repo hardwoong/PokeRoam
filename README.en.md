@@ -23,7 +23,7 @@
 
 ---
 
-**PokeRoam** is a lightweight, **macOS & Windows** desktop Pokémon companion that hatches eggs and raises **984 Gen 1–9 Pokémon** right on your wallpaper using passive time plus **Claude Code** and **Antigravity (`agy`)** token acceleration.
+**PokeRoam** is a lightweight, **macOS & Windows** desktop Pokémon companion that hatches eggs and raises **984 Gen 1–9 Pokémon** right on your wallpaper using passive time plus **Claude Code, Antigravity (`agy`), Codex CLI, Gemini CLI, OpenCode, and Cursor** token acceleration.
 
 Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the **desktop layer** (`desktopIconWindow + 1` on macOS / `HWND_BOTTOM` on Windows) with dynamic click-through, authentic mainline evolution mechanics, official **PokéRogue 4-tier rarity**, **Gimmighoul Coin** economy (Mega Evolution & Gigantamax), and cross-platform **Friend Party Visiting & Cloud Save Sync** via GitHub Secret Gists.
 
