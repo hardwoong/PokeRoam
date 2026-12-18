@@ -17,7 +17,7 @@
 
 <br>
 
-<img src="assets/demo-roam.gif" width="720" alt="PokeRoam desktop roaming demo — Pikachu token boost ⚡ +12.4M hop, Eevee nap, visiting friend Gengar">
+<img src="assets/demo-roam-en.gif" width="720" alt="PokeRoam desktop roaming demo — Pikachu token boost ⚡ +12.4M hop, Eevee nap, visiting friend Gengar">
 
 </div>
 
