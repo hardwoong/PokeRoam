@@ -1043,13 +1043,16 @@ struct MenuBarPopoverView: View {
                         Text(pet.displayName)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         if isLead {
                             HStack(spacing: 2) {
                                 Image(systemName: "crown.fill")
                                     .font(.system(size: 8.5))
                                 Text(L("대표", "Lead"))
                                     .font(.system(size: 9.5, weight: .bold))
+                                    .lineLimit(1)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
                             .background(Color.orange.opacity(0.22))
@@ -1060,24 +1063,18 @@ struct MenuBarPopoverView: View {
                             Text(pet.gender.symbol)
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(pet.gender == .male ? .blue : .pink)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         if pet.isShiny {
                             Text("✨")
                                 .font(.caption)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        Text("Lv.\(pet.level)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Text(pet.nature.displayName)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.14))
-                            .foregroundStyle(.secondary)
-                            .clipShape(Capsule())
-                        Spacer()
+                        Spacer(minLength: 4)
                         Text(species.rarity.label)
                             .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
                             .background(colorFromHex(species.rarity.badgeColorHex).opacity(0.18))
@@ -1085,32 +1082,45 @@ struct MenuBarPopoverView: View {
                             .clipShape(Capsule())
                     }
 
+                    HStack(spacing: 5) {
+                        Text("Lv.\(pet.level)")
+                            .font(.caption2.monospacedDigit().weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary.opacity(0.6))
+                        Text(pet.nature.displayName)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if let evo = pet.autoEvolutionDisplay {
+                            Text(pet.isHoldingEverstone ? L("진화 잠금", "Evo Locked") : evo.label)
+                                .font(.caption2.monospacedDigit())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(pet.isHoldingEverstone ? .orange : .secondary)
+                        } else if pet.level >= 100 {
+                            Text("MAX ★")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(.green)
+                        }
+                    }
+
                     if let evo = pet.autoEvolutionDisplay {
                         let barTint: Color = pet.isHoldingEverstone
                             ? .gray
                             : (evo.tintKind == .friendship ? .pink : (evo.tintKind == .walk ? .teal : .accentColor))
-                        HStack(spacing: 6) {
-                            ProgressView(value: evo.progress)
-                                .progressViewStyle(.linear)
-                                .tint(barTint)
-                            Text(pet.isHoldingEverstone ? L("진화 잠금", "Evo Locked") : evo.label)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(pet.isHoldingEverstone ? .orange : .secondary)
-                                .frame(minWidth: 68, alignment: .trailing)
-                                .lineLimit(1)
-                        }
+                        ProgressView(value: evo.progress)
+                            .progressViewStyle(.linear)
+                            .tint(barTint)
                     } else {
-                        let lvlProg = pet.levelProgress
-                        HStack(spacing: 6) {
-                            ProgressView(value: lvlProg)
-                                .progressViewStyle(.linear)
-                                .tint(.green)
-                            if pet.level >= 100 {
-                                Text("MAX ★")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.green)
-                            }
-                        }
+                        ProgressView(value: pet.levelProgress)
+                            .progressViewStyle(.linear)
+                            .tint(.green)
                     }
                 }
 
