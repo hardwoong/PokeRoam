@@ -39,6 +39,7 @@ from .catalog import (
     evo_category_title,
 )
 from .l10n import L
+from .living_desktop import EXPEDITION_BY_ID, EXPEDITION_DESTINATIONS
 from .friend_sync import FriendEntry
 from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
@@ -330,6 +331,9 @@ class DashboardWindow(QWidget):
         self._selected_gen = 0
         self._dex_query = ""
         self._shop_sub_tab = "general"
+        self._selected_exp_dest = "viridian_forest"
+        self._selected_exp_pets: List[str] = []
+        self._show_all_diary = False
 
         self.setWindowTitle("PokeRoam")
         self.setWindowIcon(build_pokeball_icon(64))
@@ -834,6 +838,18 @@ class DashboardWindow(QWidget):
         top.setSpacing(6)
         top.addWidget(ItemIconLabel("pokemon-egg", self.sprites, size=17))
         top.addWidget(QLabel(L("부화 중인 알", "Incubating Egg")))
+        eff_pct = self.store.current_egg_token_efficiency_percent
+        if eff_pct < 100:
+            eff_lbl = QLabel(L(f"효율 {eff_pct}%", f"Rate {eff_pct}%"))
+            eff_lbl.setStyleSheet(
+                "font-size: 9px; font-weight: bold; padding: 1px 6px; border-radius: 6px; "
+                "background: rgba(245,158,11,0.18); color: #F59E0B;"
+            )
+            eff_lbl.setToolTip(L(
+                "오늘 누적 토큰 구간에 따라 알 부화 효율이 완만히 조절됩니다 (~5천만 100% / ~1억 70% / ~3억 30% / 3억+ 10%). 레벨업과 코인은 항상 100% 유지됩니다.",
+                "Daily egg hatching token efficiency scales smoothly (~50M 100% / ~100M 70% / ~300M 30% / 300M+ 10%). Leveling & coins always stay 100%.",
+            ))
+            top.addWidget(eff_lbl)
         top.addStretch()
         p_lbl = QLabel(f"{pct}%")
         p_lbl.setStyleSheet("color: #4C9AFF; font-weight: bold;")
@@ -856,6 +872,25 @@ class DashboardWindow(QWidget):
         bot.addWidget(l2)
         el.addLayout(bot)
         self._home_layout.addWidget(egg_card)
+
+        # Ready Expedition Banner
+        exp = self.store.active_expedition
+        if exp is not None and exp.is_complete() and exp.destination is not None:
+            dest = exp.destination
+            bcard = QFrame()
+            bcard.setStyleSheet("background: rgba(34,197,94,0.12); border-radius: 10px;")
+            bl = QHBoxLayout(bcard)
+            bl.setContentsMargins(10, 8, 10, 8)
+            bl.addWidget(QLabel(f"{dest.icon} " + L(f"{dest.name_ko} 탐험 완료!", f"{dest.name_en} complete!")))
+            bl.addStretch()
+            cbtn = QPushButton(L("🎁 보상 받기", "🎁 Claim"))
+            cbtn.setStyleSheet("background: rgba(34,197,94,0.28); color: #4ADE80; font-weight: bold; font-size: 11px;")
+            def _claim_and_open() -> None:
+                self.store.claim_expedition_reward()
+                self._tabs.setCurrentIndex(1)
+            cbtn.clicked.connect(_claim_and_open)
+            bl.addWidget(cbtn)
+            self._home_layout.addWidget(bcard)
 
         # Token Card
         tok_card = QFrame()
@@ -939,8 +974,42 @@ class DashboardWindow(QWidget):
                     pl.addWidget(self._make_visiting_guest_row(guest, gsp))
         self._home_layout.addWidget(party_card)
 
-        # Recent Events
-        if self.store.recent_events:
+        # Adventure Diary (or fallback Recent Events)
+        if self.store.diary:
+            d_card = QFrame()
+            d_card.setObjectName("card")
+            dl = QVBoxLayout(d_card)
+            dl.setSpacing(4)
+            dh = QHBoxLayout()
+            dh.addWidget(QLabel(L("📖 모험 일기", "📖 Adventure Diary")))
+            dh.addStretch()
+            if len(self.store.diary) > 5:
+                mbtn = QPushButton(
+                    L("접기", "Show Less")
+                    if self._show_all_diary
+                    else L(f"더 보기 ({len(self.store.diary)})", f"More ({len(self.store.diary)})")
+                )
+                mbtn.setStyleSheet("font-size: 10px; padding: 2px 6px; background: transparent; color: #4C9AFF;")
+                def _toggle_diary() -> None:
+                    self._show_all_diary = not self._show_all_diary
+                    self.refresh_ui()
+                mbtn.clicked.connect(_toggle_diary)
+                dh.addWidget(mbtn)
+            dl.addLayout(dh)
+            limit = 20 if self._show_all_diary else 5
+            for entry in self.store.diary[:limit]:
+                ts = datetime.datetime.fromtimestamp(entry.timestamp).strftime("%H:%M")
+                row = QHBoxLayout()
+                ml = QLabel(f"{entry.icon} {entry.display_message}")
+                ml.setStyleSheet("font-size: 11px;")
+                ml.setWordWrap(True)
+                tlbl = QLabel(ts)
+                tlbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+                row.addWidget(ml, 1)
+                row.addWidget(tlbl)
+                dl.addLayout(row)
+            self._home_layout.addWidget(d_card)
+        elif self.store.recent_events:
             ev_card = QFrame()
             ev_card.setObjectName("card")
             evl = QVBoxLayout(ev_card)
@@ -963,6 +1032,8 @@ class DashboardWindow(QWidget):
 
     def _render_box(self) -> None:
         self._clear_layout(self._box_layout)
+        self._box_layout.addWidget(self._make_expedition_card())
+
         hdr = QLabel(L(
             f"보유 포켓몬 {len(self.store.owned)}마리 · 활동 중 {len(self.store.roaming_pokemon)}/{self.store.settings.max_roaming_count}",
             f"Owned: {len(self.store.owned)} · Roaming {len(self.store.roaming_pokemon)}/{self.store.settings.max_roaming_count}",
@@ -975,6 +1046,162 @@ class DashboardWindow(QWidget):
             if sp:
                 self._box_layout.addWidget(self._make_pet_row(pet, sp))
         self._box_layout.addStretch()
+
+    def _make_expedition_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("card")
+        lay = QVBoxLayout(card)
+        lay.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel(L("<b>🎒 보유함 탐험</b>", "<b>🎒 Box Expedition</b>")))
+        hdr.addStretch()
+        if self.store.active_expedition is None:
+            sub = QLabel(L("쉬는 포켓몬 최대 3마리", "Up to 3 rested Pokémon"))
+            sub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+            hdr.addWidget(sub)
+        lay.addLayout(hdr)
+
+        rew = self.store.last_expedition_reward
+        if rew is not None:
+            rf = QFrame()
+            rf.setStyleSheet("background: rgba(34,197,94,0.12); border-radius: 8px;")
+            rl = QHBoxLayout(rf)
+            rl.setContentsMargins(8, 5, 8, 5)
+            parts = [f"🪙+{rew.coins_earned}"]
+            if rew.egg_ep_bonus > 0:
+                parts.append(L(f"알 +{int(rew.egg_ep_bonus)}EP", f"Egg +{int(rew.egg_ep_bonus)}EP"))
+            if rew.evo_item_id_earned and rew.evo_item_id_earned in EVO_ITEM_BY_ID:
+                parts.append(EVO_ITEM_BY_ID[rew.evo_item_id_earned].display_name)
+            if rew.rare_candy_earned:
+                parts.append(L("이상한사탕 x1", "Rare Candy x1"))
+            rlbl = QLabel(f"{rew.destination.icon} <b>" + L(f"{rew.destination.name_ko} 보상!", f"{rew.destination.name_en} Rewards!") + "</b> " + " · ".join(parts))
+            rlbl.setStyleSheet("font-size: 11px; color: #4ADE80;")
+            rlbl.setWordWrap(True)
+            rl.addWidget(rlbl, 1)
+            xbtn = QPushButton("✕")
+            xbtn.setFixedWidth(24)
+            def _clear_rew() -> None:
+                self.store.last_expedition_reward = None
+                self.refresh_ui()
+            xbtn.clicked.connect(_clear_rew)
+            rl.addWidget(xbtn)
+            lay.addWidget(rf)
+
+        exp = self.store.active_expedition
+        if exp is not None and exp.destination is not None:
+            dest = exp.destination
+            done = exp.is_complete()
+            rem = int(exp.remaining_seconds())
+            rem_txt = f"{rem // 3600:02d}:{(rem % 3600) // 60:02d}:{rem % 60:02d}"
+            top = QHBoxLayout()
+            top.addWidget(QLabel(f"{dest.icon} {dest.display_name}"))
+            top.addStretch()
+            t_lbl = QLabel(L("완료!", "Ready!") if done else rem_txt)
+            t_lbl.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {'#4ADE80' if done else '#4C9AFF'};")
+            top.addWidget(t_lbl)
+            lay.addLayout(top)
+
+            bar = QProgressBar()
+            bar.setRange(0, 1000)
+            bar.setValue(int(exp.progress() * 1000))
+            bar.setTextVisible(False)
+            lay.addWidget(bar)
+
+            act = QHBoxLayout()
+            names = [p.display_name for p in self.store.owned if p.id in exp.pokemon_ids]
+            plbl = QLabel(", ".join(names))
+            plbl.setStyleSheet("font-size: 11px; color: #9AA4B2;")
+            act.addWidget(plbl, 1)
+            if done:
+                cbtn = QPushButton(L("🎁 보상 받기", "🎁 Claim"))
+                cbtn.setStyleSheet("background: rgba(34,197,94,0.28); color: #4ADE80; font-weight: bold; font-size: 11px;")
+                cbtn.clicked.connect(self.store.claim_expedition_reward)
+                act.addWidget(cbtn)
+            else:
+                xbtn = QPushButton(L("취소", "Cancel"))
+                xbtn.setStyleSheet("font-size: 10px;")
+                xbtn.clicked.connect(self.store.cancel_expedition)
+                act.addWidget(xbtn)
+            lay.addLayout(act)
+            return card
+
+        # Destination selector buttons
+        drow = QHBoxLayout()
+        drow.setSpacing(4)
+        for dest in EXPEDITION_DESTINATIONS:
+            sel = self._selected_exp_dest == dest.id
+            dbtn = QPushButton(f"{dest.icon} {dest.display_name}\n{dest.duration_label}")
+            dbtn.setStyleSheet(
+                "font-size: 10px; padding: 4px 5px; background: rgba(76,154,255,0.28); color: #FFFFFF; font-weight: bold;"
+                if sel
+                else "font-size: 10px; padding: 4px 5px;"
+            )
+            did = dest.id
+            def _pick_dest(_c=False, d_id=did) -> None:
+                self._selected_exp_dest = d_id
+                self.refresh_ui()
+            dbtn.clicked.connect(_pick_dest)
+            drow.addWidget(dbtn)
+        lay.addLayout(drow)
+
+        cur_dest = EXPEDITION_BY_ID.get(self._selected_exp_dest)
+        if cur_dest:
+            dlbl = QLabel(cur_dest.display_desc)
+            dlbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+            lay.addWidget(dlbl)
+
+        eligible = self.store.expedition_eligible_pokemon
+        if not eligible:
+            elbl = QLabel(L(
+                "탐험 보낼 쉬는 포켓몬이 없어요. 아래에서 포켓몬을 [쉬기]로 전환하면 탐험을 보낼 수 있어요.",
+                "No rested Pokémon available. Rest a Pokémon below to send it on an expedition.",
+            ))
+            elbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+            elbl.setWordWrap(True)
+            lay.addWidget(elbl)
+            return card
+
+        prow = QHBoxLayout()
+        prow.setSpacing(4)
+        for pet in eligible[:6]:
+            picked = pet.id in self._selected_exp_pets
+            pbtn = QPushButton(f"{pet.display_name} Lv.{pet.level}")
+            pbtn.setStyleSheet(
+                "font-size: 10px; padding: 3px 6px; background: rgba(20,184,166,0.28); color: #5EEAD4; font-weight: bold;"
+                if picked
+                else "font-size: 10px; padding: 3px 6px;"
+            )
+            pid = pet.id
+            def _toggle_pick(_c=False, p_id=pid) -> None:
+                if p_id in self._selected_exp_pets:
+                    self._selected_exp_pets.remove(p_id)
+                elif len(self._selected_exp_pets) < 3:
+                    self._selected_exp_pets.append(p_id)
+                self.refresh_ui()
+            pbtn.clicked.connect(_toggle_pick)
+            prow.addWidget(pbtn)
+        prow.addStretch()
+        lay.addLayout(prow)
+
+        elig_ids = {p.id for p in eligible}
+        valid_sel = [pid for pid in self._selected_exp_pets if pid in elig_ids]
+        foot = QHBoxLayout()
+        flbl = QLabel(L(f"선택됨 {len(valid_sel)}/3 (인원↑ 보상 보너스)", f"Selected {len(valid_sel)}/3 (more = bigger bonus)"))
+        flbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        foot.addWidget(flbl)
+        foot.addStretch()
+        go_btn = QPushButton(L("🎒 탐험 출발", "🎒 Depart"))
+        go_btn.setEnabled(bool(valid_sel))
+        go_btn.setStyleSheet("background: rgba(20,184,166,0.28); color: #5EEAD4; font-weight: bold; font-size: 11px;")
+        def _depart() -> None:
+            if self.store.start_expedition(self._selected_exp_dest, valid_sel):
+                self._selected_exp_pets = []
+                self.refresh_ui()
+        go_btn.clicked.connect(_depart)
+        foot.addWidget(go_btn)
+        lay.addLayout(foot)
+        return card
 
     def _make_pet_row(self, pet: OwnedPokemon, sp: PokemonSpecies) -> QFrame:
         active_form = pet.active_special_form
@@ -1020,7 +1247,9 @@ class DashboardWindow(QWidget):
         elif pet.gender == "female":
             g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
         name_lbl = QLabel(
-            f"<b>{f_icon}{pet.display_name}</b>{lead_html}{g_html}{shiny}  <span style='color:#9AA4B2;'>Lv.{pet.level}</span>"
+            f"<b>{f_icon}{pet.display_name}</b>{lead_html}{g_html}{shiny}  "
+            f"<span style='color:#9AA4B2;'>Lv.{pet.level}</span> "
+            f"<span style='background:rgba(255,255,255,0.08);color:#9AA4B2;font-size:9px;padding:1px 4px;border-radius:4px;'>{pet.nature_display}</span>"
         )
         name_lbl.setStyleSheet("font-size: 12px;")
         rarity_lbl = QLabel(sp.rarity_label)
@@ -1071,13 +1300,21 @@ class DashboardWindow(QWidget):
         mid.addLayout(prog_row)
         hl.addLayout(mid, 1)
 
-        btn = QPushButton(L("쉬기", "Rest") if pet.is_roaming else L("출동", "Roam"))
-        btn.setFixedWidth(48)
-        if not pet.is_roaming:
-            btn.setStyleSheet("background-color: #2E64B5; font-weight: bold;")
-        pid = pet.id
-        btn.clicked.connect(lambda: self.store.toggle_roaming(pid))
-        hl.addWidget(btn)
+        if self.store.is_on_expedition(pet.id):
+            away_lbl = QLabel(L("🎒 탐험 중", "🎒 Away"))
+            away_lbl.setStyleSheet(
+                "font-size: 10px; font-weight: bold; padding: 3px 7px; border-radius: 6px; "
+                "background: rgba(20,184,166,0.22); color: #5EEAD4;"
+            )
+            hl.addWidget(away_lbl)
+        else:
+            btn = QPushButton(L("쉬기", "Rest") if pet.is_roaming else L("출동", "Roam"))
+            btn.setFixedWidth(48)
+            if not pet.is_roaming:
+                btn.setStyleSheet("background-color: #2E64B5; font-weight: bold;")
+            pid = pet.id
+            btn.clicked.connect(lambda: self.store.toggle_roaming(pid))
+            hl.addWidget(btn)
         outer.addLayout(hl)
 
         # Item usage, Evolution Items, Everstone & Mega/Gigantamax form controls

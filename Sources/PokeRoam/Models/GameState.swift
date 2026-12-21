@@ -116,6 +116,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
     var activeFormId: String? = nil
     var isHoldingEverstone: Bool = false
     var gender: PokemonGender = .genderless
+    var nature: PokemonNature = .hardy
     var friendship: Double = 0.0
     var stepsWalked: Int = 0
     var masteryRewardClaimed: Bool = false
@@ -131,6 +132,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         activeFormId: String? = nil,
         isHoldingEverstone: Bool = false,
         gender: PokemonGender? = nil,
+        nature: PokemonNature? = nil,
         friendship: Double = 0.0,
         stepsWalked: Int = 0,
         masteryRewardClaimed: Bool = false
@@ -145,6 +147,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         self.activeFormId = activeFormId
         self.isHoldingEverstone = isHoldingEverstone
         self.gender = gender ?? PokemonCatalog.shared.species(id: speciesId)?.rollGender() ?? .genderless
+        self.nature = nature ?? PokemonNature.randomNature()
         self.friendship = friendship
         self.stepsWalked = stepsWalked
         self.masteryRewardClaimed = masteryRewardClaimed
@@ -165,6 +168,11 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
             gender = decodedGender
         } else {
             gender = PokemonCatalog.shared.species(id: speciesId)?.rollGender() ?? .genderless
+        }
+        if let decodedNature = try c.decodeIfPresent(PokemonNature.self, forKey: .nature) {
+            nature = decodedNature
+        } else {
+            nature = PokemonNature.deterministic(from: id.uuidString)
         }
         friendship = try c.decodeIfPresent(Double.self, forKey: .friendship) ?? 0.0
         stepsWalked = try c.decodeIfPresent(Int.self, forKey: .stepsWalked) ?? 0
@@ -269,7 +277,7 @@ struct EggState: Codable, Equatable {
 struct AppSettings: Codable, Equatable {
     var spriteScale: Double = 2.0
     var walkSpeed: Double = 1.0
-    var maxRoamingCount: Int = 12
+    var maxRoamingCount: Int = 6
     var mouseReactionEnabled: Bool = true
     var paceMultiplier: Double = 1.0
     var isHiddenByBossKey: Bool = false
@@ -284,7 +292,7 @@ struct AppSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         spriteScale = try c.decodeIfPresent(Double.self, forKey: .spriteScale) ?? 2.0
         walkSpeed = try c.decodeIfPresent(Double.self, forKey: .walkSpeed) ?? 1.0
-        maxRoamingCount = try c.decodeIfPresent(Int.self, forKey: .maxRoamingCount) ?? 12
+        maxRoamingCount = try c.decodeIfPresent(Int.self, forKey: .maxRoamingCount) ?? 6
         mouseReactionEnabled = try c.decodeIfPresent(Bool.self, forKey: .mouseReactionEnabled) ?? true
         paceMultiplier = try c.decodeIfPresent(Double.self, forKey: .paceMultiplier) ?? 1.0
         isHiddenByBossKey = try c.decodeIfPresent(Bool.self, forKey: .isHiddenByBossKey) ?? false
@@ -358,9 +366,14 @@ struct PersistedState: Codable {
     var inventory: ItemInventory = ItemInventory()
     var nextEggShinyBoost: Bool = false
     var nextEggRareBoost: Bool = false
-    // Cross-platform Friends & Guest Visiting (GitHub Secret Gist)
+    // Cross-platform Friends & Guest Visiting (Cloudflare Workers + legacy Gist)
     var friendShare: FriendShareConfig = FriendShareConfig()
     var friends: [FriendEntry] = []
+    // v1.9.0 Living Desktop: daily egg diminishing returns, adventure diary & box expeditions
+    var eggTokenDayKey: String = ""
+    var eggTokensAppliedToday: Int64 = 0
+    var diary: [DiaryEntry] = []
+    var activeExpedition: ActiveExpedition? = nil
 
     init() {}
 
@@ -385,6 +398,10 @@ struct PersistedState: Codable {
         nextEggRareBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggRareBoost) ?? false
         friendShare = try c.decodeIfPresent(FriendShareConfig.self, forKey: .friendShare) ?? FriendShareConfig()
         friends = try c.decodeIfPresent([FriendEntry].self, forKey: .friends) ?? []
+        eggTokenDayKey = try c.decodeIfPresent(String.self, forKey: .eggTokenDayKey) ?? ""
+        eggTokensAppliedToday = try c.decodeIfPresent(Int64.self, forKey: .eggTokensAppliedToday) ?? 0
+        diary = try c.decodeIfPresent([DiaryEntry].self, forKey: .diary) ?? []
+        activeExpedition = try c.decodeIfPresent(ActiveExpedition.self, forKey: .activeExpedition)
     }
 }
 
@@ -441,6 +458,7 @@ final class GameStore: ObservableObject {
     @Published var isCloudSyncing: Bool = false
     @Published var cloudSyncMessage: String? = nil
     @Published var availableUpdate: AppVersionInfo? = nil
+    @Published var lastExpeditionReward: ExpeditionClaimResult? = nil
     let localAppVersion: String = FriendSyncService.loadLocalVersion().version
 
     /// Callbacks for overlay animations
@@ -456,6 +474,7 @@ final class GameStore: ObservableObject {
     private var saveWorkItem: DispatchWorkItem?
     private var lastAutoPublishAttempt: Date = .distantPast
     private var lastPublishedSignature: String = ""
+    private var lastSocialDiaryTime: Date = .distantPast
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -547,7 +566,7 @@ final class GameStore: ObservableObject {
 
         guard ep > 0 else { return }
 
-        addProgressEP(timeEP: ep, tokenEP: 0)
+        addProgressEP(timeEP: ep, eggTokenEP: 0, partyTokenEP: 0)
     }
 
     /// Called when the user pets a roaming Pokémon with the mouse (+2 friendship, 60s cooldown handled by overlay).
@@ -618,11 +637,28 @@ final class GameStore: ObservableObject {
         }
         state.totalTokensTracked += totalDelta
 
-        let tokenEP = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
+        // Egg hatching uses daily piecewise diminishing returns (100% / 70% / 30% / 10%);
+        // party leveling & Gimmighoul Coins keep full 100% token efficiency!
+        if state.eggTokenDayKey != result.dayKey {
+            state.eggTokenDayKey = result.dayKey
+            state.eggTokensAppliedToday = 0
+        }
+        let effectiveEggTokens = EggTokenDiminishing.effectiveEggTokens(
+            prevAppliedToday: state.eggTokensAppliedToday,
+            delta: totalDelta
+        )
+        state.eggTokensAppliedToday += totalDelta
+
+        let eggTokenEP = (effectiveEggTokens / 1_000_000.0) * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
+        let partyTokenEP = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
         let tokenCoins = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.coinsPerMillionTokens
         earnCoins(tokenCoins)
-        addProgressEP(timeEP: 0, tokenEP: tokenEP)
+        addProgressEP(timeEP: 0, eggTokenEP: eggTokenEP, partyTokenEP: partyTokenEP)
         onTokensGained?(totalDelta)
+    }
+
+    var currentEggTokenEfficiencyPercent: Int {
+        EggTokenDiminishing.currentRatePercent(appliedToday: state.eggTokensAppliedToday)
     }
 
     private func earnCoins(_ amount: Double) {
@@ -636,14 +672,15 @@ final class GameStore: ObservableObject {
         }
     }
 
-    private func addProgressEP(timeEP: Double, tokenEP: Double) {
-        let totalEP = timeEP + tokenEP
-        guard totalEP > 0 else { return }
+    private func addProgressEP(timeEP: Double, eggTokenEP: Double, partyTokenEP: Double) {
+        let eggTotalEP = timeEP + eggTokenEP
+        let partyTotalEP = timeEP + partyTokenEP
+        guard eggTotalEP > 0 || partyTotalEP > 0 else { return }
 
         // 1. Advance active egg
-        state.egg.currentEP += totalEP
+        state.egg.currentEP += eggTotalEP
         state.egg.timeContributedEP += timeEP
-        state.egg.tokenContributedEP += tokenEP
+        state.egg.tokenContributedEP += eggTokenEP
 
         // Hatch if reached target (cap to max 1 hatch per tick to preserve excitement)
         if state.egg.currentEP >= state.egg.targetEP {
@@ -655,9 +692,9 @@ final class GameStore: ObservableObject {
         let activeIndices = state.owned.indices.filter { idx in
             state.owned[idx].isRoaming && !state.owned[idx].isMastered
         }
-        if !activeIndices.isEmpty {
+        if !activeIndices.isEmpty && partyTotalEP > 0 {
             let shareFactor = 1.0 / sqrt(Double(activeIndices.count))
-            let perPetEP = totalEP * shareFactor
+            let perPetEP = partyTotalEP * shareFactor
 
             for idx in activeIndices {
                 state.owned[idx].growthEP += perPetEP
@@ -715,6 +752,11 @@ final class GameStore: ObservableObject {
             "알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag) (+🪙\(bonus))",
             "\(roll.species.nameEn)\(shinyTag) hatched!\(rarityTag) (+🪙\(bonus))"
         ))
+        addDiary(
+            icon: "🥚",
+            messageKo: "알에서 \(roll.species.nameKo)(\(pet.nature.nameKo))\(roll.isShiny ? " ✨이로치" : "")가 태어났어요!",
+            messageEn: "\(roll.species.nameEn) (\(pet.nature.nameEn))\(roll.isShiny ? " ✨Shiny" : "") hatched from an Egg!"
+        )
         onPokemonHatched?(pet, roll.species)
         onOverlayConfigChanged?()
         saveNow()
@@ -769,6 +811,11 @@ final class GameStore: ObservableObject {
             "✨ \(oldSpecies.nameKo) → \(newSpecies.nameKo) 진화! (\(reason), +🪙\(ProgressionConfig.evolutionCoinBonus))",
             "✨ \(oldSpecies.nameEn) → \(newSpecies.nameEn) evolved! (\(reason), +🪙\(ProgressionConfig.evolutionCoinBonus))"
         ))
+        addDiary(
+            icon: "✨",
+            messageKo: "\(oldSpecies.nameKo)이(가) \(newSpecies.nameKo)(으)로 진화했어요!",
+            messageEn: "\(oldSpecies.nameEn) evolved into \(newSpecies.nameEn)!"
+        )
         onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
         onOverlayConfigChanged?()
         saveNow()
@@ -938,6 +985,11 @@ final class GameStore: ObservableObject {
             "🏆 \(state.owned[idx].displayName) Lv.100 달성! [\(sp.rarity.label)] (+🪙\(bonus))",
             "🏆 \(state.owned[idx].displayName) reached Lv.100! [\(sp.rarity.label)] (+🪙\(bonus))"
         ))
+        addDiary(
+            icon: "🏆",
+            messageKo: "\(sp.nameKo)이(가) Lv.100을 달성했어요! (+🪙\(bonus))",
+            messageEn: "\(sp.nameEn) reached Lv.100! (+🪙\(bonus))"
+        )
     }
 
     /// Equip or unequip an Everstone to prevent/resume evolution (unequipping returns it to inventory).
@@ -986,6 +1038,7 @@ final class GameStore: ObservableObject {
     }
 
     func toggleRoaming(for petId: UUID) {
+        guard !isOnExpedition(petId) else { return }
         guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
         if state.owned[idx].isRoaming {
             state.owned[idx].isRoaming = false
@@ -1005,6 +1058,7 @@ final class GameStore: ObservableObject {
 
     /// Promotes a Pokémon to the #1 lead slot (top of party + representative guest when visiting friends).
     func setLeadPokemon(_ petId: UUID) {
+        guard !isOnExpedition(petId) else { return }
         guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
         var pet = state.owned.remove(at: idx)
         if !pet.isRoaming {
@@ -1050,6 +1104,180 @@ final class GameStore: ObservableObject {
         if recentEvents.count > 12 {
             recentEvents = Array(recentEvents.prefix(12))
         }
+    }
+
+    // MARK: - Adventure Diary
+
+    func addDiary(icon: String, messageKo: String, messageEn: String) {
+        let entry = DiaryEntry(icon: icon, messageKo: messageKo, messageEn: messageEn)
+        state.diary.insert(entry, at: 0)
+        if state.diary.count > 40 {
+            state.diary = Array(state.diary.prefix(40))
+        }
+        scheduleSave()
+    }
+
+    /// Logs charming desktop social interactions (co-nap, playful chase) at most once every 15 minutes.
+    func recordSocialInteractionDiary(icon: String, messageKo: String, messageEn: String) {
+        let now = Date()
+        guard now.timeIntervalSince(lastSocialDiaryTime) >= 900 else { return }
+        lastSocialDiaryTime = now
+        addDiary(icon: icon, messageKo: messageKo, messageEn: messageEn)
+    }
+
+    // MARK: - Boxed Pokémon Expeditions
+
+    func isOnExpedition(_ petId: UUID) -> Bool {
+        state.activeExpedition?.pokemonIds.contains(petId) == true
+    }
+
+    var expeditionEligiblePokemon: [OwnedPokemon] {
+        state.owned.filter { !$0.isRoaming && !isOnExpedition($0.id) }
+    }
+
+    @discardableResult
+    func startExpedition(destinationId: String, pokemonIds: [UUID]) -> Bool {
+        guard state.activeExpedition == nil,
+              let dest = ExpeditionDestination.byId[destinationId] else {
+            return false
+        }
+        let validIds = pokemonIds.prefix(3).filter { id in
+            state.owned.contains(where: { $0.id == id && !$0.isRoaming })
+        }
+        guard !validIds.isEmpty else { return false }
+
+        let now = Date().timeIntervalSince1970
+        state.activeExpedition = ActiveExpedition(
+            id: UUID().uuidString,
+            destinationId: dest.id,
+            pokemonIds: Array(validIds),
+            startedAt: now,
+            endsAt: now + dest.durationSeconds
+        )
+        let namesKo = validIds.compactMap { id in
+            state.owned.first(where: { $0.id == id }).flatMap { PokemonCatalog.shared.species(id: $0.speciesId)?.nameKo }
+        }
+        let namesEn = validIds.compactMap { id in
+            state.owned.first(where: { $0.id == id }).flatMap { PokemonCatalog.shared.species(id: $0.speciesId)?.nameEn }
+        }
+        let partyKo = namesKo.joined(separator: ", ")
+        let partyEn = namesEn.joined(separator: ", ")
+        addDiary(
+            icon: "🎒",
+            messageKo: "\(partyKo)이(가) \(dest.nameKo) 탐험을 떠났어요! (\(dest.durationLabel))",
+            messageEn: "\(partyEn) departed for \(dest.nameEn)! (\(dest.durationLabel))"
+        )
+        saveNow()
+        return true
+    }
+
+    func cancelExpedition() {
+        guard state.activeExpedition != nil else { return }
+        state.activeExpedition = nil
+        saveNow()
+    }
+
+    @discardableResult
+    func claimExpeditionReward() -> ExpeditionClaimResult? {
+        guard let exp = state.activeExpedition,
+              exp.isComplete(),
+              let dest = exp.destination else {
+            return nil
+        }
+
+        let participants = exp.pokemonIds.compactMap { pid in
+            state.owned.first(where: { $0.id == pid })
+        }
+        let partyCount = max(participants.count, 1)
+        let countMult: Double = partyCount >= 3 ? 1.75 : (partyCount == 2 ? 1.35 : 1.0)
+        var rarityMult = 1.0
+        var avgLevelSum = 0.0
+        for p in participants {
+            avgLevelSum += Double(p.level)
+            if let sp = PokemonCatalog.shared.species(id: p.speciesId) {
+                switch sp.rarity {
+                case .rare: rarityMult += 0.08
+                case .epic: rarityMult += 0.16
+                case .legendary: rarityMult += 0.25
+                case .common: break
+                }
+            }
+        }
+        let avgLevelBonus = 1.0 + (avgLevelSum / Double(partyCount)) * 0.002
+        let totalMult = countMult * rarityMult * avgLevelBonus
+
+        let baseCoins = Double(Int.random(in: dest.minCoins...dest.maxCoins))
+        let coinsEarned = max(10, Int((baseCoins * totalMult).rounded()))
+        earnCoins(Double(coinsEarned))
+
+        let eggBonus = (dest.eggEPBonus * min(countMult, 1.5)).rounded()
+        if eggBonus > 0 {
+            addProgressEP(timeEP: eggBonus, eggTokenEP: 0, partyTokenEP: 0)
+        }
+
+        let itemChance = min(0.95, dest.itemDropChance * countMult)
+        var evoItemEarned: String? = nil
+        if Double.random(in: 0..<1) < itemChance, let picked = dest.possibleEvoItems.randomElement() {
+            state.inventory.evoItems[picked, default: 0] += 1
+            evoItemEarned = picked
+        }
+
+        let candyChance = min(0.85, dest.rareCandyChance * countMult)
+        let rareCandyEarned = Double.random(in: 0..<1) < candyChance
+        if rareCandyEarned {
+            state.inventory.rareCandies += 1
+        }
+
+        // Participants gain +10 friendship & +2,500 Growth EP for their adventure
+        var namesDisplay: [String] = []
+        var namesKo: [String] = []
+        var namesEn: [String] = []
+        for pid in exp.pokemonIds {
+            if let idx = state.owned.firstIndex(where: { $0.id == pid }) {
+                state.owned[idx].friendship = min(100.0, state.owned[idx].friendship + 10.0)
+                if !state.owned[idx].isMastered {
+                    state.owned[idx].growthEP += 2_500.0
+                    checkEvolution(at: idx)
+                    checkLv100MasteryReward(at: idx)
+                }
+                namesDisplay.append(state.owned[idx].displayName)
+                if let sp = PokemonCatalog.shared.species(id: state.owned[idx].speciesId) {
+                    namesKo.append(sp.nameKo)
+                    namesEn.append(sp.nameEn)
+                }
+            }
+        }
+
+        state.activeExpedition = nil
+
+        var rewardPartsKo = ["🪙\(coinsEarned)"]
+        var rewardPartsEn = ["🪙\(coinsEarned)"]
+        if let itemId = evoItemEarned, let def = PokemonCatalog.evoItemById[itemId] {
+            rewardPartsKo.append(def.nameKo)
+            rewardPartsEn.append(def.nameEn)
+        }
+        if rareCandyEarned {
+            rewardPartsKo.append("이상한사탕")
+            rewardPartsEn.append("Rare Candy")
+        }
+        let partyKo = namesKo.isEmpty ? "포켓몬" : namesKo.joined(separator: ", ")
+        let partyEn = namesEn.isEmpty ? "Pokémon" : namesEn.joined(separator: ", ")
+        addDiary(
+            icon: dest.icon,
+            messageKo: "\(dest.nameKo) 탐험 완료! \(partyKo)이(가) \(rewardPartsKo.joined(separator: " · "))을(를) 가져왔어요!",
+            messageEn: "\(dest.nameEn) complete! \(partyEn) brought back \(rewardPartsEn.joined(separator: " · "))!"
+        )
+        let result = ExpeditionClaimResult(
+            destination: dest,
+            coinsEarned: coinsEarned,
+            eggEPBonus: eggBonus,
+            rareCandyEarned: rareCandyEarned,
+            evoItemIdEarned: evoItemEarned,
+            participantNames: namesDisplay
+        )
+        lastExpeditionReward = result
+        saveNow()
+        return result
     }
 
     func scheduleSave() {

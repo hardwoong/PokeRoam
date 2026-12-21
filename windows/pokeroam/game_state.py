@@ -37,6 +37,19 @@ from .friend_sync import (
     normalized_source,
 )
 from .l10n import L, is_english, set_language
+from .living_desktop import (
+    EXPEDITION_BY_ID,
+    ActiveExpedition,
+    DiaryEntry,
+    ExpeditionClaimResult,
+    current_egg_rate_percent,
+    deterministic_nature,
+    effective_egg_tokens,
+    nature_display_name,
+    nature_name_en,
+    nature_name_ko,
+    random_nature,
+)
 
 # Apple NSDate reference epoch (2001-01-01 00:00:00 UTC) for cross-compatibility with macOS state.json
 APPLE_EPOCH_OFFSET = 978307200.0
@@ -147,6 +160,7 @@ class OwnedPokemon:
     active_form_id: Optional[str] = None
     is_holding_everstone: bool = False
     gender: Optional[str] = None
+    nature: Optional[str] = None
     friendship: float = 0.0
     steps_walked: int = 0
     mastery_reward_claimed: bool = False
@@ -155,6 +169,12 @@ class OwnedPokemon:
         if self.gender is None:
             sp = PokemonCatalog.shared().species(self.species_id)
             self.gender = sp.roll_gender() if sp else "genderless"
+        if not self.nature:
+            self.nature = random_nature()
+
+    @property
+    def nature_display(self) -> str:
+        return nature_display_name(self.nature or "hardy")
 
     @property
     def gender_symbol(self) -> str:
@@ -256,6 +276,7 @@ class OwnedPokemon:
             "unlockedFormIds": list(self.unlocked_form_ids),
             "isHoldingEverstone": self.is_holding_everstone,
             "gender": self.gender or "genderless",
+            "nature": self.nature or deterministic_nature(self.id),
             "friendship": self.friendship,
             "stepsWalked": self.steps_walked,
             "masteryRewardClaimed": self.mastery_reward_claimed,
@@ -266,8 +287,9 @@ class OwnedPokemon:
 
     @classmethod
     def from_dict(cls, d: dict) -> "OwnedPokemon":
+        pid = str(d["id"])
         return cls(
-            id=str(d["id"]),
+            id=pid,
             species_id=int(d["speciesId"]),
             is_shiny=bool(d.get("isShiny", False)),
             hatched_at=float(d.get("hatchedAt", _now_apple_ts())),
@@ -277,6 +299,7 @@ class OwnedPokemon:
             active_form_id=d.get("activeFormId"),
             is_holding_everstone=bool(d.get("isHoldingEverstone", False)),
             gender=d.get("gender"),
+            nature=d.get("nature") or deterministic_nature(pid),
             friendship=float(d.get("friendship", 0.0)),
             steps_walked=int(d.get("stepsWalked", 0)),
             mastery_reward_claimed=bool(d.get("masteryRewardClaimed", False)),
@@ -321,7 +344,7 @@ class EggState:
 class AppSettings:
     sprite_scale: float = 2.0
     walk_speed: float = 1.0
-    max_roaming_count: int = 12
+    max_roaming_count: int = 6
     mouse_reaction_enabled: bool = True
     pace_multiplier: float = 1.0
     is_hidden_by_boss_key: bool = False
@@ -349,7 +372,7 @@ class AppSettings:
         return cls(
             sprite_scale=float(d.get("spriteScale", 2.0)),
             walk_speed=float(d.get("walkSpeed", 1.0)),
-            max_roaming_count=int(d.get("maxRoamingCount", 12)),
+            max_roaming_count=int(d.get("maxRoamingCount", 6)),
             mouse_reaction_enabled=bool(d.get("mouseReactionEnabled", True)),
             pace_multiplier=float(d.get("paceMultiplier", 1.0)),
             is_hidden_by_boss_key=bool(d.get("isHiddenByBossKey", False)),
@@ -424,6 +447,12 @@ class GameStore:
         self.next_egg_rare_boost: bool = False
         self.friend_share: FriendShareConfig = FriendShareConfig()
         self.friends: List[FriendEntry] = []
+        self.egg_token_day_key: str = ""
+        self.egg_tokens_applied_today: int = 0
+        self.diary: List[DiaryEntry] = []
+        self.active_expedition: Optional[ActiveExpedition] = None
+        self.last_expedition_reward: Optional[ExpeditionClaimResult] = None
+        self._last_social_diary_ts: float = 0.0
         self.friend_sync: FriendSyncService = FriendSyncService(self.save_path.parent)
         self.is_publishing_profile: bool = False
         self.is_refreshing_friends: bool = False
@@ -484,6 +513,11 @@ class GameStore:
                 self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
                 self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
                 self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
+                self.egg_token_day_key = str(d.get("eggTokenDayKey", ""))
+                self.egg_tokens_applied_today = int(d.get("eggTokensAppliedToday", 0))
+                self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
+                raw_exp = d.get("activeExpedition")
+                self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
                 for f in self.friends:
                     if f.cached_profile:
                         for rpet in f.cached_profile.roaming:
@@ -559,7 +593,7 @@ class GameStore:
                     self._check_evolution(pet)
 
         if ep > 0:
-            self._add_progress_ep(time_ep=ep, token_ep=0.0)
+            self._add_progress_ep(time_ep=ep, egg_token_ep=0.0, party_token_ep=0.0)
 
     def record_petting(self, pet_id: str) -> None:
         pet = next((p for p in self.owned if p.id == pet_id), None)
@@ -640,15 +674,30 @@ class GameStore:
             return
 
         self.total_tokens_tracked += total_delta
-        token_ep = (
+        if self.egg_token_day_key != day_key:
+            self.egg_token_day_key = day_key
+            self.egg_tokens_applied_today = 0
+        eff_egg_tokens = effective_egg_tokens(self.egg_tokens_applied_today, total_delta)
+        self.egg_tokens_applied_today += total_delta
+
+        egg_token_ep = (
+            (eff_egg_tokens / 1_000_000.0)
+            * ProgressionConfig.EP_PER_MILLION_TOKENS
+            * self.settings.pace_multiplier
+        )
+        party_token_ep = (
             (float(total_delta) / 1_000_000.0)
             * ProgressionConfig.EP_PER_MILLION_TOKENS
             * self.settings.pace_multiplier
         )
         self._earn_coins((float(total_delta) / 1_000_000.0) * ProgressionConfig.COINS_PER_MILLION_TOKENS)
-        self._add_progress_ep(time_ep=0.0, token_ep=token_ep)
+        self._add_progress_ep(time_ep=0.0, egg_token_ep=egg_token_ep, party_token_ep=party_token_ep)
         if self.on_tokens_gained:
             self.on_tokens_gained(total_delta)
+
+    @property
+    def current_egg_token_efficiency_percent(self) -> int:
+        return current_egg_rate_percent(self.egg_tokens_applied_today)
 
     def _earn_coins(self, amount: float) -> None:
         if amount <= 0:
@@ -660,23 +709,24 @@ class GameStore:
             self.coins += whole
             self.total_coins_earned += whole
 
-    def _add_progress_ep(self, time_ep: float, token_ep: float) -> None:
-        total_ep = time_ep + token_ep
-        if total_ep <= 0:
+    def _add_progress_ep(self, time_ep: float, egg_token_ep: float, party_token_ep: float) -> None:
+        egg_total_ep = time_ep + egg_token_ep
+        party_total_ep = time_ep + party_token_ep
+        if egg_total_ep <= 0 and party_total_ep <= 0:
             return
 
-        self.egg.current_ep += total_ep
+        self.egg.current_ep += egg_total_ep
         self.egg.time_contributed_ep += time_ep
-        self.egg.token_contributed_ep += token_ep
+        self.egg.token_contributed_ep += egg_token_ep
 
         if self.egg.current_ep >= self.egg.target_ep:
             overflow = min(self.egg.current_ep - self.egg.target_ep, self.egg.target_ep * 0.25)
             self._hatch_egg(overflow_ep=overflow)
 
         active = [p for p in self.owned if p.is_roaming and not p.is_mastered]
-        if active:
+        if active and party_total_ep > 0:
             share = 1.0 / math.sqrt(float(len(active)))
-            per_pet = total_ep * share
+            per_pet = party_total_ep * share
             for pet in active:
                 pet.growth_ep += per_pet
                 self._check_evolution(pet)
@@ -731,6 +781,11 @@ class GameStore:
             f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag} (+🪙{bonus})",
             f"{sp.name_en}{shiny_tag} hatched!{rarity_tag} (+🪙{bonus})",
         ))
+        self.add_diary(
+            "🥚",
+            f"알에서 {sp.name_ko}({nature_name_ko(pet.nature or 'hardy')}){' ✨이로치' if is_shiny else ''}가 태어났어요!",
+            f"{sp.name_en} ({nature_name_en(pet.nature or 'hardy')}){' ✨Shiny' if is_shiny else ''} hatched from an Egg!",
+        )
         if self.on_pokemon_hatched:
             self.on_pokemon_hatched(pet, sp)
         if self.on_overlay_config_changed:
@@ -794,6 +849,11 @@ class GameStore:
             f"✨ [{reason}] {old_sp.name_ko} → {new_sp.name_ko}(으)로 진화! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})",
             f"✨ [{reason}] {old_sp.name_en} → {new_sp.name_en} evolved! (+🪙{ProgressionConfig.EVOLUTION_COIN_BONUS})",
         ))
+        self.add_diary(
+            "✨",
+            f"{old_sp.name_ko}이(가) {new_sp.name_ko}(으)로 진화했어요!",
+            f"{old_sp.name_en} evolved into {new_sp.name_en}!",
+        )
         self.save_now()
         if self.on_pokemon_evolved:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
@@ -965,6 +1025,11 @@ class GameStore:
             f"🏆 {pet.display_name} Lv.100 달성! [{sp.rarity_label}] (+🪙{bonus})",
             f"🏆 {pet.display_name} reached Lv.100! [{sp.rarity_label}] (+🪙{bonus})",
         ))
+        self.add_diary(
+            "🏆",
+            f"{sp.name_ko}이(가) Lv.100을 달성했어요! (+🪙{bonus})",
+            f"{sp.name_en} reached Lv.100! (+🪙{bonus})",
+        )
 
     def toggle_everstone(self, pet_id: str) -> bool:
         pet = next((p for p in self.owned if p.id == pet_id), None)
@@ -1017,6 +1082,8 @@ class GameStore:
         return True
 
     def toggle_roaming(self, pet_id: str) -> None:
+        if self.is_on_expedition(pet_id):
+            return
         target = next((p for p in self.owned if p.id == pet_id), None)
         if target is None:
             return
@@ -1036,6 +1103,8 @@ class GameStore:
         self._emit_state_changed()
 
     def set_lead_pokemon(self, pet_id: str) -> None:
+        if self.is_on_expedition(pet_id):
+            return
         idx = next((i for i, p in enumerate(self.owned) if p.id == pet_id), None)
         if idx is None:
             return
@@ -1085,6 +1154,163 @@ class GameStore:
         if len(self.recent_events) > 12:
             self.recent_events = self.recent_events[:12]
 
+    # MARK: - Adventure Diary & Boxed Pokémon Expeditions
+
+    def add_diary(self, icon: str, message_ko: str, message_en: str) -> None:
+        entry = DiaryEntry(
+            id=str(uuid.uuid4()).upper(),
+            icon=icon,
+            message_ko=message_ko,
+            message_en=message_en,
+            timestamp=time.time(),
+        )
+        self.diary.insert(0, entry)
+        if len(self.diary) > 40:
+            self.diary = self.diary[:40]
+        self.save_now()
+
+    def record_social_interaction_diary(self, icon: str, message_ko: str, message_en: str) -> None:
+        now = time.time()
+        if now - self._last_social_diary_ts < 900.0:
+            return
+        self._last_social_diary_ts = now
+        self.add_diary(icon, message_ko, message_en)
+        self._emit_state_changed()
+
+    def is_on_expedition(self, pet_id: str) -> bool:
+        return self.active_expedition is not None and pet_id in self.active_expedition.pokemon_ids
+
+    @property
+    def expedition_eligible_pokemon(self) -> List[OwnedPokemon]:
+        return [p for p in self.owned if (not p.is_roaming) and (not self.is_on_expedition(p.id))]
+
+    def start_expedition(self, destination_id: str, pokemon_ids: List[str]) -> bool:
+        if self.active_expedition is not None:
+            return False
+        dest = EXPEDITION_BY_ID.get(destination_id)
+        if dest is None:
+            return False
+        owned_rested = {p.id for p in self.owned if not p.is_roaming}
+        valid = [pid for pid in pokemon_ids[:3] if pid in owned_rested]
+        if not valid:
+            return False
+        now = time.time()
+        self.active_expedition = ActiveExpedition(
+            id=str(uuid.uuid4()).upper(),
+            destination_id=dest.id,
+            pokemon_ids=valid,
+            started_at=now,
+            ends_at=now + dest.duration_seconds,
+        )
+        cat = PokemonCatalog.shared()
+        names_ko, names_en = [], []
+        for pid in valid:
+            p = next((x for x in self.owned if x.id == pid), None)
+            sp = cat.species(p.species_id) if p else None
+            if sp:
+                names_ko.append(sp.name_ko)
+                names_en.append(sp.name_en)
+        self.add_diary(
+            "🎒",
+            f"{', '.join(names_ko)}이(가) {dest.name_ko} 탐험을 떠났어요! ({dest.duration_label})",
+            f"{', '.join(names_en)} departed for {dest.name_en}! ({dest.duration_label})",
+        )
+        self.save_now()
+        self._emit_state_changed()
+        return True
+
+    def cancel_expedition(self) -> None:
+        if self.active_expedition is None:
+            return
+        self.active_expedition = None
+        self.save_now()
+        self._emit_state_changed()
+
+    def claim_expedition_reward(self) -> Optional[ExpeditionClaimResult]:
+        import random as _rnd
+
+        exp = self.active_expedition
+        if exp is None or not exp.is_complete():
+            return None
+        dest = exp.destination
+        if dest is None:
+            return None
+
+        cat = PokemonCatalog.shared()
+        participants = [p for p in self.owned if p.id in exp.pokemon_ids]
+        count = max(len(participants), 1)
+        count_mult = 1.75 if count >= 3 else (1.35 if count == 2 else 1.0)
+        rarity_mult = 1.0
+        lvl_sum = 0.0
+        for p in participants:
+            lvl_sum += float(p.level)
+            sp = cat.species(p.species_id)
+            if sp:
+                if sp.rarity == "rare":
+                    rarity_mult += 0.08
+                elif sp.rarity == "epic":
+                    rarity_mult += 0.16
+                elif sp.rarity == "legendary":
+                    rarity_mult += 0.25
+        total_mult = count_mult * rarity_mult * (1.0 + (lvl_sum / float(count)) * 0.002)
+
+        coins_earned = max(10, int(round(_rnd.randint(dest.min_coins, dest.max_coins) * total_mult)))
+        self._earn_coins(float(coins_earned))
+
+        egg_bonus = round(dest.egg_ep_bonus * min(count_mult, 1.5))
+        if egg_bonus > 0:
+            self._add_progress_ep(time_ep=float(egg_bonus), egg_token_ep=0.0, party_token_ep=0.0)
+
+        evo_item_earned: Optional[str] = None
+        if _rnd.random() < min(0.95, dest.item_drop_chance * count_mult) and dest.possible_evo_items:
+            picked = _rnd.choice(dest.possible_evo_items)
+            self.inventory.evo_items[picked] = self.inventory.count(picked) + 1
+            evo_item_earned = picked
+
+        rare_candy_earned = _rnd.random() < min(0.85, dest.rare_candy_chance * count_mult)
+        if rare_candy_earned:
+            self.inventory.rare_candies += 1
+
+        names_disp, names_ko, names_en = [], [], []
+        for p in participants:
+            p.friendship = min(100.0, p.friendship + 10.0)
+            if not p.is_mastered:
+                p.growth_ep += 2500.0
+                self._check_evolution(p)
+                self._check_lv100_mastery_reward(p)
+            names_disp.append(p.display_name)
+            sp = cat.species(p.species_id)
+            if sp:
+                names_ko.append(sp.name_ko)
+                names_en.append(sp.name_en)
+
+        self.active_expedition = None
+        parts_ko = [f"🪙{coins_earned}"]
+        parts_en = [f"🪙{coins_earned}"]
+        if evo_item_earned and evo_item_earned in EVO_ITEM_BY_ID:
+            parts_ko.append(EVO_ITEM_BY_ID[evo_item_earned].name_ko)
+            parts_en.append(EVO_ITEM_BY_ID[evo_item_earned].name_en)
+        if rare_candy_earned:
+            parts_ko.append("이상한사탕")
+            parts_en.append("Rare Candy")
+        self.add_diary(
+            dest.icon,
+            f"{dest.name_ko} 탐험 완료! {', '.join(names_ko) or '포켓몬'}이(가) {' · '.join(parts_ko)}을(를) 가져왔어요!",
+            f"{dest.name_en} complete! {', '.join(names_en) or 'Pokémon'} brought back {' · '.join(parts_en)}!",
+        )
+        res = ExpeditionClaimResult(
+            destination=dest,
+            coins_earned=coins_earned,
+            egg_ep_bonus=float(egg_bonus),
+            rare_candy_earned=rare_candy_earned,
+            evo_item_id_earned=evo_item_earned,
+            participant_names=names_disp,
+        )
+        self.last_expedition_reward = res
+        self.save_now()
+        self._emit_state_changed()
+        return res
+
     def _emit_state_changed(self) -> None:
         if self.on_state_changed:
             self.on_state_changed()
@@ -1110,6 +1336,10 @@ class GameStore:
             "nextEggRareBoost": self.next_egg_rare_boost,
             "friendShare": self.friend_share.to_dict(),
             "friends": [f.to_dict() for f in self.friends],
+            "eggTokenDayKey": self.egg_token_day_key,
+            "eggTokensAppliedToday": self.egg_tokens_applied_today,
+            "diary": [e.to_dict() for e in self.diary],
+            "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
         }
         tmp = self.save_path.with_suffix(".json.tmp")
         try:
@@ -1427,6 +1657,10 @@ class GameStore:
             "nextEggRareBoost": self.next_egg_rare_boost,
             "friendShare": self.friend_share.to_dict(),
             "friends": [f.to_dict() for f in self.friends],
+            "eggTokenDayKey": self.egg_token_day_key,
+            "eggTokensAppliedToday": self.egg_tokens_applied_today,
+            "diary": [e.to_dict() for e in self.diary],
+            "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
         }
 
     def push_cloud_save(self) -> None:
@@ -1508,6 +1742,11 @@ class GameStore:
                     self.friend_share.cloud_save_gist_id = gid
                     self.friend_share.last_cloud_sync_at = time.time()
                     self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
+                    self.egg_token_day_key = str(d.get("eggTokenDayKey", ""))
+                    self.egg_tokens_applied_today = int(d.get("eggTokensAppliedToday", 0))
+                    self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
+                    raw_exp = d.get("activeExpedition")
+                    self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
                     self.is_cloud_syncing = False
                     self.cloud_sync_message = L(f"불러오기 완료! ({len(self.owned)}마리 · {self.coins}코인)", f"Pulled save! ({len(self.owned)} Pokémon · {self.coins} coins)")
                     self.push_event(L(f"☁️ 클라우드 세이브 동기화 완료 ({len(self.owned)}마리)", f"☁️ Cloud save synced ({len(self.owned)} Pokémon)"))

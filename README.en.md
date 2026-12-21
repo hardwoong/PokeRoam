@@ -34,6 +34,11 @@ Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the
 ## Highlights
 
 - **8-Directional Desktop Roaming:** PMDCollab/SpriteCollab `Walk`, `Idle`, `Sleep` (`zZz`), and `Hop` animations across **984 species** (522 base lines, 975 shinies). Drag any Pokémon across the screen, pet them with your cursor (`♥`), or hide everything instantly with the global **Boss Key** (`⌘⌥⇧P` / `Ctrl+Alt+Shift+P`).
+- **Living Desktop — 25 Natures, Social Interactions, Diary & Box Expeditions (`v1.9.0`):**
+  - Every Pokémon rolls one of the **25 canonical Pokémon Natures** mapped to 8 behavior archetypes (Timid scurries from the cursor, Lonely seeks friends & co-naps, Playful initiates tag chases, Relaxed takes long naps, Hasty darts quickly).
+  - Calm, concurrency-controlled **Pokémon-to-Pokémon interactions** (Co-Napping, Playful Chase, Friendly Greet) and a persistent **📖 Adventure Diary** recording hatches, evolutions, naps, chases, and expeditions.
+  - **🎒 Box Expeditions:** Send up to 3 rested Box Pokémon to 5 iconic destinations (Viridian Forest, Mt. Moon, Power Plant, Cerulean Cave, Distortion World) for Gimmighoul Coins, Evolution Items, Rare Candies, Egg EP, and Friendship.
+  - **Smart Egg Pacing:** Default 6-Pokémon party (preserves existing saves, configurable 1–30) with smooth daily token diminishing returns on Egg hatching (`100% / 70% / 30% / 10%`) while leveling & coins stay 100%.
 - **Animated Popover Sprites:** Official **Gen 5 (BW) animated battle pixel GIFs** for `#001–#649` (including shiny), with seamless **PMDCollab multi-frame fallback** for Gen 6–9 and Mega/Gigantamax forms.
 - **Authentic Mainline Evolutions:**
   - **Canonical Gender (`♂` / `♀` / genderless):** Rolled from PokéAPI `gender_rate` on hatch, enforcing gender-specific evolutions (Gallade, Froslass, Vespiquen, Salazzle, Mothim/Wormadam).
@@ -86,7 +91,7 @@ Every evolution line uses a fixed official [PokéRogue](https://github.com/pagef
 ## Quick Start
 
 ### macOS (Native Swift · Zero External Dependencies)
-Requires **macOS 14+**. Download the prebuilt `PokeRoam-v1.8.0-macOS-arm64.zip` from [GitHub Releases](https://github.com/hardwoong/PokeRoam/releases/latest), or build from source with Xcode Command Line Tools (`swift`):
+Requires **macOS 14+**. Download the prebuilt `PokeRoam-v1.9.0-macOS-arm64.zip` from [GitHub Releases](https://github.com/hardwoong/PokeRoam/releases/latest), or build from source with Xcode Command Line Tools (`swift`):
 ```bash
 git clone https://github.com/hardwoong/PokeRoam.git
 cd PokeRoam

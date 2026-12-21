@@ -16,6 +16,12 @@ from .catalog import GENDER_SYMBOL, PokemonCatalog, PokemonSpecialForm, PokemonS
 from .friend_sync import VisitingGuest
 from .game_state import GameStore, OwnedPokemon
 from .l10n import L
+from .living_desktop import (
+    ARCHETYPE_PARAMS,
+    deterministic_nature,
+    nature_archetype,
+    nature_display_name,
+)
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 from .win_desktop import (
     IS_WINDOWS,
@@ -39,6 +45,8 @@ class RoamingActor:
     guest_owner_nickname: Optional[str] = None
     guest_level: int = 1
     guest_gender: str = "genderless"
+    nature: str = "hardy"
+    companion_id: Optional[str] = None
     active_form_id: Optional[str] = None
     active_form: Optional[PokemonSpecialForm] = None
     sprite_set: Optional[PokemonSpriteSet] = None
@@ -74,6 +82,8 @@ class RoamingOverlayWindow(QWidget):
         self.dragged_id: Optional[str] = None
         self.drag_offset: Tuple[float, float] = (0.0, 0.0)
         self._last_time = time.monotonic()
+        self._last_social_check = 0.0
+        self._next_social_allowed = self._last_time + 14.0
         self._click_through_state = True
         self._bottom_repin_tick = 0
 
@@ -191,6 +201,7 @@ class RoamingOverlayWindow(QWidget):
                     species=sp,
                     x=sx,
                     y=sy,
+                    nature=pet.nature or deterministic_nature(pet.id),
                     active_form_id=pet.active_form_id,
                     active_form=pet.active_special_form,
                     state="idle",
@@ -237,6 +248,7 @@ class RoamingOverlayWindow(QWidget):
                     guest_owner_nickname=guest.friend_nickname,
                     guest_level=guest.pet.level,
                     guest_gender=guest.pet.gender,
+                    nature=deterministic_nature(guest.friend_id),
                     active_form_id=guest.pet.active_form_id,
                     active_form=g_form,
                     state="idle",
@@ -449,23 +461,33 @@ class RoamingOverlayWindow(QWidget):
                 continue
             is_dragged = pid == self.dragged_id
             dist_mouse = math.hypot(mx - actor.x, my - actor.y)
+            arch = nature_archetype(actor.nature)
+            speed_mult = ARCHETYPE_PARAMS.get(arch, (1.0, 0.64, 0.23))[0]
+            actor_speed = base_speed * speed_mult
 
-            if (
-                not is_dragged
-                and settings.mouse_reaction_enabled
-                and dist_mouse < 34.0
-                and (now - actor.last_mouse_react) > 7.5
-            ):
-                actor.last_mouse_react = now
-                actor.state = "hopping"
-                actor.action = "Hop"
-                actor.state_until = now + 1.15
-                actor.frame_index = 0
-                actor.frame_elapsed = 0.0
-                actor.show_bubble("✨♥" if actor.is_shiny else "♥", 1.4, now)
-                if not actor.is_guest and now - actor.last_petting_friendship >= 60.0:
-                    actor.last_petting_friendship = now
-                    self.store.record_petting(actor.pet_id)
+            if not is_dragged and settings.mouse_reaction_enabled:
+                if arch == "timid" and 34.0 <= dist_mouse < 82.0 and (now - actor.last_mouse_react) > 12.0:
+                    actor.last_mouse_react = now
+                    dx_m = actor.x - mx
+                    dy_m = actor.y - my
+                    ln = max(math.hypot(dx_m, dy_m), 1.0)
+                    actor.target_x = min(max(actor.x + (dx_m / ln) * 115.0, min_x), max_x)
+                    actor.target_y = min(max(actor.y + (dy_m / ln) * 115.0, min_y), max_y)
+                    actor.state = "walking"
+                    actor.action = "Walk"
+                    actor.show_bubble("💦", 1.3, now)
+                elif dist_mouse < 34.0 and (now - actor.last_mouse_react) > 7.5:
+                    actor.last_mouse_react = now
+                    actor.state = "hopping"
+                    actor.action = "Hop"
+                    actor.state_until = now + 1.15
+                    actor.frame_index = 0
+                    actor.frame_elapsed = 0.0
+                    heart = "✨♥" if actor.is_shiny else ("♥♪" if arch == "jolly" else "♥")
+                    actor.show_bubble(heart, 1.4, now)
+                    if not actor.is_guest and now - actor.last_petting_friendship >= 60.0:
+                        actor.last_petting_friendship = now
+                        self.store.record_petting(actor.pet_id)
 
             if actor.state == "dragging":
                 actor.action = "Hop"
@@ -477,7 +499,7 @@ class RoamingOverlayWindow(QWidget):
                     actor.x, actor.y = actor.target_x, actor.target_y
                     self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
                 else:
-                    step = min(dist, base_speed * dt)
+                    step = min(dist, actor_speed * dt)
                     actor.x += (dx / dist) * step
                     actor.y += (dy / dist) * step
                     actor.direction = self._direction8_qt(dx, dy)
@@ -493,6 +515,44 @@ class RoamingOverlayWindow(QWidget):
                                 flush = actor.pending_walk_steps
                                 actor.pending_walk_steps = 0
                                 self.store.record_walk_steps(actor.pet_id, flush)
+            elif actor.state == "walking_to_nap":
+                dx = actor.target_x - actor.x
+                dy = actor.target_y - actor.y
+                dist = math.hypot(dx, dy)
+                if dist < 8.0:
+                    actor.x, actor.y = actor.target_x, actor.target_y
+                    actor.state = "sleeping"
+                    actor.action = "Sleep"
+                    actor.state_until = now + random.uniform(10.0, 18.0)
+                    actor.frame_index = 0
+                    actor.frame_elapsed = 0.0
+                    actor.last_zzz = now
+                    actor.show_bubble("💤♥", 2.0, now)
+                else:
+                    step = min(dist, actor_speed * 0.9 * dt)
+                    actor.x += (dx / dist) * step
+                    actor.y += (dy / dist) * step
+                    actor.direction = self._direction8_qt(dx, dy)
+                    actor.action = "Walk"
+            elif actor.state == "chasing":
+                target_actor = self.actors.get(actor.companion_id or "")
+                if now >= actor.state_until or target_actor is None:
+                    actor.state = "hopping"
+                    actor.action = "Hop"
+                    actor.state_until = now + 0.9
+                    actor.show_bubble("♥", 1.2, now)
+                else:
+                    dx = target_actor.x - actor.x
+                    dy = target_actor.y - actor.y
+                    dist = math.hypot(dx, dy)
+                    if dist > 44.0:
+                        step = min(dist - 36.0, actor_speed * 1.28 * dt)
+                        actor.x += (dx / dist) * step
+                        actor.y += (dy / dist) * step
+                        actor.direction = self._direction8_qt(dx, dy)
+                        actor.action = "Walk"
+                    else:
+                        actor.action = "Hop"
             elif actor.state == "idle":
                 actor.action = "Idle"
                 if now >= actor.state_until:
@@ -524,6 +584,89 @@ class RoamingOverlayWindow(QWidget):
 
         self.update()
 
+        if now - self._last_social_check >= 1.2 and now >= self._next_social_allowed and len(self.actors) >= 2 and self.dragged_id is None:
+            self._last_social_check = now
+            self._try_social_interaction(min_x, min_y, max_x, max_y, now)
+
+    def _try_social_interaction(
+        self, min_x: float, min_y: float, max_x: float, max_y: float, now: float
+    ) -> None:
+        all_actors = list(self.actors.values())
+        random.shuffle(all_actors)
+        if len(all_actors) < 2:
+            return
+
+        # 1. Co-Nap
+        sleeper = next((a for a in all_actors if a.state == "sleeping"), None)
+        if sleeper is not None:
+            for a in all_actors:
+                if a.pet_id == sleeper.pet_id or nature_archetype(a.nature) == "carefree":
+                    continue
+                if a.state not in ("walking", "idle"):
+                    continue
+                dist = math.hypot(a.x - sleeper.x, a.y - sleeper.y)
+                arch = nature_archetype(a.nature)
+                if 48.0 < dist < 340.0 and (arch in ("lonely", "relaxed") or random.random() < 0.25):
+                    offset_x = 38.0 if a.x >= sleeper.x else -38.0
+                    a.target_x = min(max(sleeper.x + offset_x, min_x), max_x)
+                    a.target_y = min(max(sleeper.y, min_y), max_y)
+                    a.companion_id = sleeper.pet_id
+                    a.state = "walking_to_nap"
+                    a.action = "Walk"
+                    self._next_social_allowed = now + random.uniform(28.0, 45.0)
+                    self.store.record_social_interaction_diary(
+                        "🌙",
+                        f"{sleeper.species.name_ko} 옆에서 {a.species.name_ko}이(가) 함께 낮잠을 잤어요.",
+                        f"{a.species.name_en} curled up for a nap next to {sleeper.species.name_en}.",
+                    )
+                    return
+
+        # 2. Playful Chase
+        for chaser in all_actors:
+            if nature_archetype(chaser.nature) not in ("playful", "jolly") or chaser.state != "walking":
+                continue
+            for runner in all_actors:
+                if runner.pet_id == chaser.pet_id or nature_archetype(runner.nature) == "carefree" or runner.state != "walking":
+                    continue
+                if math.hypot(runner.x - chaser.x, runner.y - chaser.y) < 230.0:
+                    dur = random.uniform(3.2, 4.5)
+                    runner.target_x = min(max(runner.x + (runner.x - chaser.x) * 0.9, min_x), max_x)
+                    runner.target_y = min(max(runner.y + (runner.y - chaser.y) * 0.9, min_y), max_y)
+                    runner.state = "walking"
+                    chaser.companion_id = runner.pet_id
+                    chaser.state = "chasing"
+                    chaser.state_until = now + dur
+                    chaser.show_bubble("♪", 1.6, now)
+                    self._next_social_allowed = now + random.uniform(24.0, 40.0)
+                    self.store.record_social_interaction_diary(
+                        "🎵",
+                        f"{chaser.species.name_ko}와(과) {runner.species.name_ko}이(가) 바탕화면에서 술래잡기를 했어요!",
+                        f"{chaser.species.name_en} and {runner.species.name_en} played tag across the desktop!",
+                    )
+                    return
+
+        # 3. Friendly Greet
+        for i in range(len(all_actors)):
+            a = all_actors[i]
+            if a.state != "walking":
+                continue
+            for j in range(i + 1, len(all_actors)):
+                b = all_actors[j]
+                if b.state != "walking":
+                    continue
+                if math.hypot(a.x - b.x, a.y - b.y) < 68.0:
+                    a.direction = self._direction8_qt(b.x - a.x, b.y - a.y)
+                    b.direction = self._direction8_qt(a.x - b.x, a.y - b.y)
+                    a.state = "hopping"
+                    b.state = "hopping"
+                    a.action = "Hop"
+                    b.action = "Hop"
+                    a.state_until = now + 1.2
+                    b.state_until = now + 1.2
+                    a.show_bubble("♪", 1.3, now)
+                    self._next_social_allowed = now + random.uniform(20.0, 34.0)
+                    return
+
     def _pick_next_behavior(
         self,
         actor: RoamingActor,
@@ -533,24 +676,39 @@ class RoamingOverlayWindow(QWidget):
         max_y: float,
         now: float,
     ) -> None:
+        arch = nature_archetype(actor.nature)
+        _spd, walk_w, idle_w = ARCHETYPE_PARAMS.get(arch, (1.0, 0.64, 0.23))
         roll = random.random()
-        if roll < 0.64:
-            rx = min((max_x - min_x) * 0.45, 420.0)
-            ry = min((max_y - min_y) * 0.45, 340.0)
+        if roll < walk_w:
+            if arch == "lonely" and len(self.actors) >= 2 and random.random() < 0.55:
+                buddies = [a for a in self.actors.values() if a.pet_id != actor.pet_id]
+                if buddies:
+                    buddy = random.choice(buddies)
+                    actor.target_x = min(max(buddy.x + random.uniform(-85.0, 85.0), min_x), max_x)
+                    actor.target_y = min(max(buddy.y + random.uniform(-70.0, 70.0), min_y), max_y)
+                    actor.state = "walking"
+                    actor.action = "Walk"
+                    return
+            max_rx = 220.0 if arch == "hasty" else (260.0 if arch == "relaxed" else 420.0)
+            max_ry = 180.0 if arch == "hasty" else (220.0 if arch == "relaxed" else 340.0)
+            rx = min((max_x - min_x) * 0.45, max_rx)
+            ry = min((max_y - min_y) * 0.45, max_ry)
             actor.target_x = min(max(actor.x + random.uniform(-rx, rx), min_x), max_x)
             actor.target_y = min(max(actor.y + random.uniform(-ry, ry), min_y), max_y)
             actor.state = "walking"
             actor.action = "Walk"
-        elif roll < 0.87:
+        elif roll < (walk_w + idle_w):
             actor.state = "idle"
             actor.action = "Idle"
-            actor.state_until = now + random.uniform(2.0, 5.5)
+            lo, hi = (3.5, 7.5) if arch == "cautious" else ((1.0, 2.5) if arch == "hasty" else (2.0, 5.5))
+            actor.state_until = now + random.uniform(lo, hi)
             actor.frame_index = 0
             actor.frame_elapsed = 0.0
         else:
             actor.state = "sleeping"
             actor.action = "Sleep"
-            actor.state_until = now + random.uniform(7.0, 16.0)
+            lo, hi = (11.0, 22.0) if arch == "relaxed" else (7.0, 15.0)
+            actor.state_until = now + random.uniform(lo, hi)
             actor.frame_index = 0
             actor.frame_elapsed = 0.0
             actor.last_zzz = 0.0
@@ -672,7 +830,8 @@ class RoamingOverlayWindow(QWidget):
                     pet = owned_by_id.get(pid)
                     lvl = pet.level if pet else 1
                     g_sym = f" {pet.gender_symbol}" if (pet and pet.gender_symbol) else ""
-                    tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}"
+                    n_txt = f" · {nature_display_name(actor.nature)}"
+                    tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}{n_txt}"
                     bg_c = QColor(0, 0, 0, 150)
                 self._draw_pill(
                     painter,

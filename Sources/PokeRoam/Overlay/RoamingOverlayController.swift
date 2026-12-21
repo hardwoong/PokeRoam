@@ -3,6 +3,8 @@ import QuartzCore
 
 private enum PetBehaviorState {
     case walking(target: CGPoint)
+    case walkingToNap(target: CGPoint, companionId: UUID)
+    case chasing(targetId: UUID, until: TimeInterval)
     case idle(until: TimeInterval)
     case sleeping(until: TimeInterval)
     case hopping(until: TimeInterval)
@@ -15,6 +17,7 @@ private final class RoamingActor {
     var guestOwnerNickname: String?
     var guestLevel: Int?
     var guestGender: PokemonGender?
+    var nature: PokemonNature
     var speciesId: Int
     var activeFormId: String?
     var activeForm: PokemonSpecialForm?
@@ -51,6 +54,7 @@ private final class RoamingActor {
         self.guestOwnerNickname = nil
         self.guestLevel = nil
         self.guestGender = nil
+        self.nature = pet.nature
         self.speciesId = pet.speciesId
         self.activeFormId = pet.activeFormId
         self.activeForm = pet.activeSpecialForm
@@ -134,6 +138,7 @@ private final class RoamingActor {
         self.guestOwnerNickname = guest.friendNickname
         self.guestLevel = guest.pet.level
         self.guestGender = guest.pet.gender
+        self.nature = PokemonNature.deterministic(from: guest.friendId.uuidString)
         self.speciesId = guest.pet.speciesId
         self.activeFormId = guest.pet.activeFormId
         self.activeForm = guest.pet.activeFormId.flatMap { species.specialForm(id: $0) }
@@ -294,6 +299,8 @@ final class RoamingOverlayController {
     private var dragGrabOffset: CGPoint = .zero
     private var frameTimer: Timer?
     private var lastFrameTime: TimeInterval = CACurrentMediaTime()
+    private var lastSocialCheckTime: TimeInterval = 0
+    private var nextSocialAllowedTime: TimeInterval = CACurrentMediaTime() + 14.0
 
     private init() {
         NotificationCenter.default.addObserver(
@@ -698,7 +705,8 @@ final class RoamingOverlayController {
                     let pet = GameStore.shared.state.owned.first(where: { $0.id == actor.petId })
                     let petLevel = pet?.level ?? 1
                     let genderSuffix = (pet?.gender.symbol.isEmpty == false) ? " \(pet!.gender.symbol)" : ""
-                    labelText = "\(formPrefix)\(shinyMark)\(displayName)\(genderSuffix) Lv.\(petLevel)"
+                    let natureSuffix = " · \(actor.nature.displayName)"
+                    labelText = "\(formPrefix)\(shinyMark)\(displayName)\(genderSuffix) Lv.\(petLevel)\(natureSuffix)"
                 }
                 actor.nameLayer.string = labelText
                 let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
@@ -710,18 +718,36 @@ final class RoamingOverlayController {
             }
 
             // Mouse proximity reaction (skip while dragging)
-            if !isDragged && settings.mouseReactionEnabled && distMouse < 34 && (now - actor.lastMouseReactTime) > 7.5 {
-                actor.lastMouseReactTime = now
-                actor.behavior = .hopping(until: now + 1.15)
-                actor.currentAction = .hop
-                actor.frameIndex = 0
-                actor.frameElapsed = 0
-                actor.showBubble(actor.isShiny ? "✨♥" : "♥", duration: 1.4, now: now)
-                if !actor.isGuest && now - actor.lastPettingFriendshipTime >= 60.0 {
-                    actor.lastPettingFriendshipTime = now
-                    GameStore.shared.recordPetting(petId: actor.petId)
+            if !isDragged && settings.mouseReactionEnabled {
+                if actor.nature.archetype == .timid && distMouse >= 34 && distMouse < 82 && (now - actor.lastMouseReactTime) > 12.0 {
+                    // Timid Pokémon briefly scurry away from an approaching cursor
+                    actor.lastMouseReactTime = now
+                    let awayX = actor.position.x - dxMouse
+                    let awayY = actor.position.y - dyMouse
+                    let len = max(hypot(awayX - actor.position.x, awayY - actor.position.y), 1.0)
+                    let target = CGPoint(
+                        x: min(max(actor.position.x + ((awayX - actor.position.x) / len) * 115.0, safeRect.minX), safeRect.maxX),
+                        y: min(max(actor.position.y + ((awayY - actor.position.y) / len) * 115.0, safeRect.minY), safeRect.maxY)
+                    )
+                    actor.behavior = .walking(target: target)
+                    actor.currentAction = .walk
+                    actor.showBubble("💦", duration: 1.3, now: now)
+                } else if distMouse < 34 && (now - actor.lastMouseReactTime) > 7.5 {
+                    actor.lastMouseReactTime = now
+                    actor.behavior = .hopping(until: now + 1.15)
+                    actor.currentAction = .hop
+                    actor.frameIndex = 0
+                    actor.frameElapsed = 0
+                    let heart = actor.isShiny ? "✨♥" : (actor.nature.archetype == .jolly ? "♥♪" : "♥")
+                    actor.showBubble(heart, duration: 1.4, now: now)
+                    if !actor.isGuest && now - actor.lastPettingFriendshipTime >= 60.0 {
+                        actor.lastPettingFriendshipTime = now
+                        GameStore.shared.recordPetting(petId: actor.petId)
+                    }
                 }
             }
+
+            let actorSpeed = baseSpeed * CGFloat(actor.nature.archetype.speedMultiplier)
 
             // Update behavior state machine
             switch actor.behavior {
@@ -736,7 +762,7 @@ final class RoamingOverlayController {
                     actor.position = target
                     pickNextBehavior(for: actor, safeRect: safeRect, now: now)
                 } else {
-                    let step = min(dist, baseSpeed * CGFloat(dt))
+                    let step = min(dist, actorSpeed * CGFloat(dt))
                     actor.position.x += (dx / dist) * step
                     actor.position.y += (dy / dist) * step
                     actor.direction = Self.direction8(dx: dx, dy: dy)
@@ -755,6 +781,46 @@ final class RoamingOverlayController {
                                 GameStore.shared.recordWalkSteps(petId: actor.petId, steps: flush)
                             }
                         }
+                    }
+                }
+
+            case .walkingToNap(let target, _):
+                let dx = target.x - actor.position.x
+                let dy = target.y - actor.position.y
+                let dist = hypot(dx, dy)
+                if dist < 8.0 {
+                    actor.position = target
+                    actor.behavior = .sleeping(until: now + Double.random(in: 10.0...18.0))
+                    actor.currentAction = .sleep
+                    actor.frameIndex = 0
+                    actor.frameElapsed = 0
+                    actor.lastZzzUpdate = now
+                    actor.showBubble("💤♥", duration: 2.0, now: now)
+                } else {
+                    let step = min(dist, actorSpeed * 0.9 * CGFloat(dt))
+                    actor.position.x += (dx / dist) * step
+                    actor.position.y += (dy / dist) * step
+                    actor.direction = Self.direction8(dx: dx, dy: dy)
+                    actor.currentAction = .walk
+                }
+
+            case .chasing(let targetId, let until):
+                if now >= until || actors[targetId] == nil {
+                    actor.behavior = .hopping(until: now + 0.9)
+                    actor.currentAction = .hop
+                    actor.showBubble("♥", duration: 1.2, now: now)
+                } else if let targetActor = actors[targetId] {
+                    let dx = targetActor.position.x - actor.position.x
+                    let dy = targetActor.position.y - actor.position.y
+                    let dist = hypot(dx, dy)
+                    if dist > 44.0 {
+                        let step = min(dist - 36.0, actorSpeed * 1.28 * CGFloat(dt))
+                        actor.position.x += (dx / dist) * step
+                        actor.position.y += (dy / dist) * step
+                        actor.direction = Self.direction8(dx: dx, dy: dy)
+                        actor.currentAction = .walk
+                    } else {
+                        actor.currentAction = .hop
                     }
                 }
 
@@ -881,14 +947,129 @@ final class RoamingOverlayController {
         }
 
         CATransaction.commit()
+
+        // Calm, throttled Pokémon-to-Pokémon social interactions (max 1 at a time across desktop)
+        if now - lastSocialCheckTime >= 1.2 && now >= nextSocialAllowedTime && actors.count >= 2 && draggedPetId == nil {
+            lastSocialCheckTime = now
+            tryTriggerSocialInteraction(safeRect: safeRect, now: now)
+        }
+    }
+
+    private func tryTriggerSocialInteraction(safeRect: CGRect, now: TimeInterval) {
+        let allActors = Array(actors.values).shuffled()
+        guard allActors.count >= 2 else { return }
+
+        // 1. Co-Nap: an awake lonely/relaxed (or lucky) Pokémon curls up next to a sleeping friend
+        if let sleeper = allActors.first(where: {
+            if case .sleeping = $0.behavior { return true }
+            return false
+        }) {
+            if let joiner = allActors.first(where: { a in
+                guard a.petId != sleeper.petId else { return false }
+                guard a.nature.archetype != .carefree else { return false }
+                let dist = hypot(a.position.x - sleeper.position.x, a.position.y - sleeper.position.y)
+                guard dist > 48 && dist < 340 else { return false }
+                switch a.behavior {
+                case .walking, .idle:
+                    return a.nature.archetype == .lonely || a.nature.archetype == .relaxed || Double.random(in: 0..<1) < 0.25
+                default:
+                    return false
+                }
+            }) {
+                let offsetX: CGFloat = joiner.position.x >= sleeper.position.x ? 38 : -38
+                let napSpot = CGPoint(
+                    x: min(max(sleeper.position.x + offsetX, safeRect.minX), safeRect.maxX),
+                    y: min(max(sleeper.position.y, safeRect.minY), safeRect.maxY)
+                )
+                joiner.behavior = .walkingToNap(target: napSpot, companionId: sleeper.petId)
+                joiner.currentAction = .walk
+                nextSocialAllowedTime = now + Double.random(in: 28.0...45.0)
+                GameStore.shared.recordSocialInteractionDiary(
+                    icon: "🌙",
+                    messageKo: "\(sleeper.species.nameKo) 옆에서 \(joiner.species.nameKo)이(가) 함께 낮잠을 잤어요.",
+                    messageEn: "\(joiner.species.nameEn) curled up for a nap next to \(sleeper.species.nameEn)."
+                )
+                return
+            }
+        }
+
+        // 2. Playful Chase: playful or jolly Pokémon initiates a brief 3.5s chase with a nearby friend
+        for chaser in allActors {
+            guard chaser.nature.archetype == .playful || chaser.nature.archetype == .jolly else { continue }
+            guard case .walking = chaser.behavior else { continue }
+            if let runner = allActors.first(where: { b in
+                guard b.petId != chaser.petId, b.nature.archetype != .carefree else { return false }
+                guard case .walking = b.behavior else { return false }
+                return hypot(b.position.x - chaser.position.x, b.position.y - chaser.position.y) < 230
+            }) {
+                let chaseDur = Double.random(in: 3.2...4.5)
+                let awayX = runner.position.x + (runner.position.x - chaser.position.x) * 0.9
+                let awayY = runner.position.y + (runner.position.y - chaser.position.y) * 0.9
+                let runTarget = CGPoint(
+                    x: min(max(awayX, safeRect.minX), safeRect.maxX),
+                    y: min(max(awayY, safeRect.minY), safeRect.maxY)
+                )
+                runner.behavior = .walking(target: runTarget)
+                runner.currentAction = .walk
+                chaser.behavior = .chasing(targetId: runner.petId, until: now + chaseDur)
+                chaser.currentAction = .walk
+                chaser.showBubble("♪", duration: 1.6, now: now)
+                nextSocialAllowedTime = now + Double.random(in: 24.0...40.0)
+                GameStore.shared.recordSocialInteractionDiary(
+                    icon: "🎵",
+                    messageKo: "\(chaser.species.nameKo)와(과) \(runner.species.nameKo)이(가) 바탕화면에서 술래잡기를 했어요!",
+                    messageEn: "\(chaser.species.nameEn) and \(runner.species.nameEn) played tag across the desktop!"
+                )
+                return
+            }
+        }
+
+        // 3. Friendly Greet: two walking Pokémon passing right next to each other pause and hop
+        for i in 0..<allActors.count {
+            let a = allActors[i]
+            guard case .walking = a.behavior else { continue }
+            for j in (i + 1)..<allActors.count {
+                let b = allActors[j]
+                guard case .walking = b.behavior else { continue }
+                let dist = hypot(a.position.x - b.position.x, a.position.y - b.position.y)
+                if dist < 68 {
+                    a.direction = Self.direction8(dx: b.position.x - a.position.x, dy: b.position.y - a.position.y)
+                    b.direction = Self.direction8(dx: a.position.x - b.position.x, dy: a.position.y - b.position.y)
+                    a.behavior = .hopping(until: now + 1.2)
+                    b.behavior = .hopping(until: now + 1.2)
+                    a.currentAction = .hop
+                    b.currentAction = .hop
+                    a.showBubble("♪", duration: 1.3, now: now)
+                    nextSocialAllowedTime = now + Double.random(in: 20.0...34.0)
+                    return
+                }
+            }
+        }
     }
 
     private func pickNextBehavior(for actor: RoamingActor, safeRect: CGRect, now: TimeInterval) {
+        let arch = actor.nature.archetype
+        let weights = arch.behaviorWeights
         let roll = Double.random(in: 0..<1)
-        if roll < 0.64 {
-            // Walk to a new roaming point across the full screen (preferring medium-long strolls)
-            let rangeX: CGFloat = min(safeRect.width * 0.45, 420)
-            let rangeY: CGFloat = min(safeRect.height * 0.45, 340)
+        if roll < weights.walk {
+            // Lonely Pokémon often prefer strolling near another friend
+            if arch == .lonely && actors.count >= 2 && Double.random(in: 0..<1) < 0.55 {
+                if let buddy = actors.values.filter({ $0.petId != actor.petId }).randomElement() {
+                    let tx = buddy.position.x + CGFloat.random(in: -85...85)
+                    let ty = buddy.position.y + CGFloat.random(in: -70...70)
+                    let target = CGPoint(
+                        x: min(max(tx, safeRect.minX), safeRect.maxX),
+                        y: min(max(ty, safeRect.minY), safeRect.maxY)
+                    )
+                    actor.behavior = .walking(target: target)
+                    actor.currentAction = .walk
+                    return
+                }
+            }
+            let maxRangeX: CGFloat = arch == .hasty ? 220 : (arch == .relaxed ? 260 : 420)
+            let maxRangeY: CGFloat = arch == .hasty ? 180 : (arch == .relaxed ? 220 : 340)
+            let rangeX: CGFloat = min(safeRect.width * 0.45, maxRangeX)
+            let rangeY: CGFloat = min(safeRect.height * 0.45, maxRangeY)
             let rawX = actor.position.x + CGFloat.random(in: -rangeX...rangeX)
             let rawY = actor.position.y + CGFloat.random(in: -rangeY...rangeY)
             let target = CGPoint(
@@ -897,15 +1078,15 @@ final class RoamingOverlayController {
             )
             actor.behavior = .walking(target: target)
             actor.currentAction = .walk
-        } else if roll < 0.87 {
-            // Pause and breathe/look around
-            actor.behavior = .idle(until: now + Double.random(in: 2.0...5.5))
+        } else if roll < (weights.walk + weights.idle) {
+            let idleRange: ClosedRange<Double> = arch == .cautious ? 3.5...7.5 : (arch == .hasty ? 1.0...2.5 : 2.0...5.5)
+            actor.behavior = .idle(until: now + Double.random(in: idleRange))
             actor.currentAction = .idle
             actor.frameIndex = 0
             actor.frameElapsed = 0
         } else {
-            // Take a cute nap
-            actor.behavior = .sleeping(until: now + Double.random(in: 7.0...16.0))
+            let sleepRange: ClosedRange<Double> = arch == .relaxed ? 11.0...22.0 : 7.0...15.0
+            actor.behavior = .sleeping(until: now + Double.random(in: sleepRange))
             actor.currentAction = .sleep
             actor.frameIndex = 0
             actor.frameElapsed = 0
