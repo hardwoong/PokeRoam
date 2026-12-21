@@ -1179,7 +1179,9 @@ class DashboardWindow(QWidget):
         lay.setSpacing(6)
 
         hdr = QHBoxLayout()
-        hdr.addWidget(QLabel(L("<b>🎒 보유함 탐험</b>", "<b>🎒 Box Expedition</b>")))
+        hdr.setSpacing(5)
+        hdr.addWidget(EvoItemIconLabel("town-map", self.sprites, size=18))
+        hdr.addWidget(QLabel(L("<b>보유함 탐험</b>", "<b>Box Expedition</b>")))
         hdr.addStretch()
         if self.store.active_expedition is None:
             sub = QLabel(L("쉬는 포켓몬 최대 3마리", "Up to 3 rested Pokémon"))
@@ -1251,12 +1253,12 @@ class DashboardWindow(QWidget):
             lay.addLayout(act)
             return card
 
-        # Destination selector buttons
+        # Destination selector buttons with pixel item icons
         drow = QHBoxLayout()
         drow.setSpacing(4)
         for dest in EXPEDITION_DESTINATIONS:
             sel = self._selected_exp_dest == dest.id
-            dbtn = QPushButton(f"{dest.icon} {dest.display_name}\n{dest.duration_label}")
+            dbtn = QPushButton(f"{dest.display_name}\n{dest.duration_label}")
             dbtn.setStyleSheet(
                 "font-size: 10px; padding: 4px 5px; background: rgba(76,154,255,0.28); color: #FFFFFF; font-weight: bold;"
                 if sel
@@ -1316,7 +1318,7 @@ class DashboardWindow(QWidget):
         flbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         foot.addWidget(flbl)
         foot.addStretch()
-        go_btn = QPushButton(L("🎒 탐험 출발", "🎒 Depart"))
+        go_btn = QPushButton(L("탐험 출발", "Depart"))
         go_btn.setEnabled(bool(valid_sel))
         go_btn.setStyleSheet("background: rgba(20,184,166,0.28); color: #5EEAD4; font-weight: bold; font-size: 11px;")
         def _depart() -> None:
@@ -1426,7 +1428,7 @@ class DashboardWindow(QWidget):
         hl.addLayout(mid, 1)
 
         if self.store.is_on_expedition(pet.id):
-            away_lbl = QLabel(L("🎒 탐험 중", "🎒 Away"))
+            away_lbl = QLabel(L("탐험 중", "Away"))
             away_lbl.setStyleSheet(
                 "font-size: 10px; font-weight: bold; padding: 3px 7px; border-radius: 6px; "
                 "background: rgba(20,184,166,0.22); color: #5EEAD4;"
@@ -1655,10 +1657,13 @@ class DashboardWindow(QWidget):
         inv_row.addStretch()
         bl.addLayout(inv_row)
 
-        if self.store.next_egg_shiny_boost or self.store.next_egg_rare_boost:
+        if self.store.inventory.shiny_charms > 0 or self.store.next_egg_rare_boost:
             boosts = []
-            if self.store.next_egg_shiny_boost:
-                boosts.append(L("다음 알 이로치 16배 활성", "Next Egg: 16x Shiny Active"))
+            if self.store.inventory.shiny_charms > 0:
+                boosts.append(L(
+                    f"빛나는 부적 {self.store.inventory.shiny_charms}/4 (영구 1/{self.store.current_shiny_odds_denominator})",
+                    f"Shiny Charm {self.store.inventory.shiny_charms}/4 (Perm 1/{self.store.current_shiny_odds_denominator})",
+                ))
             if self.store.next_egg_rare_boost:
                 boosts.append(L("다음 알 레어+ 부스터 활성", "Next Egg: Rare+ Active"))
             b_lbl = QLabel("  ·  ".join(boosts))
@@ -1706,8 +1711,9 @@ class DashboardWindow(QWidget):
     def _make_general_shop_row(
         self, item, subtitle: Optional[str] = None, highlight: bool = False
     ) -> QFrame:
+        shiny_maxed = item.item_id == "shinyCharm" and self.store.inventory.shiny_charms >= 4
         already = (
-            (item.item_id == "shinyCharm" and self.store.next_egg_shiny_boost)
+            shiny_maxed
             or (item.item_id == "rareEggCharm" and self.store.next_egg_rare_boost)
         )
         can_buy = self.store.coins >= item.price and not already
@@ -1716,6 +1722,8 @@ class DashboardWindow(QWidget):
             owned_cnt = self.store.inventory.mega_stones
         elif item.item_id == "maxSoup":
             owned_cnt = self.store.inventory.max_soups
+        elif item.item_id == "shinyCharm":
+            owned_cnt = self.store.inventory.shiny_charms
 
         card = QFrame()
         card.setObjectName("petRow" if highlight else "card")
@@ -1736,12 +1744,13 @@ class DashboardWindow(QWidget):
 
         info = QVBoxLayout()
         info.setSpacing(2)
-        qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
-        qty_html = (
-            f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
-            if owned_cnt > 0
-            else ""
-        )
+        if item.item_id == "shinyCharm" and owned_cnt > 0:
+            qty_html = f"  <span style='color:#F59E0B;font-size:10px;'>{owned_cnt}/4 (1/{self.store.current_shiny_odds_denominator})</span>"
+        elif owned_cnt > 0:
+            qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
+            qty_html = f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
+        else:
+            qty_html = ""
         nl = QLabel(f"<b>{item.display_name}</b>{qty_html}")
         nl.setStyleSheet("font-size: 12px;")
         dl = QLabel(subtitle or item.display_desc)
@@ -1751,7 +1760,7 @@ class DashboardWindow(QWidget):
         info.addWidget(dl)
         hl.addLayout(info, 1)
 
-        bbtn = QPushButton(L("적용중", "Active") if already else L(f"{item.price} 코인", f"{item.price}"))
+        bbtn = QPushButton("MAX ★" if shiny_maxed else (L("적용중", "Active") if already else L(f"{item.price} 코인", f"{item.price}")))
         bbtn.setEnabled(can_buy)
         bbtn.setFixedWidth(74)
         if can_buy:
@@ -1817,12 +1826,13 @@ class DashboardWindow(QWidget):
 
         info = QVBoxLayout()
         info.setSpacing(2)
-        qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
-        qty_html = (
-            f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
-            if owned_cnt > 0
-            else ""
-        )
+        if item.item_id == "shinyCharm" and owned_cnt > 0:
+            qty_html = f"  <span style='color:#F59E0B;font-size:10px;'>{owned_cnt}/4 (1/{self.store.current_shiny_odds_denominator})</span>"
+        elif owned_cnt > 0:
+            qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
+            qty_html = f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
+        else:
+            qty_html = ""
         nl = QLabel(f"<b>{item.display_name}</b>{qty_html}")
         nl.setStyleSheet("font-size: 12px;")
         dl = QLabel(subtitle or item.display_desc)

@@ -77,6 +77,7 @@ class ItemInventory:
     max_soups: int = 0
     rare_candies: int = 0
     everstones: int = 0
+    shiny_charms: int = 0
     evo_items: Dict[str, int] = field(default_factory=dict)
 
     def count(self, item_id: str) -> int:
@@ -88,6 +89,7 @@ class ItemInventory:
             "maxSoups": self.max_soups,
             "rareCandies": self.rare_candies,
             "everstones": self.everstones,
+            "shinyCharms": min(max(self.shiny_charms, 0), 4),
             "evoItems": {k: v for k, v in self.evo_items.items() if v > 0},
         }
 
@@ -100,6 +102,7 @@ class ItemInventory:
             max_soups=int(d.get("maxSoups", 0)),
             rare_candies=int(d.get("rareCandies", 0)),
             everstones=int(d.get("everstones", 0)),
+            shiny_charms=min(max(int(d.get("shinyCharms", 0)), 0), 4),
             evo_items=evo_items,
         )
 
@@ -128,7 +131,7 @@ SHOP_ITEMS: Tuple[ShopItemDef, ...] = (
     ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 800, "Max Soup", "Permanently unlocks Gigantamax form for eligible Pokémon"),
     ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 250, "Rare Candy", "Instantly grants +5 levels of XP & +15 Friendship"),
     ShopItemDef("everstone", "🪨", "변함없는돌", "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)", 300, "Everstone", "Prevents evolution while held (reusable when removed)"),
-    ShopItemDef("shinyCharm", "✨", "빛나는 부적", "다음 알 1개의 이로치 확률을 16배(1/16)로 상승", 1200, "Shiny Charm", "Boosts Shiny odds 16x (1/16) for your next Egg"),
+    ShopItemDef("shinyCharm", "✨", "빛나는 부적", "영구 패시브 (최대 4중첩): 모든 알의 이로치 확률 상승 (1/256 → 1/128 → 1/64 → 1/32 → 1/16)", 1200, "Shiny Charm", "Permanent passive (up to 4x): boosts Shiny odds for all Eggs (1/256 → 1/16)"),
     ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 500, "Rare Egg Booster", "Guarantees Rare+ from your next Egg (4x Legendary odds)"),
 )
 
@@ -536,6 +539,9 @@ class GameStore:
                     )
                     self.coins += retro
                     self.total_coins_earned += retro
+                if self.next_egg_shiny_boost:
+                    self.inventory.shiny_charms = max(self.inventory.shiny_charms, 1)
+                    self.next_egg_shiny_boost = False
                 set_language(self.settings.language)
                 return
             except Exception:
@@ -773,11 +779,16 @@ class GameStore:
         self.save_now()
         self._emit_state_changed()
 
+    @property
+    def current_shiny_odds_denominator(self) -> int:
+        stacks = min(max(self.inventory.shiny_charms, 0), 4)
+        return max(16, 256 >> stacks)
+
     def hatch_pending_egg(self) -> Optional[OwnedPokemon]:
         if not self.pending_eggs:
             return None
         pe = self.pending_eggs.pop(0)
-        shiny_odds = 16 if pe.shiny_boosted else 256
+        shiny_odds = min(16, self.current_shiny_odds_denominator) if pe.shiny_boosted else self.current_shiny_odds_denominator
         sp, is_shiny = PokemonCatalog.shared().roll_random_hatch(
             shiny_odds=shiny_odds, rare_boost=pe.rare_boosted
         )
@@ -862,7 +873,7 @@ class GameStore:
         return True
 
     def _hatch_egg(self, overflow_ep: float) -> None:
-        shiny_odds = 16 if self.next_egg_shiny_boost else 256
+        shiny_odds = self.current_shiny_odds_denominator
         rare_boost = self.next_egg_rare_boost
         self.next_egg_shiny_boost = False
         self.next_egg_rare_boost = False
@@ -1060,10 +1071,10 @@ class GameStore:
             self.coins -= item.price
             self.inventory.everstones += 1
         elif item_id == "shinyCharm":
-            if self.next_egg_shiny_boost:
+            if self.inventory.shiny_charms >= 4:
                 return False
             self.coins -= item.price
-            self.next_egg_shiny_boost = True
+            self.inventory.shiny_charms += 1
         elif item_id == "rareEggCharm":
             if self.next_egg_rare_boost:
                 return False

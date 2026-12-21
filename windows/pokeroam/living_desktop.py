@@ -165,6 +165,7 @@ class DiaryEntry:
 class ExpeditionDestination:
     id: str
     icon: str
+    sprite_slug: str
     name_ko: str
     name_en: str
     desc_ko: str
@@ -193,35 +194,35 @@ class ExpeditionDestination:
 
 EXPEDITION_DESTINATIONS: Tuple[ExpeditionDestination, ...] = (
     ExpeditionDestination(
-        "viridian_forest", "🌲", "상록숲", "Viridian Forest",
+        "viridian_forest", "🌲", "miracle-seed", "상록숲", "Viridian Forest",
         "가볍게 다녀오는 숲속 산책 · 코인 & 리프/태양의돌",
         "Quick forest stroll · Coins & Leaf/Sun Stone chance",
         3600.0, 25, 45, 1500.0, 0.22,
         ("leaf-stone", "sun-stone", "sweet-apple", "tart-apple"), 0.12,
     ),
     ExpeditionDestination(
-        "mt_moon", "🌙", "달맞이산", "Mt. Moon",
+        "mt_moon", "🌙", "moon-stone", "달맞이산", "Mt. Moon",
         "신비한 돌이 잠든 동굴 · 코인 & 달/빛의돌",
         "Mysterious moonlit cave · Coins & Moon/Shiny Stone",
         7200.0, 50, 85, 3500.0, 0.35,
         ("moon-stone", "shiny-stone", "oval-stone", "water-stone"), 0.18,
     ),
     ExpeditionDestination(
-        "power_plant", "⚡", "무인발전소", "Power Plant",
+        "power_plant", "⚡", "magnet", "무인발전소", "Power Plant",
         "전기가 흐르는 폐발전소 · 코인 & 천둥의돌/연결의 끈",
         "Abandoned power plant · Coins & Thunder Stone / Linking Cord",
         10800.0, 80, 130, 5500.0, 0.45,
         ("thunder-stone", "fire-stone", "linking-cord", "metal-alloy"), 0.25,
     ),
     ExpeditionDestination(
-        "cerulean_cave", "💎", "블루시티 동굴", "Cerulean Cave",
+        "cerulean_cave", "💎", "star-piece", "블루시티 동굴", "Cerulean Cave",
         "강한 포켓몬의 비경 · 높은 코인 & 진화 도구/이상한사탕",
         "Deep hidden cavern · Big coins & Evo Item / Rare Candy",
         14400.0, 120, 185, 8500.0, 0.60,
         ("dawn-stone", "dusk-stone", "ice-stone", "linking-cord", "prism-scale"), 0.35,
     ),
     ExpeditionDestination(
-        "distortion_world", "🌌", "깨어진 세계", "Distortion World",
+        "distortion_world", "🌌", "griseous-orb", "깨어진 세계", "Distortion World",
         "시공이 뒤틀린 원정 · 대량 코인 & 희귀 진화 도구",
         "Long rift expedition · Huge coins & rare Evo Items",
         21600.0, 185, 270, 13000.0, 0.80,

@@ -5,6 +5,8 @@ struct ItemInventory: Codable, Equatable {
     var maxSoups: Int = 0
     var rareCandies: Int = 0
     var everstones: Int = 0
+    /// Permanent passive Shiny Charms (PokéRogue style, max 4: 1/256 -> 1/128 -> 1/64 -> 1/32 -> 1/16)
+    var shinyCharms: Int = 0
     /// Counts of Evolution Shop items keyed by PokéAPI item slug (e.g. "water-stone", "linking-cord")
     var evoItems: [String: Int] = [:]
 
@@ -16,6 +18,7 @@ struct ItemInventory: Codable, Equatable {
         maxSoups = try c.decodeIfPresent(Int.self, forKey: .maxSoups) ?? 0
         rareCandies = try c.decodeIfPresent(Int.self, forKey: .rareCandies) ?? 0
         everstones = try c.decodeIfPresent(Int.self, forKey: .everstones) ?? 0
+        shinyCharms = min(max(try c.decodeIfPresent(Int.self, forKey: .shinyCharms) ?? 0, 0), 4)
         evoItems = try c.decodeIfPresent([String: Int].self, forKey: .evoItems) ?? [:]
     }
 
@@ -75,7 +78,7 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .maxSoup: return "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금"
         case .rareCandy: return "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급"
         case .everstone: return "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)"
-        case .shinyCharm: return "다음 알 1개의 이로치 확률을 16배(1/16)로 상승"
+        case .shinyCharm: return "영구 패시브 (최대 4중첩): 모든 알의 이로치 확률 상승 (1/256 → 1/128 → 1/64 → 1/32 → 1/16)"
         case .rareEggCharm: return "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)"
         }
     }
@@ -86,7 +89,7 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .maxSoup: return "Permanently unlocks Gigantamax form for eligible Pokémon"
         case .rareCandy: return "Instantly grants +5 levels of XP & +15 Friendship"
         case .everstone: return "Prevents evolution while held (reusable when removed)"
-        case .shinyCharm: return "Boosts Shiny odds 16x (1/16) for your next Egg"
+        case .shinyCharm: return "Permanent passive (up to 4x): boosts Shiny odds for all Eggs (1/256 → 1/16)"
         case .rareEggCharm: return "Guarantees Rare+ from your next Egg (4x Legendary odds)"
         }
     }
@@ -507,6 +510,11 @@ final class GameStore: ObservableObject {
                     }
                 }
             }
+            // Migrate legacy 1-use nextEggShinyBoost into 1 permanent Shiny Charm
+            if migrated.nextEggShinyBoost {
+                migrated.inventory.shinyCharms = max(migrated.inventory.shinyCharms, 1)
+                migrated.nextEggShinyBoost = false
+            }
             self.state = migrated
             L10n.currentLanguage = migrated.settings.language
         } else {
@@ -750,12 +758,18 @@ final class GameStore: ObservableObject {
         saveNow()
     }
 
+    /// Current permanent Shiny denominator based on passive Shiny Charms (0..4 -> 256, 128, 64, 32, 16).
+    var currentShinyOddsDenominator: Int {
+        let stacks = min(max(state.inventory.shinyCharms, 0), 4)
+        return max(16, 256 >> stacks)
+    }
+
     /// Manually hatches the oldest pending egg, applying any banked EP earned while waiting, and opens the ceremony!
     @discardableResult
     func hatchPendingEgg() -> OwnedPokemon? {
         guard !state.pendingEggs.isEmpty else { return nil }
         let pending = state.pendingEggs.removeFirst()
-        let shinyOdds = pending.shinyBoosted ? 16 : 256
+        let shinyOdds = pending.shinyBoosted ? min(16, currentShinyOddsDenominator) : currentShinyOddsDenominator
         let rareBoost = pending.rareBoosted
 
         let roll = PokemonCatalog.shared.rollRandomHatch(shinyOdds: shinyOdds, rareBoost: rareBoost)
@@ -805,7 +819,7 @@ final class GameStore: ObservableObject {
     }
 
     private func hatchEgg(overflowEP: Double) {
-        let shinyOdds = state.nextEggShinyBoost ? 16 : 256
+        let shinyOdds = currentShinyOddsDenominator
         let rareBoost = state.nextEggRareBoost
         state.nextEggShinyBoost = false
         state.nextEggRareBoost = false
@@ -1052,9 +1066,9 @@ final class GameStore: ObservableObject {
             state.coins -= item.price
             state.inventory.everstones += 1
         case .shinyCharm:
-            guard !state.nextEggShinyBoost else { return false }
+            guard state.inventory.shinyCharms < 4 else { return false }
             state.coins -= item.price
-            state.nextEggShinyBoost = true
+            state.inventory.shinyCharms += 1
         case .rareEggCharm:
             guard !state.nextEggRareBoost else { return false }
             state.coins -= item.price

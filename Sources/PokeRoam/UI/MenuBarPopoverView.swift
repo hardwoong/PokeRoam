@@ -458,20 +458,24 @@ struct MenuBarPopoverView: View {
                 eggCard
                 if let exp = store.state.activeExpedition, exp.isComplete(), let dest = exp.destination {
                     HStack(spacing: 8) {
-                        Text("\(dest.icon) \(L("\(dest.nameKo) 탐험 완료!", "\(dest.nameEn) complete!"))")
+                        EvoItemSpriteView(slug: dest.spriteSlug, size: 18)
+                        Text(L("\(dest.nameKo) 탐험 완료!", "\(dest.nameEn) complete!"))
                             .font(.caption.weight(.semibold))
                         Spacer()
                         Button {
                             _ = store.claimExpeditionReward()
                             uiState.selectedTab = .box
                         } label: {
-                            Text(L("🎁 보상 받기", "🎁 Claim"))
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color.green.opacity(0.25))
-                                .foregroundStyle(.green)
-                                .clipShape(Capsule())
+                            HStack(spacing: 4) {
+                                EvoItemSpriteView(slug: "nugget", size: 13)
+                                Text(L("보상 받기", "Claim"))
+                            }
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.green.opacity(0.25))
+                            .foregroundStyle(.green)
+                            .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -829,8 +833,9 @@ struct MenuBarPopoverView: View {
 
     private var expeditionCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(L("🎒 보유함 탐험", "🎒 Box Expedition"))
+            HStack(spacing: 6) {
+                EvoItemSpriteView(slug: "town-map", size: 18)
+                Text(L("보유함 탐험", "Box Expedition"))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 if store.state.activeExpedition == nil {
@@ -841,15 +846,15 @@ struct MenuBarPopoverView: View {
             }
 
             if let reward = store.lastExpeditionReward {
-                HStack(spacing: 6) {
-                    Text(reward.destination.icon)
+                HStack(spacing: 8) {
+                    EvoItemSpriteView(slug: "nugget", size: 20)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("\(reward.destination.nameKo) 보상 획득!", "\(reward.destination.nameEn) Rewards!"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
                         let evoTxt = reward.evoItemIdEarned.flatMap { PokemonCatalog.evoItemById[$0]?.displayName }
                         let parts = [
-                            "🪙+\(reward.coinsEarned)",
+                            "+\(reward.coinsEarned) \(L("코인", "Coins"))",
                             reward.eggEPBonus > 0 ? L("알 +\(Int(reward.eggEPBonus))EP", "Egg +\(Int(reward.eggEPBonus))EP") : nil,
                             evoTxt,
                             reward.rareCandyEarned ? L("이상한사탕 x1", "Rare Candy x1") : nil,
@@ -881,8 +886,9 @@ struct MenuBarPopoverView: View {
                     let remText = String(format: "%02d:%02d:%02d", rem / 3600, (rem % 3600) / 60, rem % 60)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("\(dest.icon) \(dest.displayName)")
+                        HStack(spacing: 5) {
+                            EvoItemSpriteView(slug: dest.spriteSlug, size: 18)
+                            Text(dest.displayName)
                                 .font(.caption.weight(.semibold))
                             Spacer()
                             Text(done ? L("완료!", "Ready!") : remText)
@@ -914,13 +920,16 @@ struct MenuBarPopoverView: View {
                                 Button {
                                     _ = store.claimExpeditionReward()
                                 } label: {
-                                    Text(L("🎁 보상 받기", "🎁 Claim"))
-                                        .font(.caption2.weight(.bold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .background(Color.green.opacity(0.24))
-                                        .foregroundStyle(.green)
-                                        .clipShape(Capsule())
+                                    HStack(spacing: 4) {
+                                        EvoItemSpriteView(slug: "nugget", size: 13)
+                                        Text(L("보상 받기", "Claim"))
+                                    }
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.green.opacity(0.24))
+                                    .foregroundStyle(.green)
+                                    .clipShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
                             } else {
@@ -937,7 +946,7 @@ struct MenuBarPopoverView: View {
                     }
                 }
             } else {
-                // Destination selector
+                // Destination selector with crisp PokéAPI pixel item icons
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(ExpeditionDestination.all) { dest in
@@ -946,14 +955,21 @@ struct MenuBarPopoverView: View {
                                 uiState.selectedExpeditionDestId = dest.id
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 3) {
-                                        Text(dest.icon)
+                                    HStack(spacing: 4) {
+                                        EvoItemSpriteView(slug: dest.spriteSlug, size: 16)
                                         Text(dest.displayName)
                                             .font(.caption2.weight(.semibold))
+                                            .lineLimit(1)
                                     }
-                                    Text("\(dest.durationLabel) · 🪙\(dest.minCoins)~")
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(.secondary)
+                                    HStack(spacing: 3) {
+                                        Text("\(dest.durationLabel) ·")
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.secondary)
+                                        ItemSpriteView(kind: .gimmighoulCoin, size: 10)
+                                        Text("\(dest.minCoins)~")
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
@@ -1025,13 +1041,16 @@ struct MenuBarPopoverView: View {
                                 uiState.selectedExpeditionPetIds = []
                             }
                         } label: {
-                            Text(L("🎒 탐험 출발", "🎒 Depart"))
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(validSelected.isEmpty ? Color.secondary.opacity(0.15) : Color.teal.opacity(0.24))
-                                .foregroundStyle(validSelected.isEmpty ? Color.secondary : Color.teal)
-                                .clipShape(Capsule())
+                            HStack(spacing: 4) {
+                                EvoItemSpriteView(slug: "town-map", size: 13)
+                                Text(L("탐험 출발", "Depart"))
+                            }
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(validSelected.isEmpty ? Color.secondary.opacity(0.15) : Color.teal.opacity(0.24))
+                            .foregroundStyle(validSelected.isEmpty ? Color.secondary : Color.teal)
+                            .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(validSelected.isEmpty)
@@ -1157,13 +1176,16 @@ struct MenuBarPopoverView: View {
                 }
 
                 if store.isOnExpedition(pet.id) {
-                    Text(L("🎒 탐험 중", "🎒 Away"))
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.teal.opacity(0.18))
-                        .foregroundStyle(.teal)
-                        .clipShape(Capsule())
+                    HStack(spacing: 3) {
+                        EvoItemSpriteView(slug: "town-map", size: 12)
+                        Text(L("탐험 중", "Away"))
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Color.teal.opacity(0.18))
+                    .foregroundStyle(.teal)
+                    .clipShape(Capsule())
                 } else {
                     Button {
                         store.toggleRoaming(for: pet.id)
@@ -1395,12 +1417,15 @@ struct MenuBarPopoverView: View {
                     }
                     .padding(.top, 2)
 
-                    if store.state.nextEggShinyBoost || store.state.nextEggRareBoost {
+                    if store.state.inventory.shinyCharms > 0 || store.state.nextEggRareBoost {
                         HStack(spacing: 6) {
-                            if store.state.nextEggShinyBoost {
+                            if store.state.inventory.shinyCharms > 0 {
                                 HStack(spacing: 3) {
                                     ItemSpriteView(kind: .shinyCharm, size: 14)
-                                    Text(L("다음 알 이로치 16배 활성", "Next Egg: 16x Shiny Active"))
+                                    Text(L(
+                                        "빛나는 부적 \(store.state.inventory.shinyCharms)/4 (영구 1/\(store.currentShinyOddsDenominator))",
+                                        "Shiny Charm \(store.state.inventory.shinyCharms)/4 (Perm 1/\(store.currentShinyOddsDenominator))"
+                                    ))
                                 }
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
@@ -1460,13 +1485,15 @@ struct MenuBarPopoverView: View {
     }
 
     private func generalShopRow(item: ShopItem, subtitleOverride: String?, highlight: Bool) -> some View {
-        let alreadyActive = (item == .shinyCharm && store.state.nextEggShinyBoost)
+        let shinyMaxed = (item == .shinyCharm && store.state.inventory.shinyCharms >= 4)
+        let alreadyActive = shinyMaxed
             || (item == .rareEggCharm && store.state.nextEggRareBoost)
         let canAfford = store.state.coins >= item.price && !alreadyActive
         let ownedSpecialCount: Int = {
             switch item {
             case .megaStone: return store.state.inventory.megaStones
             case .maxSoup: return store.state.inventory.maxSoups
+            case .shinyCharm: return store.state.inventory.shinyCharms
             default: return 0
             }
         }()
@@ -1481,7 +1508,15 @@ struct MenuBarPopoverView: View {
                 HStack(spacing: 5) {
                     Text(item.displayName)
                         .font(.subheadline.weight(.semibold))
-                    if ownedSpecialCount > 0 {
+                    if item == .shinyCharm && ownedSpecialCount > 0 {
+                        Text(L("\(ownedSpecialCount)/4 (1/\(store.currentShinyOddsDenominator))", "\(ownedSpecialCount)/4 (1/\(store.currentShinyOddsDenominator))"))
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.yellow.opacity(0.22))
+                            .foregroundStyle(.orange)
+                            .clipShape(Capsule())
+                    } else if ownedSpecialCount > 0 {
                         Text(L("보유 x\(ownedSpecialCount)", "Owned x\(ownedSpecialCount)"))
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 5)

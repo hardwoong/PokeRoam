@@ -190,6 +190,7 @@ struct DiaryEntry: Codable, Identifiable, Equatable {
 struct ExpeditionDestination: Identifiable, Hashable {
     let id: String
     let icon: String
+    let spriteSlug: String
     let nameKo: String
     let nameEn: String
     let descKo: String
@@ -213,6 +214,7 @@ struct ExpeditionDestination: Identifiable, Hashable {
         ExpeditionDestination(
             id: "viridian_forest",
             icon: "🌲",
+            spriteSlug: "miracle-seed",
             nameKo: "상록숲",
             nameEn: "Viridian Forest",
             descKo: "가볍게 다녀오는 숲속 산책 · 코인 & 리프/태양의돌",
@@ -228,6 +230,7 @@ struct ExpeditionDestination: Identifiable, Hashable {
         ExpeditionDestination(
             id: "mt_moon",
             icon: "🌙",
+            spriteSlug: "moon-stone",
             nameKo: "달맞이산",
             nameEn: "Mt. Moon",
             descKo: "신비한 돌이 잠든 동굴 · 코인 & 달/빛의돌",
@@ -243,6 +246,7 @@ struct ExpeditionDestination: Identifiable, Hashable {
         ExpeditionDestination(
             id: "power_plant",
             icon: "⚡",
+            spriteSlug: "magnet",
             nameKo: "무인발전소",
             nameEn: "Power Plant",
             descKo: "전기가 흐르는 폐발전소 · 코인 & 천둥의돌/연결의 끈",
@@ -258,6 +262,7 @@ struct ExpeditionDestination: Identifiable, Hashable {
         ExpeditionDestination(
             id: "cerulean_cave",
             icon: "💎",
+            spriteSlug: "star-piece",
             nameKo: "블루시티 동굴",
             nameEn: "Cerulean Cave",
             descKo: "강한 포켓몬의 비경 · 높은 코인 & 진화 도구/이상한사탕",
@@ -273,6 +278,7 @@ struct ExpeditionDestination: Identifiable, Hashable {
         ExpeditionDestination(
             id: "distortion_world",
             icon: "🌌",
+            spriteSlug: "griseous-orb",
             nameKo: "깨어진 세계",
             nameEn: "Distortion World",
             descKo: "시공이 뒤틀린 원정 · 대량 코인 & 희귀 진화 도구",
