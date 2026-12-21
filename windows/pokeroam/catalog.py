@@ -9,10 +9,24 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from .l10n import L, is_english
 
+
+DUPLICATE_HATCH_COIN_BONUS: Dict[str, int] = {
+    "common": 20,
+    "rare": 40,
+    "epic": 75,
+    "legendary": 120,
+}
+
+RELEASE_COIN_REFUND: Dict[str, int] = {
+    "common": 30,
+    "rare": 60,
+    "epic": 120,
+    "legendary": 250,
+}
 
 GENDER_SYMBOL: Dict[str, str] = {
     "male": "♂",
@@ -341,8 +355,11 @@ class PokemonCatalog:
         return self._by_id.get(species_id)
 
     def roll_random_hatch(
-        self, shiny_odds: int = 256, rare_boost: bool = False
-    ) -> Tuple[PokemonSpecies, bool]:
+        self,
+        shiny_odds: int = 256,
+        rare_boost: bool = False,
+        discovered_ids: Optional[Set[int]] = None,
+    ) -> Tuple[PokemonSpecies, bool, bool]:
         r = random.random()
         if rare_boost:
             if r < 0.05:
@@ -365,8 +382,10 @@ class PokemonCatalog:
         if not pool:
             pool = self.base_species or self.all_species
         chosen = random.choice(pool)
-        is_shiny = (chosen.shiny_path is not None) and (random.randrange(max(shiny_odds, 1)) == 0)
-        return chosen, is_shiny
+        is_dup = bool(discovered_ids and chosen.id in discovered_ids)
+        eff_odds = max(8, shiny_odds // 2) if is_dup else max(shiny_odds, 1)
+        is_shiny = (chosen.shiny_path is not None) and (random.randrange(eff_odds) == 0)
+        return chosen, is_shiny, is_dup
 
     def line_max_growth_ep(self, species_id: int) -> float:
         current = self.species(species_id)

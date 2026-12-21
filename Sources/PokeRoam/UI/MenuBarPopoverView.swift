@@ -47,6 +47,7 @@ final class PopoverUIState: ObservableObject {
     @Published var selectedExpeditionDestId: String = "viridian_forest"
     @Published var selectedExpeditionPetIds: [UUID] = []
     @Published var showAllDiary: Bool = false
+    @Published var confirmReleasePetId: UUID? = nil
 }
 
 @MainActor
@@ -1368,18 +1369,61 @@ struct MenuBarPopoverView: View {
                     }
                 }
             }
+            if !compact && store.state.owned.count > 1 && !store.isOnExpedition(pet.id) {
+                let refund = species.rarity.releaseCoinRefund * (pet.isShiny ? 2 : 1)
+                if uiState.confirmReleasePetId == pet.id {
+                    HStack(spacing: 6) {
+                        Text(L("박사님께 보낼까요? (+\(refund)코인)", "Send to Professor? (+\(refund) Coins)"))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button(L("취소", "Cancel")) {
+                            uiState.confirmReleasePetId = nil
+                        }
+                        .font(.caption2)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        Button(L("보내기", "Confirm")) {
+                            uiState.confirmReleasePetId = nil
+                            _ = store.sendToProfessor(petId: pet.id)
+                        }
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Color.red.opacity(0.24))
+                        .foregroundStyle(.red)
+                        .clipShape(Capsule())
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 2)
+                }
+            }
         }
         .padding(8)
         .background(Color.primary.opacity(0.04))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .contextMenu {
-            if !isLead {
+            if !isLead && !store.isOnExpedition(pet.id) {
                 Button(L("👑 대표 포켓몬으로 지정", "👑 Set as Lead Pokémon")) {
                     store.setLeadPokemon(pet.id)
                 }
             }
-            Button(pet.isRoaming ? L("바탕화면에서 쉬기", "Rest from Desktop") : L("바탕화면으로 출동", "Send to Desktop")) {
-                store.toggleRoaming(for: pet.id)
+            if !store.isOnExpedition(pet.id) {
+                Button(pet.isRoaming ? L("바탕화면에서 쉬기", "Rest from Desktop") : L("바탕화면으로 출동", "Send to Desktop")) {
+                    store.toggleRoaming(for: pet.id)
+                }
+            }
+            if store.state.owned.count > 1 && !store.isOnExpedition(pet.id) {
+                let refund = species.rarity.releaseCoinRefund * (pet.isShiny ? 2 : 1)
+                Divider()
+                Button(role: .destructive) {
+                    if compact {
+                        uiState.selectedTab = .box
+                    }
+                    uiState.confirmReleasePetId = pet.id
+                } label: {
+                    Text(L("박사님께 보내기 (+\(refund) 코인)", "Send to Professor (+\(refund) Coins)"))
+                }
             }
         }
     }

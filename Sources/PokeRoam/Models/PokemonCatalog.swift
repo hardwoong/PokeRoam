@@ -68,6 +68,26 @@ enum PokemonRarity: String, Codable, CaseIterable {
         case .legendary: return 500
         }
     }
+
+    /// Extra Gimmighoul Coins granted when hatching a duplicate species already in Pokédex
+    var duplicateHatchCoinBonus: Int {
+        switch self {
+        case .common: return 20
+        case .rare: return 40
+        case .epic: return 75
+        case .legendary: return 120
+        }
+    }
+
+    /// Gimmighoul Coins refunded when sending a Pokémon to the Professor
+    var releaseCoinRefund: Int {
+        switch self {
+        case .common: return 30
+        case .rare: return 60
+        case .epic: return 120
+        case .legendary: return 250
+        }
+    }
 }
 
 enum SpecialFormKind: String, Codable, Hashable {
@@ -305,7 +325,11 @@ final class PokemonCatalog {
         byId[id]
     }
 
-    func rollRandomHatch(shinyOdds: Int = 256, rareBoost: Bool = false) -> (species: PokemonSpecies, isShiny: Bool) {
+    func rollRandomHatch(
+        shinyOdds: Int = 256,
+        rareBoost: Bool = false,
+        discoveredIds: Set<Int> = []
+    ) -> (species: PokemonSpecies, isShiny: Bool, isDuplicate: Bool) {
         let roll = Double.random(in: 0..<1)
         let targetRarity: PokemonRarity
         if rareBoost {
@@ -341,12 +365,15 @@ final class PokemonCatalog {
                 rarity: .common, evolvesFrom: nil, evolvesTo: [], evolutions: [],
                 shinyPath: "0025/0000/0001", specialForms: []
             )
-            return (fallback, false)
+            return (fallback, false, false)
         }
 
+        let isDuplicate = discoveredIds.contains(chosen.id)
+        // Duplicate hatches get a 2x Shiny chance boost (min 1/8)!
+        let effectiveShinyOdds = isDuplicate ? max(8, shinyOdds / 2) : max(shinyOdds, 1)
         let canBeShiny = chosen.shinyPath != nil
-        let isShiny = canBeShiny && Int.random(in: 0..<max(shinyOdds, 1)) == 0
-        return (chosen, isShiny)
+        let isShiny = canBeShiny && Int.random(in: 0..<effectiveShinyOdds) == 0
+        return (chosen, isShiny, isDuplicate)
     }
 
     /// Walks up `evolvesFrom` to the base form so every stage in an evolution line

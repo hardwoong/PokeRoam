@@ -14,8 +14,10 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .catalog import (
     ALL_EVO_ITEMS,
+    DUPLICATE_HATCH_COIN_BONUS,
     EVO_ITEM_BY_ID,
     GENDER_SYMBOL,
+    RELEASE_COIN_REFUND,
     EvoShopItemDef,
     PokemonCatalog,
     PokemonEvolution,
@@ -549,7 +551,7 @@ class GameStore:
 
         set_language(self.settings.language)
         # Fresh start: hatch 1 welcome starter immediately
-        sp, is_shiny = PokemonCatalog.shared().roll_random_hatch()
+        sp, is_shiny, _is_dup = PokemonCatalog.shared().roll_random_hatch()
         starter = OwnedPokemon(
             id=str(uuid.uuid4()).upper(),
             species_id=sp.id,
@@ -789,8 +791,10 @@ class GameStore:
             return None
         pe = self.pending_eggs.pop(0)
         shiny_odds = min(16, self.current_shiny_odds_denominator) if pe.shiny_boosted else self.current_shiny_odds_denominator
-        sp, is_shiny = PokemonCatalog.shared().roll_random_hatch(
-            shiny_odds=shiny_odds, rare_boost=pe.rare_boosted
+        sp, is_shiny, is_dup = PokemonCatalog.shared().roll_random_hatch(
+            shiny_odds=shiny_odds,
+            rare_boost=pe.rare_boosted,
+            discovered_ids=self.discovered_species_ids,
         )
         should_roam = len(self.roaming_pokemon) < self.settings.max_roaming_count
         pet = OwnedPokemon(
@@ -807,26 +811,29 @@ class GameStore:
         if is_shiny:
             self.discovered_shiny_ids.add(sp.id)
 
-        bonus = (
+        base_bonus = (
             ProgressionConfig.SHINY_HATCH_COIN_BONUS
             if is_shiny
             else ProgressionConfig.HATCH_COIN_BONUS
         )
+        dup_bonus = DUPLICATE_HATCH_COIN_BONUS.get(sp.rarity, 20) if is_dup else 0
+        bonus = base_bonus + dup_bonus
         self._earn_coins(float(bonus))
         shiny_tag = L(" ✨이로치", " ✨Shiny") if is_shiny else ""
+        dup_tag = L(" (중복 보너스)", " (Dup Bonus)") if is_dup else ""
         rarity_tag = (
             L(" 🌟전설!", " 🌟Legendary!")
             if sp.rarity == "legendary"
             else (L(" 💜에픽!", " 💜Epic!") if sp.rarity == "epic" else "")
         )
         self.push_event(L(
-            f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag} (+🪙{bonus})",
-            f"{sp.name_en}{shiny_tag} hatched!{rarity_tag} (+🪙{bonus})",
+            f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag}{dup_tag} (+🪙{bonus})",
+            f"{sp.name_en}{shiny_tag} hatched!{rarity_tag}{dup_tag} (+🪙{bonus})",
         ))
         self.add_diary(
             "🥚",
-            f"알에서 {sp.name_ko}({nature_name_ko(pet.nature or 'hardy')}){' ✨이로치' if is_shiny else ''}가 태어났어요!",
-            f"{sp.name_en} ({nature_name_en(pet.nature or 'hardy')}){' ✨Shiny' if is_shiny else ''} hatched from an Egg!",
+            f"알에서 {sp.name_ko}({nature_name_ko(pet.nature or 'hardy')}){' ✨이로치' if is_shiny else ''}가 태어났어요!{f' (중복 +🪙{dup_bonus})' if is_dup else ''}",
+            f"{sp.name_en} ({nature_name_en(pet.nature or 'hardy')}){' ✨Shiny' if is_shiny else ''} hatched!{f' (Dup +🪙{dup_bonus})' if is_dup else ''}",
         )
         if self.on_ceremony:
             self.on_ceremony({"kind": "hatch", "pet": pet, "species": sp, "coin_bonus": bonus})
@@ -878,8 +885,10 @@ class GameStore:
         self.next_egg_shiny_boost = False
         self.next_egg_rare_boost = False
 
-        sp, is_shiny = PokemonCatalog.shared().roll_random_hatch(
-            shiny_odds=shiny_odds, rare_boost=rare_boost
+        sp, is_shiny, is_dup = PokemonCatalog.shared().roll_random_hatch(
+            shiny_odds=shiny_odds,
+            rare_boost=rare_boost,
+            discovered_ids=self.discovered_species_ids,
         )
         should_roam = len(self.roaming_pokemon) < self.settings.max_roaming_count
         pet = OwnedPokemon(
@@ -896,11 +905,13 @@ class GameStore:
         if is_shiny:
             self.discovered_shiny_ids.add(sp.id)
 
-        bonus = (
+        base_bonus = (
             ProgressionConfig.SHINY_HATCH_COIN_BONUS
             if is_shiny
             else ProgressionConfig.HATCH_COIN_BONUS
         )
+        dup_bonus = DUPLICATE_HATCH_COIN_BONUS.get(sp.rarity, 20) if is_dup else 0
+        bonus = base_bonus + dup_bonus
         self._earn_coins(float(bonus))
         self.egg = EggState(current_ep=overflow_ep)
 
@@ -1267,6 +1278,37 @@ class GameStore:
             self.on_overlay_config_changed()
         self.publish_my_profile(force=False)
         self._emit_state_changed()
+
+    def send_to_professor(self, pet_id: str) -> Optional[int]:
+        if len(self.owned) <= 1 or self.is_on_expedition(pet_id):
+            return None
+        idx = next((i for i, p in enumerate(self.owned) if p.id == pet_id), None)
+        if idx is None:
+            return None
+        pet = self.owned[idx]
+        sp = PokemonCatalog.shared().species(pet.species_id)
+        if sp is None:
+            return None
+        self.owned.pop(idx)
+        if pet.is_holding_everstone:
+            self.inventory.everstones += 1
+        refund = RELEASE_COIN_REFUND.get(sp.rarity, 30) * (2 if pet.is_shiny else 1)
+        self._earn_coins(float(refund))
+        self.push_event(L(
+            f"🧪 {pet.display_name}을(를) 박사님께 보냈어요! (+🪙{refund})",
+            f"🧪 Sent {pet.display_name} to the Professor! (+🪙{refund})",
+        ))
+        self.add_diary(
+            "🧪",
+            f"{sp.name_ko}을(를) 박사님께 보냈어요. (+🪙{refund})",
+            f"Sent {sp.name_en} to the Professor. (+🪙{refund})",
+        )
+        self.save_now()
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self.publish_my_profile(force=False)
+        self._emit_state_changed()
+        return refund
 
     def toggle_boss_key(self) -> None:
         self.settings.is_hidden_by_boss_key = not self.settings.is_hidden_by_boss_key

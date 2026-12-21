@@ -772,7 +772,11 @@ final class GameStore: ObservableObject {
         let shinyOdds = pending.shinyBoosted ? min(16, currentShinyOddsDenominator) : currentShinyOddsDenominator
         let rareBoost = pending.rareBoosted
 
-        let roll = PokemonCatalog.shared.rollRandomHatch(shinyOdds: shinyOdds, rareBoost: rareBoost)
+        let roll = PokemonCatalog.shared.rollRandomHatch(
+            shinyOdds: shinyOdds,
+            rareBoost: rareBoost,
+            discoveredIds: state.discoveredSpeciesIds
+        )
         let shouldRoam = roamingPokemon.count < state.settings.maxRoamingCount
 
         let pet = OwnedPokemon(
@@ -790,10 +794,13 @@ final class GameStore: ObservableObject {
             state.discoveredShinyIds.insert(roll.species.id)
         }
 
-        let bonus = roll.isShiny ? ProgressionConfig.shinyHatchCoinBonus : ProgressionConfig.hatchCoinBonus
+        let baseBonus = roll.isShiny ? ProgressionConfig.shinyHatchCoinBonus : ProgressionConfig.hatchCoinBonus
+        let dupBonus = roll.isDuplicate ? roll.species.rarity.duplicateHatchCoinBonus : 0
+        let bonus = baseBonus + dupBonus
         earnCoins(Double(bonus))
 
         let shinyTag = roll.isShiny ? L(" ✨이로치", " ✨Shiny") : ""
+        let dupTag = roll.isDuplicate ? L(" (중복 보너스)", " (Dup Bonus)") : ""
         let rarityTag: String
         switch roll.species.rarity {
         case .legendary: rarityTag = L(" 🌟전설!", " 🌟Legendary!")
@@ -801,13 +808,13 @@ final class GameStore: ObservableObject {
         default: rarityTag = ""
         }
         pushEvent(L(
-            "알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag) (+🪙\(bonus))",
-            "\(roll.species.nameEn)\(shinyTag) hatched!\(rarityTag) (+🪙\(bonus))"
+            "알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag)\(dupTag) (+🪙\(bonus))",
+            "\(roll.species.nameEn)\(shinyTag) hatched!\(rarityTag)\(dupTag) (+🪙\(bonus))"
         ))
         addDiary(
             icon: "🥚",
-            messageKo: "알에서 \(roll.species.nameKo)(\(pet.nature.nameKo))\(roll.isShiny ? " ✨이로치" : "")가 태어났어요!",
-            messageEn: "\(roll.species.nameEn) (\(pet.nature.nameEn))\(roll.isShiny ? " ✨Shiny" : "") hatched from an Egg!"
+            messageKo: "알에서 \(roll.species.nameKo)(\(pet.nature.nameKo))\(roll.isShiny ? " ✨이로치" : "")가 태어났어요!\(roll.isDuplicate ? " (중복 +🪙\(dupBonus))" : "")",
+            messageEn: "\(roll.species.nameEn) (\(pet.nature.nameEn))\(roll.isShiny ? " ✨Shiny" : "") hatched!\(roll.isDuplicate ? " (Dup +🪙\(dupBonus))" : "")"
         )
         ceremonyStartedAt = Date()
         activeCeremony = .hatch(pet: pet, species: roll.species, coinBonus: bonus)
@@ -824,7 +831,11 @@ final class GameStore: ObservableObject {
         state.nextEggShinyBoost = false
         state.nextEggRareBoost = false
 
-        let roll = PokemonCatalog.shared.rollRandomHatch(shinyOdds: shinyOdds, rareBoost: rareBoost)
+        let roll = PokemonCatalog.shared.rollRandomHatch(
+            shinyOdds: shinyOdds,
+            rareBoost: rareBoost,
+            discoveredIds: state.discoveredSpeciesIds
+        )
         let shouldRoam = roamingPokemon.count < state.settings.maxRoamingCount
 
         let pet = OwnedPokemon(
@@ -842,7 +853,9 @@ final class GameStore: ObservableObject {
             state.discoveredShinyIds.insert(roll.species.id)
         }
 
-        let bonus = roll.isShiny ? ProgressionConfig.shinyHatchCoinBonus : ProgressionConfig.hatchCoinBonus
+        let baseBonus = roll.isShiny ? ProgressionConfig.shinyHatchCoinBonus : ProgressionConfig.hatchCoinBonus
+        let dupBonus = roll.isDuplicate ? roll.species.rarity.duplicateHatchCoinBonus : 0
+        let bonus = baseBonus + dupBonus
         earnCoins(Double(bonus))
 
         var nextEgg = EggState.fresh()
@@ -1247,6 +1260,37 @@ final class GameStore: ObservableObject {
         onOverlayConfigChanged?()
         saveNow()
         publishMyProfile(force: false)
+    }
+
+    /// Sends a Pokémon to the Professor in exchange for Gimmighoul Coins (returns held Everstone if any).
+    /// Requires at least 2 owned Pokémon and that the target is not currently on an expedition.
+    @discardableResult
+    func sendToProfessor(petId: UUID) -> Int? {
+        guard state.owned.count > 1,
+              !isOnExpedition(petId),
+              let idx = state.owned.firstIndex(where: { $0.id == petId }),
+              let sp = PokemonCatalog.shared.species(id: state.owned[idx].speciesId) else {
+            return nil
+        }
+        let pet = state.owned.remove(at: idx)
+        if pet.isHoldingEverstone {
+            state.inventory.everstones += 1
+        }
+        let refund = sp.rarity.releaseCoinRefund * (pet.isShiny ? 2 : 1)
+        earnCoins(Double(refund))
+        pushEvent(L(
+            "🧪 \(pet.displayName)을(를) 박사님께 보냈어요! (+🪙\(refund))",
+            "🧪 Sent \(pet.displayName) to the Professor! (+🪙\(refund))"
+        ))
+        addDiary(
+            icon: "🧪",
+            messageKo: "\(sp.nameKo)을(를) 박사님께 보냈어요. (+🪙\(refund))",
+            messageEn: "Sent \(sp.nameEn) to the Professor. (+🪙\(refund))"
+        )
+        onOverlayConfigChanged?()
+        saveNow()
+        publishMyProfile(force: false)
+        return refund
     }
 
     func toggleBossKey() {

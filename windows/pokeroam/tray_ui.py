@@ -33,6 +33,7 @@ from .catalog import (
     ALL_EVO_ITEMS,
     EVO_ITEM_BY_ID,
     GENDER_SYMBOL,
+    RELEASE_COIN_REFUND,
     EvoShopItemDef,
     PokemonCatalog,
     PokemonSpecialForm,
@@ -335,6 +336,7 @@ class DashboardWindow(QWidget):
         self._selected_exp_dest = "viridian_forest"
         self._selected_exp_pets: List[str] = []
         self._show_all_diary = False
+        self._confirm_release_pid: Optional[str] = None
 
         self.setWindowTitle("PokeRoam")
         self.setWindowIcon(build_pokeball_icon(64))
@@ -1169,7 +1171,7 @@ class DashboardWindow(QWidget):
         for pet in self.store.owned:
             sp = PokemonCatalog.shared().species(pet.species_id)
             if sp:
-                self._box_layout.addWidget(self._make_pet_row(pet, sp))
+                self._box_layout.addWidget(self._make_pet_row(pet, sp, show_release=True))
         self._box_layout.addStretch()
 
     def _make_expedition_card(self) -> QFrame:
@@ -1330,7 +1332,7 @@ class DashboardWindow(QWidget):
         lay.addLayout(foot)
         return card
 
-    def _make_pet_row(self, pet: OwnedPokemon, sp: PokemonSpecies) -> QFrame:
+    def _make_pet_row(self, pet: OwnedPokemon, sp: PokemonSpecies, show_release: bool = False) -> QFrame:
         active_form = pet.active_special_form
         row = QFrame()
         row.setObjectName("petRow")
@@ -1571,6 +1573,40 @@ class DashboardWindow(QWidget):
 
             act_row.addStretch()
             outer.addLayout(act_row)
+
+        if show_release and len(self.store.owned) > 1 and not self.store.is_on_expedition(pet.id):
+            refund = RELEASE_COIN_REFUND.get(sp.rarity, 30) * (2 if pet.is_shiny else 1)
+            rel_row = QHBoxLayout()
+            rel_row.setSpacing(6)
+            if self._confirm_release_pid == pet.id:
+                rl = QLabel(L(f"박사님께 보낼까요? (+{refund}코인)", f"Send to Professor? (+{refund} Coins)"))
+                rl.setStyleSheet("font-size: 10px; color: #F59E0B;")
+                rel_row.addWidget(rl)
+                rel_row.addStretch()
+                cbtn = QPushButton(L("취소", "Cancel"))
+                cbtn.setStyleSheet("font-size: 10px; padding: 2px 7px;")
+                def _cancel_rel() -> None:
+                    self._confirm_release_pid = None
+                    self.refresh_ui()
+                cbtn.clicked.connect(_cancel_rel)
+                rel_row.addWidget(cbtn)
+                okb = QPushButton(L("보내기", "Confirm"))
+                okb.setStyleSheet("font-size: 10px; padding: 2px 8px; background: rgba(239,68,68,0.26); color: #FCA5A5; font-weight: bold;")
+                def _do_rel(_c=False, p=pid) -> None:
+                    self._confirm_release_pid = None
+                    self.store.send_to_professor(p)
+                okb.clicked.connect(_do_rel)
+                rel_row.addWidget(okb)
+            else:
+                rel_row.addStretch()
+                rbtn = QPushButton(L(f"박사님께 보내기 (+{refund} 코인)", f"Send to Professor (+{refund} Coins)"))
+                rbtn.setStyleSheet("font-size: 9px; padding: 2px 6px; background: transparent; color: #9AA4B2;")
+                def _ask_rel(_c=False, p=pid) -> None:
+                    self._confirm_release_pid = p
+                    self.refresh_ui()
+                rbtn.clicked.connect(_ask_rel)
+                rel_row.addWidget(rbtn)
+            outer.addLayout(rel_row)
 
         return row
 
