@@ -25,9 +25,9 @@
 
 **PokeRoam** is a lightweight, **macOS & Windows** desktop Pokémon companion that hatches eggs and raises **984 Gen 1–9 Pokémon** right on your wallpaper using passive time plus **Claude Code, Antigravity (`agy`), Codex CLI, Gemini CLI, OpenCode, and Cursor** token acceleration.
 
-Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the **desktop layer** (`desktopIconWindow + 1` on macOS / `HWND_BOTTOM` on Windows) with dynamic click-through, authentic mainline evolution mechanics, official **PokéRogue 4-tier rarity**, **Gimmighoul Coin** economy (Mega Evolution & Gigantamax), and cross-platform **Friend Party Visiting & Cloud Save Sync** via GitHub Secret Gists.
+Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the **desktop layer** (`desktopIconWindow + 1` on macOS / `HWND_BOTTOM` on Windows) with dynamic click-through, authentic mainline evolution mechanics, official **PokéRogue 4-tier rarity**, **Gimmighoul Coin** economy (Mega Evolution & Gigantamax), **zero-setup 6-char Friend Codes** for cross-platform desktop visits, and optional GitHub Secret Gist Cloud Save Sync.
 
-> Token usage is scanned strictly read-only from local logs (`~/.claude/projects/**/*.jsonl` and `~/.gemini/antigravity*/conversations/*.db`). Unofficial, non-commercial fan project — see [License & Disclaimer](#license--disclaimer).
+> Token usage is scanned strictly read-only from local logs across **6 AI coding tools** (Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, and Cursor). Prompts, code, and project paths are never read or transmitted. Unofficial, non-commercial fan project — see [License & Disclaimer](#license--disclaimer).
 
 ---
 
@@ -44,8 +44,8 @@ Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the
 - **Gimmighoul Coin Economy & Shop:** Earn coins from coding (`+0.35 / 1M tokens`), time (`+0.5/hr`), hatches (`+15` / `+60` shiny), evolutions (`+25`), and **Lv.100 mastery bonuses**. Unlock **93 Mega / Primal forms** (branch-selectable X/Y/Z with iridescent aura), **31 Gigantamax forms** (crimson aura + 3 orbiting clouds), **Everstone** (reusable), **Rare Candy**, **Rare Egg Booster**, **Shiny Charm**, or evolve Gimmighoul `#0999` with **999 coins**!
 - **English & Korean UI (Auto-Detect + Live Switch):** Automatically matches your OS language (English on non-Korean systems, Korean on Korean systems) and lets you switch between `Auto / 한국어 / English` anytime in Config — including all 984 Pokémon names, Mega/Gigantamax forms, and 26 evolution items.
 - **Cross-Platform Friends & Cloud Save (`macOS ↔ Windows`):**
-  - Share your auto-generated **6-char Friend Code** (zero GitHub token or signup required), invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**.
-  - Sync your full save across devices via a **separate private Gist** (`pokeroam_save.json`) while keeping each PC's local token baseline and display settings intact.
+  - Share your auto-generated **6-char Friend Code** (zero GitHub token or signup required — powered by an open-source Cloudflare Workers + D1 relay in `server/` with change-only uploads and single-request batch sync), invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**. Legacy GitHub Gist URLs/IDs remain supported.
+  - Optionally sync your full save across devices via a **private GitHub Gist** (`pokeroam_save.json`) while keeping each PC's local token baseline and display settings intact.
 
 ---
 
@@ -56,7 +56,7 @@ Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the
 <tr>
 <td align="center" width="50%">
 <img src="assets/screenshot-home.png" width="340" alt="PokeRoam Home tab — Egg progress, today's AI token boost, roaming party, and visiting friend guest"><br>
-<sub><b>Home</b> — Egg progress · Claude Code &amp; agy token boost · 👑 Lead Pokémon · Visiting friend</sub>
+<sub><b>Home</b> — Egg progress · 6 AI coding tools token boost · 👑 Lead Pokémon · Visiting friend</sub>
 </td>
 <td align="center" width="50%">
 <img src="assets/screenshot-shop.png" width="340" alt="PokeRoam Evolution Shop tab — Gimmighoul Coins, owned-Pokémon recommendations, Mega Stone, Max Soup, Linking Cord"><br>
@@ -86,7 +86,7 @@ Every evolution line uses a fixed official [PokéRogue](https://github.com/pagef
 ## Quick Start
 
 ### macOS (Native Swift · Zero External Dependencies)
-Requires **macOS 14+** and Xcode Command Line Tools (`swift`):
+Requires **macOS 14+**. Download the prebuilt `PokeRoam-v1.8.0-macOS-arm64.zip` from [GitHub Releases](https://github.com/hardwoong/PokeRoam/releases/latest), or build from source with Xcode Command Line Tools (`swift`):
 ```bash
 git clone https://github.com/hardwoong/PokeRoam.git
 cd PokeRoam
@@ -107,10 +107,17 @@ cd PokeRoam\windows
 
 ## Privacy & Network Transparency
 
-- **Read-Only Local Token Scanning:** Scans `~/.claude/projects/**/*.jsonl` and `~/.gemini/antigravity*/conversations/*.db` locally. Prompts, code, and project paths are never read or transmitted.
-- **Outbound Hosts (only 2):**
+- **Read-Only Local Token Scanning (6 AI Coding Tools):** Only token counters are scanned locally from the paths below — prompts, code, and project paths are never read or transmitted:
+  - **Claude Code:** `~/.claude/projects/**/*.jsonl`
+  - **Antigravity (`agy`):** `~/.gemini/antigravity*/conversations/*.db`
+  - **Codex CLI:** `~/.codex/sessions/**/*.jsonl`
+  - **Gemini CLI:** `~/.gemini/tmp/**/chats/session-*.json`
+  - **OpenCode:** `~/.local/share/opencode/storage/message/**/*.json`
+  - **Cursor:** `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` *(Windows: `%APPDATA%\Cursor\User\globalStorage\state.vscdb`)*
+- **Outbound Hosts (only 3):**
   1. `raw.githubusercontent.com` — On-demand sprite caching (`PMDCollab/SpriteCollab`, `PokeAPI/sprites`) and update check (`version.json`).
-  2. `api.github.com` — Used only when you explicitly enable optional Friend Gist sharing or Cloud Save Sync.
+  2. `pokeroam-sync.swpark0430.workers.dev` — Lightweight open-source Cloudflare Workers + D1 relay (`server/`) for zero-setup 6-char Friend Codes. Stores only nickname, roaming party, Pokédex count, and optional token totals (off by default) — never prompts, code, or paths.
+  3. `api.github.com` — Used only when you explicitly enable optional Cloud Save Sync (or legacy Gist friends).
 - **100% Save Compatibility (`state.json`):** macOS (`~/Library/Application Support/PokeRoam/state.json`) and Windows (`%LOCALAPPDATA%\PokeRoam\state.json`) share an identical format; optional GitHub PAT is stored separately in `gist_token.txt` (`0600`).
 
 ---

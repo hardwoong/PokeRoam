@@ -29,7 +29,7 @@
 
 메뉴바 안에만 갇혀 있지 않고 실제 바탕화면 위를 아장아장 걸어다니며, **앱 창 아래(바탕화면 레이어)에만 상주**하므로 작업 창이나 아이콘 클릭을 방해하지 않습니다. 원작의 **성별·친밀도·낮/밤·산책 걸음 수·진화의 돌·연결의 끈·메가진화·거다이맥스** 고증과 **포케로그(PokéRogue) 공식 4단계 등급**을 그대로 담았습니다.
 
-> 로컬 로그 파일(`~/.claude/projects/**/*.jsonl`, `~/.gemini/antigravity*/conversations/*.db`)만 읽기 전용으로 확인하며 프롬프트나 프로젝트 경로는 외부로 전송하지 않습니다. 비공식·비상업 포켓몬 팬 프로젝트입니다 — [라이선스 & 면책](#라이선스--면책) 참고.
+> **Claude Code · Antigravity · Codex CLI · Gemini CLI · OpenCode · Cursor** 로컬 로그 파일만 읽기 전용으로 확인하며 프롬프트나 프로젝트 경로는 외부로 전송하지 않습니다. 비공식·비상업 포켓몬 팬 프로젝트입니다 — [라이선스 & 면책](#라이선스--면책) 참고.
 
 ---
 
@@ -49,7 +49,7 @@
 <tr>
 <td align="center" width="50%">
 <img src="assets/screenshot-home.png" width="340" alt="PokeRoam 홈 탭 — 알 부화, 오늘의 토큰 가속, 바탕화면 활동 파티 및 놀러온 친구 포켓몬"><br>
-<sub><b>홈 탭</b> — 알 부화 · Claude Code / agy 토큰 가속 · 👑 대표 포켓몬 · 놀러온 친구</sub>
+<sub><b>홈 탭</b> — 알 부화 · 6대 AI 코딩 툴 토큰 가속 · 👑 대표 포켓몬 · 놀러온 친구</sub>
 </td>
 <td align="center" width="50%">
 <img src="assets/screenshot-shop.png" width="340" alt="PokeRoam 진화 상점 탭 — 모으령의 코인, 보유 포켓몬 맞춤 추천, 메가스톤, 다이수프, 연결의 끈"><br>
@@ -63,7 +63,7 @@
 
 ## 어떻게 자라나요
 
-1. 🥚 **평소처럼 작업하고 코딩하세요.** 시간이 흐를수록, 그리고 Claude Code · Antigravity(`agy`) 토큰을 사용할수록 알이 자라고 바탕화면의 포켓몬들이 함께 경험치를 쌓습니다.
+1. 🥚 **평소처럼 작업하고 코딩하세요.** 시간이 흐를수록, 그리고 Claude Code · Antigravity(`agy`) · Codex CLI · Gemini CLI · OpenCode · Cursor 토큰을 사용할수록 알이 자라고 바탕화면의 포켓몬들이 함께 경험치를 쌓습니다.
 2. 🐣 **부화 & 원작 성비.** 1~9세대 **522개 진화 시작 라인**에서 포케로그 공식 4단계 등급 확률로 부화합니다. 원작 성비(`gender_rate`)에 따라 `♂` / `♀` / 무성이 정해지고, `1/256` 확률로 **✨ 이로치**가 태어납니다.
 3. 🐾 **바탕화면에서 교감.** 8방향 PMDCollab 도트로 걷기(`Walk`) · 대기(`Idle`) · 낮잠(`Sleep` + `zZz`) · 깡총(`Hop`)을 반복합니다. 마우스로 쓰다듬으면 `♥` 반응과 함께 친밀도가 오르고, 걸어 다닌 거리는 산책 걸음 수로 쌓입니다. 팝오버 안에서는 5세대(BW) 움직이는 전투 도트로 살아 움직입니다.
 4. ✨ **본가 고증 그대로 진화.** 레벨·시간대·성별·친밀도·바탕화면 산책 1,000걸음·진화의 돌·연결의 끈·전용 진화 도구까지 원작 조건에 맞춰 진화합니다.
@@ -136,17 +136,17 @@
 
 ## 친구 파티 · 놀러오기 · 클라우드 세이브
 
-별도의 공용 서버 없이 **GitHub 비공개(Secret) Gist**만으로 **macOS ↔ Windows** 유저가 실시간으로 소통하고 세이브를 동기화할 수 있습니다.
+**로그인이나 GitHub 토큰 설정 없이** 자동 발급되는 **6자리 친구 코드**만으로 **macOS ↔ Windows** 유저가 서로의 파티를 구경하고 바탕화면으로 놀러갈 수 있습니다.
 
 ### 1. 친구 파티 구경 & 바탕화면 놀러오기 (`[친구]` 탭)
-- **친구 추가 (GitHub 토큰 불필요):** 친구의 Gist 공유 주소 또는 ID만 붙여넣으면 10분마다 자동 동기화됩니다.
-- **내 파티 공유 (최초 1회 설정):** 닉네임과 `gist` 권한만 체크한 GitHub PAT를 한 번 입력하면 비공개 Gist(`pokeroam_profile.json`)가 자동 생성되며, 부화·진화·대표 변경 시 자동 갱신됩니다. *(오늘·누적 토큰 사용량 공유는 선택 토글, 기본 꺼짐)*
+- **제로 셋업 6자리 친구 코드:** 앱을 처음 켜면 나만의 6자리 코드(예: `5M3HGY`)가 자동 발급됩니다. 복사해서 친구에게 보내거나, 친구의 6자리 코드를 붙여넣기만 하면 바로 연결됩니다. *(기존 GitHub Gist 공유 주소/ID도 그대로 하위 호환 지원)*
+- **가볍고 빠른 동기화:** 파티에 변동이 있을 때만 Cloudflare Workers + D1 경량 서버(`server/` 소스 전체 공개)에 프로필을 갱신하고, 등록한 친구 전체를 **단일 배치 요청**으로 불러옵니다. *(오늘·누적 토큰 사용량 공개는 선택 토글, 기본 꺼짐)*
 - **👑 대표 포켓몬 & 바탕화면 방문:** 포켓몬 도트를 클릭(또는 우클릭)해 **👑 대표**를 지정할 수 있습니다. 친구가 **놀러오기**를 누르면 대표 포켓몬이 `🤝 [친구닉네임]` 태그를 달고 친구 바탕화면으로 방문합니다. *(친구당 1마리, 최대 3마리 동시 방문 · `[홈]` 탭에서 바로 돌려보내기 가능)*
 - **포케로그 스타일 도감 등록:** 친구 파티에서 본 미포획 포켓몬은 도감에 **흐린 회색 픽셀 몬스터볼**로 열리며, 직접 부화·진화시켜 잡으면 **선명한 컬러 몬스터볼**로 바뀝니다.
 
-### 2. 기기 간 클라우드 세이브 동기화 (`[설정]` 탭)
-- 친구 공유 Gist와는 **완전히 분리된 전용 비공개 Gist(`pokeroam_save.json`)**에 포켓몬·도감·코인·알 진행도를 백업합니다.
-- 다른 PC(예: 회사 맥 ↔ 집 윈도우)에서 같은 GitHub 계정의 토큰을 넣고 **`⬇️ 클라우드에서 불러오기`**만 누르면 Gist ID를 따로 입력하지 않아도 백업을 자동으로 찾아 복원합니다.
+### 2. 기기 간 클라우드 세이브 동기화 (`[설정]` 탭 · 선택)
+- 전용 **GitHub 비공개(Secret) Gist(`pokeroam_save.json`)**에 포켓몬·도감·코인·알 진행도를 백업합니다.
+- 다른 PC(예: 회사 맥 ↔ 집 윈도우)에서 같은 GitHub 계정의 토큰(`gist` 권한)을 넣고 **`⬇️ 클라우드에서 불러오기`**만 누르면 Gist ID를 따로 입력하지 않아도 백업을 자동으로 찾아 복원합니다.
 - 복원 시 **각 기기의 로컬 토큰 기준선(`tokenBaseline`)과 화면 설정은 유지**되므로, 두 PC에서 코딩한 토큰이 겹치거나 날아가지 않고 자연스럽게 누적됩니다.
 
 ---
@@ -165,7 +165,9 @@
 ## 빠른 시작
 
 ### macOS (네이티브 Swift · ~1.1MB)
-- 요구 사항: **macOS 14 (Sonoma)+**, Xcode Command Line Tools (`swift`)
+- 요구 사항: **macOS 14 (Sonoma)+**
+- **바로 실행:** [GitHub Releases](https://github.com/hardwoong/PokeRoam/releases/latest)에서 최신 `PokeRoam-v1.8.0-macOS-arm64.zip`을 받아 압축 해제 후 `PokeRoam.app` 실행
+- **소스에서 직접 빌드** (Xcode Command Line Tools `swift` 필요):
 
 ```bash
 git clone https://github.com/hardwoong/PokeRoam.git
@@ -175,7 +177,7 @@ open ./PokeRoam.app
 ```
 
 - 외부 라이브러리 의존성 `0`, 약 5~7초 만에 단독 번들 `PokeRoam.app`이 생성됩니다.
-- 업데이트 시에는 `git pull && bash scripts/build_app.sh` 후 앱을 재실행하면 세이브가 그대로 유지됩니다.
+- 업데이트 시에는 최신 Release zip을 덮어쓰거나 `git pull && bash scripts/build_app.sh` 후 앱을 재실행하면 세이브가 그대로 유지됩니다.
 
 ### Windows (PySide6 + Win32)
 - 요구 사항: **Windows 10/11**, **Python 3.10+** *(자세한 안내는 [windows/README.md](windows/README.md) 참고)*
@@ -193,17 +195,22 @@ cd PokeRoam\windows
 
 ## 프라이버시 & 네트워크 투명성
 
-- **로컬 읽기 전용 토큰 스캔:** 아래 로컬 경로만 읽기 전용으로 확인하며 프롬프트 내용·프로젝트 경로·대화 텍스트는 읽지 않고 절대 전송하지 않습니다.
+- **로컬 읽기 전용 토큰 스캔 (6대 AI 코딩 툴):** 아래 로컬 경로만 읽기 전용으로 확인하며 프롬프트 내용·프로젝트 경로·대화 텍스트는 읽지 않고 절대 전송하지 않습니다.
   - **Claude Code:** `~/.claude/projects/**/*.jsonl`
   - **Antigravity (`agy`):** `~/.gemini/antigravity*/conversations/*.db`
-- **외부 통신 호스트 (단 2곳):**
+  - **Codex CLI:** `~/.codex/sessions/**/*.jsonl`
+  - **Gemini CLI:** `~/.gemini/tmp/**/chats/session-*.json`
+  - **OpenCode:** `~/.local/share/opencode/storage/message/**/*.json`
+  - **Cursor:** `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` *(Windows: `%APPDATA%\Cursor\User\globalStorage\state.vscdb`)*
+- **외부 통신 호스트 (단 3곳):**
   1. `raw.githubusercontent.com` — 등장한 포켓몬·아이템 도트 온디맨드 캐시(`PMDCollab/SpriteCollab`, `PokeAPI/sprites`) 및 앱 업데이트 확인(`version.json`)
-  2. `api.github.com` — 사용자가 `[친구]` / `[설정]` 클라우드 동기화 기능을 직접 켰을 때만 비공개 Gist 읽기/쓰기에 사용
+  2. `pokeroam-sync.swpark0430.workers.dev` — 6자리 친구 코드 파티 공유용 Cloudflare Workers + D1 경량 서버 (`server/` 소스 전체 공개). 닉네임·활동 파티·도감 수(및 선택 시 토큰 합계)만 저장하며 프롬프트·코드·경로는 절대 전송하지 않습니다.
+  3. `api.github.com` — 사용자가 `[설정]` 클라우드 세이브 동기화(또는 기존 Gist 친구 호환)를 직접 켰을 때만 비공개 Gist 읽기/쓰기에 사용
 - **세이브 & 토큰 분리 저장:**
   - 세이브 파일(`state.json`, macOS ↔ Windows 100% 호환):
     - macOS: `~/Library/Application Support/PokeRoam/state.json`
     - Windows: `%LOCALAPPDATA%\PokeRoam\state.json`
-  - GitHub PAT는 `state.json`과 분리된 `gist_token.txt`(`0600` 권한)에만 로컬 저장됩니다.
+  - 선택적으로 사용하는 GitHub PAT는 `state.json`과 분리된 `gist_token.txt`(`0600` 권한)에만 로컬 저장됩니다.
 
 ---
 
@@ -217,25 +224,28 @@ PokeRoam/
 ├── Sources/PokeRoam/
 │   ├── PokeRoamApp.swift                         # 메뉴바 앱 진입점, Edit 메뉴, 보스 키, --self-test
 │   ├── Models/
+│   │   ├── L10n.swift                            # 한/영 OS 자동 감지 & 실시간 언어 전환
 │   │   ├── PokemonCatalog.swift                  # 984종 카탈로그, 포케로그 4단계 등급, 진화 규칙
 │   │   └── GameState.swift                       # 시간/토큰/친밀도/산책 성장, 코인 경제, 친구/클라우드
 │   ├── Services/
-│   │   ├── TokenTracker.swift                    # Claude Code JSONL + Antigravity SQLite 스캐너
+│   │   ├── TokenTracker.swift                    # 6대 AI 코딩 툴(Claude/agy/Codex/Gemini/OpenCode/Cursor) 스캐너
 │   │   ├── SpriteManager.swift                   # PMDCollab 8방향 + 5세대 BW GIF + 아이템 도트 캐시
-│   │   └── FriendSyncService.swift               # GitHub Secret Gist 친구/클라우드/업데이트 동기화
+│   │   └── FriendSyncService.swift               # 6자리 친구 코드(Workers) + Gist 클라우드/업데이트 동기화
 │   ├── Overlay/RoamingOverlayController.swift    # 바탕화면 레이어 오버레이, 8방향 AI, 드래그, 게스트, 오라
 │   ├── UI/MenuBarPopoverView.swift               # 6탭 팝오버 (홈 / 보유 / 상점 / 친구 / 도감 / 설정)
 │   └── Resources/
 │       ├── pokemon_catalog.json                  # 1~9세대 메타데이터 (984종)
 │       ├── gimmighoul_coin.png                   # 64×64 모으령의 코인 아이콘
 │       └── version.json                          # 앱 버전 & 업데이트 알림 메타데이터
+├── server/                                       # 6자리 친구 코드용 Cloudflare Workers + D1 서버
+│   ├── src/index.js / schema.sql / wrangler.toml
 ├── scripts/
 │   ├── build_app.sh                              # macOS 단독 .app 번들 패키저
 │   ├── build_catalog.py                          # SpriteCollab + PokéAPI + PokéRogue 카탈로그 생성기
 │   └── make_icon.py                              # 픽셀 몬스터볼 .icns 생성기
 └── windows/                                      # Windows 버전 (PySide6 + Win32)
     ├── main.py / run_win.bat / build_exe.bat
-    └── pokeroam/                                 # catalog, game_state, token_tracker, sprite_manager,
+    └── pokeroam/                                 # l10n, catalog, game_state, token_tracker, sprite_manager,
                                                   # friend_sync, overlay, tray_ui, win_desktop
 ```
 
