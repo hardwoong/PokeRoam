@@ -361,6 +361,13 @@ struct MenuBarPopoverView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 390, height: 560)
+        .overlay {
+            if let ceremony = store.activeCeremony {
+                CeremonyOverlayView(payload: ceremony, startedAt: store.ceremonyStartedAt) {
+                    store.activeCeremony = nil
+                }
+            }
+        }
     }
 
     // MARK: - Header
@@ -527,6 +534,31 @@ struct MenuBarPopoverView: View {
                 Text(L("시간 \(100 - tokenSharePct)% · 토큰 가속 \(tokenSharePct)%", "Time \(100 - tokenSharePct)% · Token Boost \(tokenSharePct)%"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+            }
+
+            if !store.state.pendingEggs.isEmpty {
+                Divider()
+                HStack(spacing: 8) {
+                    Text(L(
+                        "✨ 부화 대기 알 \(store.state.pendingEggs.count)개 준비 완료!",
+                        "✨ \(store.state.pendingEggs.count) Egg(s) ready to hatch!"
+                    ))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.orange)
+                    Spacer()
+                    Button {
+                        _ = store.hatchPendingEgg()
+                    } label: {
+                        Text(L("🥚 부화시키기!", "🥚 Hatch Now!"))
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.orange.opacity(0.24))
+                            .foregroundStyle(.orange)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .padding(12)
@@ -1162,8 +1194,10 @@ struct MenuBarPopoverView: View {
                 return unlocked || hasItem
             }
             let canEvolveGimmighoul = (species.id == 999 && store.state.coins >= 999)
+            let readyAutoEvo = store.state.settings.manualHatchAndEvo ? store.readyAutoEvolution(for: pet) : nil
             let canEquipEverstone = species.hasAnyEvolution(for: pet.gender) && !pet.isHoldingEverstone && store.state.inventory.everstones > 0
-            let hasActions = !usableItemEvos.isEmpty
+            let hasActions = readyAutoEvo != nil
+                || !usableItemEvos.isEmpty
                 || !visibleSpecialForms.isEmpty
                 || (store.state.inventory.rareCandies > 0 && !pet.isMastered)
                 || pet.isHoldingEverstone
@@ -1172,6 +1206,21 @@ struct MenuBarPopoverView: View {
             if hasActions {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        if let readyEvo = readyAutoEvo,
+                           let targetSp = PokemonCatalog.shared.species(id: readyEvo.toId) {
+                            Button {
+                                _ = store.triggerManualEvolution(for: pet.id)
+                            } label: {
+                                Text(L("✨ 진화! (→ \(targetSp.nameKo))", "✨ Evolve! (→ \(targetSp.nameEn))"))
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
+                                    .background(Color.yellow.opacity(0.26))
+                                    .foregroundStyle(.orange)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         ForEach(Array(usableItemEvos.enumerated()), id: \.offset) { _, evo in
                             if let itemId = evo.itemId,
                                let itemDef = PokemonCatalog.evoItemById[itemId],
@@ -2237,6 +2286,12 @@ struct MenuBarPopoverView: View {
                     Toggle(L("항상 앱 창 위에 표시 (기본: 바탕화면만)", "Always on top of windows (default: desktop only)"), isOn: Binding(
                         get: { store.state.settings.alwaysOnTop },
                         set: { val in store.updateSettings { $0.alwaysOnTop = val } }
+                    ))
+                    .font(.caption)
+
+                    Toggle(L("부화·진화 직접 눌러서 연출 보기 (경험치 무손실)", "Watch Hatch & Evolution ceremonies manually (zero XP loss)"), isOn: Binding(
+                        get: { store.state.settings.manualHatchAndEvo },
+                        set: { val in store.updateSettings { $0.manualHatchAndEvo = val } }
                     ))
                     .font(.caption)
                 }

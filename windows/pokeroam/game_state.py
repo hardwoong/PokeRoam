@@ -42,6 +42,7 @@ from .living_desktop import (
     ActiveExpedition,
     DiaryEntry,
     ExpeditionClaimResult,
+    PendingEgg,
     current_egg_rate_percent,
     deterministic_nature,
     effective_egg_tokens,
@@ -352,6 +353,7 @@ class AppSettings:
     show_name_labels_on_hover: bool = True
     always_on_top: bool = False
     language: str = "system"
+    manual_hatch_and_evo: bool = True
 
     def to_dict(self) -> dict:
         return {
@@ -365,6 +367,7 @@ class AppSettings:
             "showNameLabelsOnHover": self.show_name_labels_on_hover,
             "alwaysOnTop": self.always_on_top,
             "language": self.language,
+            "manualHatchAndEvo": self.manual_hatch_and_evo,
         }
 
     @classmethod
@@ -380,6 +383,7 @@ class AppSettings:
             show_name_labels_on_hover=bool(d.get("showNameLabelsOnHover", True)),
             always_on_top=bool(d.get("alwaysOnTop", False)),
             language=str(d.get("language", "system")),
+            manual_hatch_and_evo=bool(d.get("manualHatchAndEvo", True)),
         )
 
 
@@ -452,6 +456,8 @@ class GameStore:
         self.diary: List[DiaryEntry] = []
         self.active_expedition: Optional[ActiveExpedition] = None
         self.last_expedition_reward: Optional[ExpeditionClaimResult] = None
+        self.pending_eggs: List[PendingEgg] = []
+        self.on_ceremony: Optional[Callable[[dict], None]] = None
         self._last_social_diary_ts: float = 0.0
         self.friend_sync: FriendSyncService = FriendSyncService(self.save_path.parent)
         self.is_publishing_profile: bool = False
@@ -518,6 +524,7 @@ class GameStore:
                 self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
                 raw_exp = d.get("activeExpedition")
                 self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
+                self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
                 for f in self.friends:
                     if f.cached_profile:
                         for rpet in f.cached_profile.roaming:
@@ -721,16 +728,24 @@ class GameStore:
 
         if self.egg.current_ep >= self.egg.target_ep:
             overflow = min(self.egg.current_ep - self.egg.target_ep, self.egg.target_ep * 0.25)
-            self._hatch_egg(overflow_ep=overflow)
+            if self.settings.manual_hatch_and_evo:
+                self._queue_pending_egg(overflow_ep=overflow)
+            else:
+                self._hatch_egg(overflow_ep=overflow)
 
         active = [p for p in self.owned if p.is_roaming and not p.is_mastered]
-        if active and party_total_ep > 0:
-            share = 1.0 / math.sqrt(float(len(active)))
+        open_slots = max(0, self.settings.max_roaming_count - len(self.roaming_pokemon))
+        pending_bank = min(open_slots, len(self.pending_eggs))
+        total_sharers = len(active) + pending_bank
+        if total_sharers > 0 and party_total_ep > 0:
+            share = 1.0 / math.sqrt(float(total_sharers))
             per_pet = party_total_ep * share
             for pet in active:
                 pet.growth_ep += per_pet
                 self._check_evolution(pet)
                 self._check_lv100_mastery_reward(pet)
+            for idx in range(pending_bank):
+                self.pending_eggs[idx].stored_ep += per_pet
 
         for pet in self.owned:
             if not pet.mastery_reward_claimed and pet.level >= 100:
@@ -738,6 +753,113 @@ class GameStore:
 
         self.save_now()
         self._emit_state_changed()
+
+    def _queue_pending_egg(self, overflow_ep: float) -> None:
+        pe = PendingEgg(
+            id=str(uuid.uuid4()).upper(),
+            created_at=time.time(),
+            shiny_boosted=self.next_egg_shiny_boost,
+            rare_boosted=self.next_egg_rare_boost,
+            stored_ep=0.0,
+        )
+        self.next_egg_shiny_boost = False
+        self.next_egg_rare_boost = False
+        self.pending_eggs.append(pe)
+        self.egg = EggState(current_ep=overflow_ep)
+        self.push_event(L(
+            f"🥚 알 부화 준비 완료! 대시보드에서 직접 부화시켜 보세요! (대기 {len(self.pending_eggs)}개)",
+            f"🥚 An Egg is ready to hatch! Click to watch it hatch! ({len(self.pending_eggs)} ready)",
+        ))
+        self.save_now()
+        self._emit_state_changed()
+
+    def hatch_pending_egg(self) -> Optional[OwnedPokemon]:
+        if not self.pending_eggs:
+            return None
+        pe = self.pending_eggs.pop(0)
+        shiny_odds = 16 if pe.shiny_boosted else 256
+        sp, is_shiny = PokemonCatalog.shared().roll_random_hatch(
+            shiny_odds=shiny_odds, rare_boost=pe.rare_boosted
+        )
+        should_roam = len(self.roaming_pokemon) < self.settings.max_roaming_count
+        pet = OwnedPokemon(
+            id=str(uuid.uuid4()).upper(),
+            species_id=sp.id,
+            is_shiny=is_shiny,
+            hatched_at=_now_apple_ts(),
+            growth_ep=pe.stored_ep,
+            is_roaming=should_roam,
+        )
+        insert_idx = 0 if not self.owned else 1
+        self.owned.insert(insert_idx, pet)
+        self.discovered_species_ids.add(sp.id)
+        if is_shiny:
+            self.discovered_shiny_ids.add(sp.id)
+
+        bonus = (
+            ProgressionConfig.SHINY_HATCH_COIN_BONUS
+            if is_shiny
+            else ProgressionConfig.HATCH_COIN_BONUS
+        )
+        self._earn_coins(float(bonus))
+        shiny_tag = L(" ✨이로치", " ✨Shiny") if is_shiny else ""
+        rarity_tag = (
+            L(" 🌟전설!", " 🌟Legendary!")
+            if sp.rarity == "legendary"
+            else (L(" 💜에픽!", " 💜Epic!") if sp.rarity == "epic" else "")
+        )
+        self.push_event(L(
+            f"알에서 {sp.name_ko}{shiny_tag} 부화!{rarity_tag} (+🪙{bonus})",
+            f"{sp.name_en}{shiny_tag} hatched!{rarity_tag} (+🪙{bonus})",
+        ))
+        self.add_diary(
+            "🥚",
+            f"알에서 {sp.name_ko}({nature_name_ko(pet.nature or 'hardy')}){' ✨이로치' if is_shiny else ''}가 태어났어요!",
+            f"{sp.name_en} ({nature_name_en(pet.nature or 'hardy')}){' ✨Shiny' if is_shiny else ''} hatched from an Egg!",
+        )
+        if self.on_ceremony:
+            self.on_ceremony({"kind": "hatch", "pet": pet, "species": sp, "coin_bonus": bonus})
+        if self.on_pokemon_hatched:
+            self.on_pokemon_hatched(pet, sp)
+        if self.on_overlay_config_changed:
+            self.on_overlay_config_changed()
+        self.save_now()
+        self.publish_my_profile(force=False)
+        self._emit_state_changed()
+        return pet
+
+    def ready_auto_evolution(self, pet: OwnedPokemon) -> Optional[PokemonEvolution]:
+        if pet.is_holding_everstone:
+            return None
+        cat = PokemonCatalog.shared()
+        sp = cat.species(pet.species_id)
+        if sp is None:
+            return None
+        for evo in sp.eligible_auto_evolutions(pet.gender or "genderless"):
+            if not evo.matches_time_of_day():
+                continue
+            if evo.kind == "level" and evo.level is not None and pet.growth_ep >= cat.ep_threshold(sp.id, evo.level):
+                return evo
+            if evo.kind == "friendship" and pet.friendship >= 100.0:
+                return evo
+            if evo.kind == "walk" and pet.steps_walked >= (evo.steps or 1000):
+                return evo
+        return None
+
+    def trigger_manual_evolution(self, pet_id: str) -> bool:
+        pet = next((p for p in self.owned if p.id == pet_id), None)
+        if pet is None or pet.is_holding_everstone:
+            return False
+        evo = self.ready_auto_evolution(pet)
+        if evo is None:
+            return False
+        cat = PokemonCatalog.shared()
+        old_sp = cat.species(pet.species_id)
+        new_sp = cat.species(evo.to_id)
+        if old_sp is None or new_sp is None:
+            return False
+        self._perform_evolution(pet, old_sp, new_sp, evo.method, show_ceremony=True)
+        return True
 
     def _hatch_egg(self, overflow_ep: float) -> None:
         shiny_odds = 16 if self.next_egg_shiny_boost else 256
@@ -793,6 +915,8 @@ class GameStore:
         self.publish_my_profile(force=False)
 
     def _check_evolution(self, pet: OwnedPokemon) -> None:
+        if self.settings.manual_hatch_and_evo:
+            return
         cat = PokemonCatalog.shared()
         for _ in range(3):
             if pet.is_holding_everstone:
@@ -837,6 +961,7 @@ class GameStore:
         old_sp: PokemonSpecies,
         new_sp: PokemonSpecies,
         reason: str,
+        show_ceremony: bool = False,
     ) -> None:
         pet.species_id = new_sp.id
         pet.active_form_id = None
@@ -855,6 +980,14 @@ class GameStore:
             f"{old_sp.name_en} evolved into {new_sp.name_en}!",
         )
         self.save_now()
+        if show_ceremony and self.on_ceremony:
+            self.on_ceremony({
+                "kind": "evolution",
+                "pet": pet,
+                "old_species": old_sp,
+                "new_species": new_sp,
+                "coin_bonus": ProgressionConfig.EVOLUTION_COIN_BONUS,
+            })
         if self.on_pokemon_evolved:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
         if self.on_overlay_config_changed:
@@ -893,7 +1026,7 @@ class GameStore:
             pet.is_holding_everstone = False
             self.inventory.everstones += 1
         item_name = EVO_ITEM_BY_ID[item_id].display_name if item_id in EVO_ITEM_BY_ID else evolution.method
-        self._perform_evolution(pet, old_sp, new_sp, item_name)
+        self._perform_evolution(pet, old_sp, new_sp, item_name, show_ceremony=self.settings.manual_hatch_and_evo)
         return True
 
     def recommended_evo_items_for_owned(self) -> List[EvoShopItemDef]:
@@ -1340,6 +1473,7 @@ class GameStore:
             "eggTokensAppliedToday": self.egg_tokens_applied_today,
             "diary": [e.to_dict() for e in self.diary],
             "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
+            "pendingEggs": [pe.to_dict() for pe in self.pending_eggs],
         }
         tmp = self.save_path.with_suffix(".json.tmp")
         try:
@@ -1661,6 +1795,7 @@ class GameStore:
             "eggTokensAppliedToday": self.egg_tokens_applied_today,
             "diary": [e.to_dict() for e in self.diary],
             "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
+            "pendingEggs": [pe.to_dict() for pe in self.pending_eggs],
         }
 
     def push_cloud_save(self) -> None:
@@ -1747,6 +1882,7 @@ class GameStore:
                     self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
                     raw_exp = d.get("activeExpedition")
                     self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
+                    self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
                     self.is_cloud_syncing = False
                     self.cloud_sync_message = L(f"불러오기 완료! ({len(self.owned)}마리 · {self.coins}코인)", f"Pulled save! ({len(self.owned)} Pokémon · {self.coins} coins)")
                     self.push_event(L(f"☁️ 클라우드 세이브 동기화 완료 ({len(self.owned)}마리)", f"☁️ Cloud save synced ({len(self.owned)} Pokémon)"))

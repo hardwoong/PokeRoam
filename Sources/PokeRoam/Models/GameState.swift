@@ -285,6 +285,7 @@ struct AppSettings: Codable, Equatable {
     var showNameLabelsOnHover: Bool = true
     var alwaysOnTop: Bool = false
     var language: AppLanguage = .system
+    var manualHatchAndEvo: Bool = true
 
     init() {}
 
@@ -300,6 +301,7 @@ struct AppSettings: Codable, Equatable {
         showNameLabelsOnHover = try c.decodeIfPresent(Bool.self, forKey: .showNameLabelsOnHover) ?? true
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        manualHatchAndEvo = try c.decodeIfPresent(Bool.self, forKey: .manualHatchAndEvo) ?? true
     }
 }
 
@@ -374,6 +376,7 @@ struct PersistedState: Codable {
     var eggTokensAppliedToday: Int64 = 0
     var diary: [DiaryEntry] = []
     var activeExpedition: ActiveExpedition? = nil
+    var pendingEggs: [PendingEgg] = []
 
     init() {}
 
@@ -402,6 +405,7 @@ struct PersistedState: Codable {
         eggTokensAppliedToday = try c.decodeIfPresent(Int64.self, forKey: .eggTokensAppliedToday) ?? 0
         diary = try c.decodeIfPresent([DiaryEntry].self, forKey: .diary) ?? []
         activeExpedition = try c.decodeIfPresent(ActiveExpedition.self, forKey: .activeExpedition)
+        pendingEggs = try c.decodeIfPresent([PendingEgg].self, forKey: .pendingEggs) ?? []
     }
 }
 
@@ -459,6 +463,8 @@ final class GameStore: ObservableObject {
     @Published var cloudSyncMessage: String? = nil
     @Published var availableUpdate: AppVersionInfo? = nil
     @Published var lastExpeditionReward: ExpeditionClaimResult? = nil
+    @Published var activeCeremony: CeremonyPayload? = nil
+    @Published var ceremonyStartedAt: Date = Date()
     let localAppVersion: String = FriendSyncService.loadLocalVersion().version
 
     /// Callbacks for overlay animations
@@ -682,24 +688,36 @@ final class GameStore: ObservableObject {
         state.egg.timeContributedEP += timeEP
         state.egg.tokenContributedEP += eggTokenEP
 
-        // Hatch if reached target (cap to max 1 hatch per tick to preserve excitement)
+        // Hatch (or queue zero-loss pending egg) if reached target
         if state.egg.currentEP >= state.egg.targetEP {
             let overflow = min(state.egg.currentEP - state.egg.targetEP, state.egg.targetEP * 0.25)
-            hatchEgg(overflowEP: overflow)
+            if state.settings.manualHatchAndEvo {
+                queuePendingEgg(overflowEP: overflow)
+            } else {
+                hatchEgg(overflowEP: overflow)
+            }
         }
 
-        // 2. Grow roaming non-mastered Pokémon (shared XP with slight diminishing factor so raising a squad feels rewarding!)
+        // 2. Grow roaming non-mastered Pokémon (and any pending eggs waiting for open roaming slots so zero level is lost!)
         let activeIndices = state.owned.indices.filter { idx in
             state.owned[idx].isRoaming && !state.owned[idx].isMastered
         }
-        if !activeIndices.isEmpty && partyTotalEP > 0 {
-            let shareFactor = 1.0 / sqrt(Double(activeIndices.count))
+        let openSlots = max(0, state.settings.maxRoamingCount - roamingPokemon.count)
+        let pendingBankCount = min(openSlots, state.pendingEggs.count)
+        let totalSharers = activeIndices.count + pendingBankCount
+        if totalSharers > 0 && partyTotalEP > 0 {
+            let shareFactor = 1.0 / sqrt(Double(totalSharers))
             let perPetEP = partyTotalEP * shareFactor
 
             for idx in activeIndices {
                 state.owned[idx].growthEP += perPetEP
                 checkEvolution(at: idx)
                 checkLv100MasteryReward(at: idx)
+            }
+            if pendingBankCount > 0 {
+                for pIdx in 0..<pendingBankCount {
+                    state.pendingEggs[pIdx].storedEP += perPetEP
+                }
             }
         }
         // Grant retroactive Lv.100 coin reward once for any already-Lv.100 Pokémon
@@ -708,6 +726,82 @@ final class GameStore: ObservableObject {
         }
 
         scheduleSave()
+    }
+
+    private func queuePendingEgg(overflowEP: Double) {
+        let pending = PendingEgg(
+            shinyBoosted: state.nextEggShinyBoost,
+            rareBoosted: state.nextEggRareBoost,
+            storedEP: 0
+        )
+        state.nextEggShinyBoost = false
+        state.nextEggRareBoost = false
+        state.pendingEggs.append(pending)
+
+        var nextEgg = EggState.fresh()
+        nextEgg.currentEP = overflowEP
+        state.egg = nextEgg
+
+        pushEvent(L(
+            "🥚 알 부화 준비 완료! 팝오버에서 직접 부화시켜 보세요! (대기 \(state.pendingEggs.count)개)",
+            "🥚 An Egg is ready to hatch! Click to watch it hatch! (\(state.pendingEggs.count) ready)"
+        ))
+        onOverlayConfigChanged?()
+        saveNow()
+    }
+
+    /// Manually hatches the oldest pending egg, applying any banked EP earned while waiting, and opens the ceremony!
+    @discardableResult
+    func hatchPendingEgg() -> OwnedPokemon? {
+        guard !state.pendingEggs.isEmpty else { return nil }
+        let pending = state.pendingEggs.removeFirst()
+        let shinyOdds = pending.shinyBoosted ? 16 : 256
+        let rareBoost = pending.rareBoosted
+
+        let roll = PokemonCatalog.shared.rollRandomHatch(shinyOdds: shinyOdds, rareBoost: rareBoost)
+        let shouldRoam = roamingPokemon.count < state.settings.maxRoamingCount
+
+        let pet = OwnedPokemon(
+            id: UUID(),
+            speciesId: roll.species.id,
+            isShiny: roll.isShiny,
+            hatchedAt: Date(),
+            growthEP: pending.storedEP,
+            isRoaming: shouldRoam
+        )
+        let insertIndex = state.owned.isEmpty ? 0 : 1
+        state.owned.insert(pet, at: insertIndex)
+        state.discoveredSpeciesIds.insert(roll.species.id)
+        if roll.isShiny {
+            state.discoveredShinyIds.insert(roll.species.id)
+        }
+
+        let bonus = roll.isShiny ? ProgressionConfig.shinyHatchCoinBonus : ProgressionConfig.hatchCoinBonus
+        earnCoins(Double(bonus))
+
+        let shinyTag = roll.isShiny ? L(" ✨이로치", " ✨Shiny") : ""
+        let rarityTag: String
+        switch roll.species.rarity {
+        case .legendary: rarityTag = L(" 🌟전설!", " 🌟Legendary!")
+        case .epic: rarityTag = L(" 💜에픽!", " 💜Epic!")
+        default: rarityTag = ""
+        }
+        pushEvent(L(
+            "알에서 \(roll.species.nameKo)\(shinyTag) 부화!\(rarityTag) (+🪙\(bonus))",
+            "\(roll.species.nameEn)\(shinyTag) hatched!\(rarityTag) (+🪙\(bonus))"
+        ))
+        addDiary(
+            icon: "🥚",
+            messageKo: "알에서 \(roll.species.nameKo)(\(pet.nature.nameKo))\(roll.isShiny ? " ✨이로치" : "")가 태어났어요!",
+            messageEn: "\(roll.species.nameEn) (\(pet.nature.nameEn))\(roll.isShiny ? " ✨Shiny" : "") hatched from an Egg!"
+        )
+        ceremonyStartedAt = Date()
+        activeCeremony = .hatch(pet: pet, species: roll.species, coinBonus: bonus)
+        onPokemonHatched?(pet, roll.species)
+        onOverlayConfigChanged?()
+        saveNow()
+        publishMyProfile(force: false)
+        return pet
     }
 
     private func hatchEgg(overflowEP: Double) {
@@ -763,7 +857,63 @@ final class GameStore: ObservableObject {
         publishMyProfile(force: false)
     }
 
+    /// Returns the first eligible auto-evolution whose condition is currently satisfied (for manual ceremony button).
+    func readyAutoEvolution(for pet: OwnedPokemon, now: Date = Date()) -> PokemonEvolution? {
+        if pet.isHoldingEverstone { return nil }
+        guard let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { return nil }
+        return sp.eligibleAutoEvolutions(for: pet.gender).first { evo in
+            guard evo.matchesTimeOfDay(now) else { return false }
+            switch evo.kind {
+            case .level:
+                guard let reqLvl = evo.level else { return false }
+                return pet.growthEP >= PokemonCatalog.shared.epThreshold(for: sp.id, level: reqLvl)
+            case .friendship:
+                return pet.friendship >= 100.0
+            case .walk:
+                return pet.stepsWalked >= (evo.steps ?? 1000)
+            case .item:
+                return false
+            }
+        }
+    }
+
+    var hasAnyReadyEvolution: Bool {
+        state.owned.contains { readyAutoEvolution(for: $0) != nil }
+    }
+
+    @discardableResult
+    func triggerManualEvolution(for petId: UUID) -> Bool {
+        guard let idx = state.owned.firstIndex(where: { $0.id == petId }),
+              let oldSpecies = PokemonCatalog.shared.species(id: state.owned[idx].speciesId) else {
+            return false
+        }
+        let pet = state.owned[idx]
+        guard !pet.isHoldingEverstone else { return false }
+        let now = Date()
+        let candidates = oldSpecies.eligibleAutoEvolutions(for: pet.gender).filter { evo in
+            guard evo.matchesTimeOfDay(now) else { return false }
+            switch evo.kind {
+            case .level:
+                guard let reqLvl = evo.level else { return false }
+                return pet.growthEP >= PokemonCatalog.shared.epThreshold(for: oldSpecies.id, level: reqLvl)
+            case .friendship:
+                return pet.friendship >= 100.0
+            case .walk:
+                return pet.stepsWalked >= (evo.steps ?? 1000)
+            case .item:
+                return false
+            }
+        }
+        guard let chosen = candidates.randomElement(),
+              let newSpecies = PokemonCatalog.shared.species(id: chosen.toId) else {
+            return false
+        }
+        performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: chosen.method, showCeremony: true)
+        return true
+    }
+
     private func checkEvolution(at idx: Int) {
+        if state.settings.manualHatchAndEvo { return }
         guard state.owned.indices.contains(idx) else { return }
         let now = Date()
         var hops = 0
@@ -793,12 +943,12 @@ final class GameStore: ObservableObject {
                 break
             }
 
-            performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: chosen.method)
+            performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: chosen.method, showCeremony: false)
             hops += 1
         }
     }
 
-    private func performEvolution(at idx: Int, from oldSpecies: PokemonSpecies, to newSpecies: PokemonSpecies, reason: String) {
+    private func performEvolution(at idx: Int, from oldSpecies: PokemonSpecies, to newSpecies: PokemonSpecies, reason: String, showCeremony: Bool = false) {
         state.owned[idx].speciesId = newSpecies.id
         state.owned[idx].activeFormId = nil
         state.discoveredSpeciesIds.insert(newSpecies.id)
@@ -816,6 +966,15 @@ final class GameStore: ObservableObject {
             messageKo: "\(oldSpecies.nameKo)이(가) \(newSpecies.nameKo)(으)로 진화했어요!",
             messageEn: "\(oldSpecies.nameEn) evolved into \(newSpecies.nameEn)!"
         )
+        if showCeremony {
+            ceremonyStartedAt = Date()
+            activeCeremony = .evolution(
+                pet: state.owned[idx],
+                oldSpecies: oldSpecies,
+                newSpecies: newSpecies,
+                coinBonus: ProgressionConfig.evolutionCoinBonus
+            )
+        }
         onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
         onOverlayConfigChanged?()
         saveNow()
@@ -856,7 +1015,7 @@ final class GameStore: ObservableObject {
             state.inventory.everstones += 1
         }
         let itemName = PokemonCatalog.evoItemById[itemId]?.displayName ?? evolution.method
-        performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: itemName)
+        performEvolution(at: idx, from: oldSpecies, to: newSpecies, reason: itemName, showCeremony: state.settings.manualHatchAndEvo)
         return true
     }
 

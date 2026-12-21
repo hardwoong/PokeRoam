@@ -286,3 +286,31 @@ class ExpeditionClaimResult:
     rare_candy_earned: bool
     evo_item_id_earned: Optional[str]
     participant_names: List[str]
+
+
+@dataclass
+class PendingEgg:
+    id: str
+    created_at: float
+    shiny_boosted: bool = False
+    rare_boosted: bool = False
+    stored_ep: float = 0.0
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "createdAt": self.created_at,
+            "shinyBoosted": self.shiny_boosted,
+            "rareBoosted": self.rare_boosted,
+            "storedEP": self.stored_ep,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "PendingEgg":
+        return cls(
+            id=str(d.get("id") or uuid.uuid4()),
+            created_at=float(d.get("createdAt", time.time())),
+            shiny_boosted=bool(d.get("shinyBoosted", False)),
+            rare_boosted=bool(d.get("rareBoosted", False)),
+            stored_ep=float(d.get("storedEP", 0.0)),
+        )

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -431,7 +432,111 @@ class DashboardWindow(QWidget):
         self._build_friends_skeleton()
         self._build_dex_skeleton()
         self._build_settings_skeleton()
+        self.store.on_ceremony = self._show_ceremony_dialog
         self.refresh_ui()
+
+    def _show_ceremony_dialog(self, payload: dict) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("PokeRoam")
+        dlg.setFixedSize(330, 320)
+        dlg.setStyleSheet("QDialog { background-color: #141720; color: #FFFFFF; }")
+        lay = QVBoxLayout(dlg)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.setSpacing(12)
+
+        title = QLabel("")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setStyleSheet("font-size: 14px; font-weight: bold; color: #FFFFFF;")
+        lay.addWidget(title)
+
+        stage = QFrame()
+        stage.setFixedSize(120, 120)
+        stage.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 60px;")
+        sl = QVBoxLayout(stage)
+        sl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(stage, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        info = QLabel("")
+        info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        info.setWordWrap(True)
+        info.setStyleSheet("font-size: 12px; color: #E5E7EB;")
+        lay.addWidget(info)
+
+        ok_btn = QPushButton(L("확인", "OK"))
+        ok_btn.setVisible(False)
+        ok_btn.setStyleSheet("background-color: #4C9AFF; color: white; font-weight: bold; padding: 6px 22px; border-radius: 12px;")
+        ok_btn.clicked.connect(dlg.accept)
+        lay.addWidget(ok_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        kind = payload.get("kind")
+        pet: OwnedPokemon = payload["pet"]
+        coin_bonus = int(payload.get("coin_bonus", 0))
+        step = {"n": 0}
+
+        def _set_stage_widget(w: QWidget) -> None:
+            while sl.count():
+                it = sl.takeAt(0)
+                if it.widget():
+                    it.widget().deleteLater()
+            sl.addWidget(w, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        if kind == "hatch":
+            sp: PokemonSpecies = payload["species"]
+            title.setText(L("어라…? 알의 상태가…!", "Oh? The Egg is hatching!"))
+            _set_stage_widget(ItemIconLabel("pokemon-egg", self.sprites, size=76))
+            info.setText(L("두근두근…", "Crack… crack…"))
+
+            timer = QTimer(dlg)
+            def _tick_hatch() -> None:
+                step["n"] += 1
+                if step["n"] < 14:
+                    pad = 8 if step["n"] % 2 == 0 else -8
+                    sl.setContentsMargins(max(0, pad), 0, max(0, -pad), 0)
+                elif step["n"] == 14:
+                    sl.setContentsMargins(0, 0, 0, 0)
+                    stage.setStyleSheet("background: rgba(255,255,255,0.92); border-radius: 60px;")
+                else:
+                    timer.stop()
+                    stage.setStyleSheet("background: rgba(76,154,255,0.18); border: 2px solid #F59E0B; border-radius: 60px;")
+                    _set_stage_widget(PokemonThumbLabel(sp, pet.is_shiny, self.sprites, size=88, animated=True))
+                    title.setText(L("✨ 이로치 탄생!" if pet.is_shiny else "🎉 알에서 부화했어요!", "✨ Shiny Hatched!" if pet.is_shiny else "🎉 It Hatched!"))
+                    info.setText(
+                        f"<b>{sp.display_name}</b> {pet.gender_symbol} Lv.{pet.level} · {pet.nature_display} [{sp.rarity_label}]<br>"
+                        + L(f"모으령의 코인 +🪙{coin_bonus} 획득!", f"Earned +🪙{coin_bonus} Gimmighoul Coins!")
+                    )
+                    ok_btn.setVisible(True)
+            timer.timeout.connect(_tick_hatch)
+            timer.start(100)
+        else:
+            old_sp: PokemonSpecies = payload["old_species"]
+            new_sp: PokemonSpecies = payload["new_species"]
+            title.setText(L(f"어라…? {old_sp.name_ko}의 상태가…!", f"What? {old_sp.name_en} is evolving!"))
+            _set_stage_widget(PokemonThumbLabel(old_sp, pet.is_shiny, self.sprites, size=82, animated=True))
+            info.setText("✨ ✨ ✨")
+
+            timer = QTimer(dlg)
+            def _tick_evo() -> None:
+                step["n"] += 1
+                if step["n"] < 16:
+                    show_new = step["n"] % 2 == 1
+                    _set_stage_widget(PokemonThumbLabel(new_sp if show_new else old_sp, pet.is_shiny, self.sprites, size=82, animated=False))
+                    stage.setStyleSheet("background: rgba(56,189,248,0.32); border-radius: 60px;")
+                elif step["n"] == 16:
+                    stage.setStyleSheet("background: rgba(255,255,255,0.95); border-radius: 60px;")
+                else:
+                    timer.stop()
+                    stage.setStyleSheet("background: rgba(245,158,11,0.20); border: 2px solid #F59E0B; border-radius: 60px;")
+                    _set_stage_widget(PokemonThumbLabel(new_sp, pet.is_shiny, self.sprites, size=88, animated=True))
+                    title.setText(L("✨ 진화 완료!", "✨ Evolution Complete!"))
+                    info.setText(
+                        L(f"축하합니다! {old_sp.name_ko}은(는) <b>{new_sp.name_ko}</b>(으)로 진화했다!<br>+🪙{coin_bonus} 획득!",
+                          f"Congratulations! {old_sp.name_en} evolved into <b>{new_sp.name_en}</b>!<br>+🪙{coin_bonus} earned!")
+                    )
+                    ok_btn.setVisible(True)
+            timer.timeout.connect(_tick_evo)
+            timer.start(115)
+
+        dlg.exec()
 
     def closeEvent(self, event) -> None:
         # Minimize to tray instead of quitting
@@ -715,6 +820,10 @@ class DashboardWindow(QWidget):
         self._chk_top.toggled.connect(lambda v: self._set_setting("always_on_top", v))
         cl.addWidget(self._chk_top)
 
+        self._chk_manual = QCheckBox(L("부화·진화 직접 눌러서 연출 보기 (경험치 무손실)", "Watch Hatch & Evolution ceremonies manually (zero XP loss)"))
+        self._chk_manual.toggled.connect(lambda v: self._set_setting("manual_hatch_and_evo", v))
+        cl.addWidget(self._chk_manual)
+
         lay.addWidget(card)
 
         # Cloud Save Sync Card (macOS <-> Windows)
@@ -871,6 +980,22 @@ class DashboardWindow(QWidget):
         bot.addStretch()
         bot.addWidget(l2)
         el.addLayout(bot)
+
+        if self.store.pending_eggs:
+            p_row = QHBoxLayout()
+            pl = QLabel(L(
+                f"✨ 부화 대기 알 {len(self.store.pending_eggs)}개 준비 완료!",
+                f"✨ {len(self.store.pending_eggs)} Egg(s) ready to hatch!",
+            ))
+            pl.setStyleSheet("font-size: 11px; font-weight: bold; color: #F59E0B;")
+            p_row.addWidget(pl)
+            p_row.addStretch()
+            hbtn = QPushButton(L("🥚 부화시키기!", "🥚 Hatch Now!"))
+            hbtn.setStyleSheet("background: rgba(245,158,11,0.28); color: #F59E0B; font-weight: bold; font-size: 11px;")
+            hbtn.clicked.connect(self.store.hatch_pending_egg)
+            p_row.addWidget(hbtn)
+            el.addLayout(p_row)
+
         self._home_layout.addWidget(egg_card)
 
         # Ready Expedition Banner
@@ -1336,13 +1461,15 @@ class DashboardWindow(QWidget):
             )
         ]
         can_evolve_gimmighoul = sp.id == 999 and self.store.coins >= 999
+        ready_auto_evo = self.store.ready_auto_evolution(pet) if self.store.settings.manual_hatch_and_evo else None
         can_equip_everstone = (
             sp.has_any_evolution(pet_gender)
             and not pet.is_holding_everstone
             and self.store.inventory.everstones > 0
         )
         has_actions = (
-            bool(usable_item_evos)
+            (ready_auto_evo is not None)
+            or bool(usable_item_evos)
             or bool(visible_special_forms)
             or (self.store.inventory.rare_candies > 0 and not pet.is_mastered)
             or pet.is_holding_everstone
@@ -1354,6 +1481,15 @@ class DashboardWindow(QWidget):
             act_row.setSpacing(5)
 
             cat = PokemonCatalog.shared()
+            if ready_auto_evo is not None:
+                tsp = cat.species(ready_auto_evo.to_id)
+                tname = tsp.display_name if tsp else ""
+                mbtn = QPushButton(L(f"✨ 진화! (→ {tname})", f"✨ Evolve! (→ {tname})"))
+                mbtn.setStyleSheet(
+                    "font-size: 10px; font-weight: bold; padding: 3px 8px; background: rgba(245,158,11,0.28); color: #F59E0B;"
+                )
+                mbtn.clicked.connect(lambda _c=False, p=pid: self.store.trigger_manual_evolution(p))
+                act_row.addWidget(mbtn)
             for evo in usable_item_evos:
                 if not evo.item_id or evo.item_id not in EVO_ITEM_BY_ID:
                     continue
@@ -2080,6 +2216,7 @@ class DashboardWindow(QWidget):
             (self._chk_hover, s.show_name_labels_on_hover),
             (self._chk_multi, s.show_across_all_screens),
             (self._chk_top, s.always_on_top),
+            (self._chk_manual, s.manual_hatch_and_evo),
         ]:
             chk.blockSignals(True)
             chk.setChecked(val)

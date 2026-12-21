@@ -236,6 +236,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let store = GameStore.shared
         if store.state.settings.isHiddenByBossKey {
             button.title = "🙈"
+        } else if !store.state.pendingEggs.isEmpty {
+            button.title = "🥚✨ \(store.state.pendingEggs.count)"
+        } else if store.state.settings.manualHatchAndEvo && store.hasAnyReadyEvolution {
+            let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
+            button.title = "✨🥚 \(pct)%"
         } else {
             let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
             button.title = "🥚 \(pct)%"

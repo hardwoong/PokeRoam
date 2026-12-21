@@ -325,3 +325,39 @@ struct ExpeditionClaimResult: Equatable {
     let evoItemIdEarned: String?
     let participantNames: [String]
 }
+
+// MARK: - Zero-Loss Pending Eggs & Ceremony Payloads (v1.9.1)
+
+struct PendingEgg: Codable, Identifiable, Equatable {
+    let id: String
+    let createdAt: Double
+    let shinyBoosted: Bool
+    let rareBoosted: Bool
+    var storedEP: Double
+
+    init(
+        id: String = UUID().uuidString,
+        createdAt: Double = Date().timeIntervalSince1970,
+        shinyBoosted: Bool = false,
+        rareBoosted: Bool = false,
+        storedEP: Double = 0
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.shinyBoosted = shinyBoosted
+        self.rareBoosted = rareBoosted
+        self.storedEP = storedEP
+    }
+}
+
+enum CeremonyPayload: Identifiable, Equatable {
+    case hatch(pet: OwnedPokemon, species: PokemonSpecies, coinBonus: Int)
+    case evolution(pet: OwnedPokemon, oldSpecies: PokemonSpecies, newSpecies: PokemonSpecies, coinBonus: Int)
+
+    var id: String {
+        switch self {
+        case .hatch(let pet, _, _): return "hatch-\(pet.id.uuidString)"
+        case .evolution(let pet, _, let newSp, _): return "evo-\(pet.id.uuidString)-\(newSp.id)"
+        }
+    }
+}
