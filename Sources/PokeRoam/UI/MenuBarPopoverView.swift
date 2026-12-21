@@ -42,7 +42,7 @@ final class PopoverUIState: ObservableObject {
     @Published var friendNicknameInput: String = GameStore.shared.state.friendShare.nickname
     @Published var friendTokenInput: String = FriendSyncService.shared.loadToken()
     @Published var friendSourceInput: String = ""
-    @Published var showShareSetup: Bool = (GameStore.shared.state.friendShare.gistId == nil)
+    @Published var showShareSetup: Bool = false
     @Published var showFriendToken: Bool = false
 }
 
@@ -1342,10 +1342,10 @@ struct MenuBarPopoverView: View {
     private var friendsTab: some View {
         ScrollView {
             VStack(spacing: 10) {
-                // 1. My Party Share Card
+                // 1. My Friend Code Card (Zero-Setup Cloudflare Sync)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(L("🤝 내 파티 공유 (macOS ↔ Windows)", "🤝 Share My Party (macOS ↔ Windows)"))
+                        Text(L("🤝 내 친구 코드 (macOS ↔ Windows)", "🤝 My Friend Code (macOS ↔ Windows)"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Button(uiState.showShareSetup ? L("접기", "Hide") : L("설정", "Setup")) {
@@ -1353,6 +1353,61 @@ struct MenuBarPopoverView: View {
                         }
                         .font(.caption)
                         .buttonStyle(.link)
+                    }
+
+                    HStack(spacing: 8) {
+                        Text(store.state.friendShare.friendCode)
+                            .font(.system(.title3, design: .monospaced).weight(.bold))
+                            .foregroundStyle(.teal)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.teal.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .textSelection(.enabled)
+
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(store.state.friendShare.friendCode, forType: .string)
+                            store.friendStatusMessage = L("친구 코드(\(store.state.friendShare.friendCode))를 복사했어요!", "Copied Friend Code (\(store.state.friendShare.friendCode))!")
+                            if store.state.friendShare.lastPublishedAt == nil {
+                                store.publishMyProfile(force: true)
+                            }
+                        } label: {
+                            Text(L("코드 복사", "Copy Code"))
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.teal.opacity(0.22))
+                                .foregroundStyle(.teal)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            store.updateFriendShareConfig(
+                                nickname: uiState.friendNicknameInput,
+                                autoPublish: store.state.friendShare.autoPublish,
+                                token: uiState.friendTokenInput.isEmpty ? nil : uiState.friendTokenInput
+                            )
+                            store.publishMyProfile(force: true)
+                        } label: {
+                            Text(store.isPublishingProfile ? L("동기화 중…", "Syncing…") : L("지금 갱신", "Sync Now"))
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.accentColor.opacity(0.22))
+                                .foregroundStyle(Color.accentColor)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isPublishingProfile)
+
+                        Spacer()
+                        if let ts = store.state.friendShare.lastPublishedAt {
+                            Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     if uiState.showShareSetup {
@@ -1364,17 +1419,57 @@ struct MenuBarPopoverView: View {
                                 TextField(L("트레이너", "Trainer"), text: $uiState.friendNicknameInput)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.caption)
+                                    .onSubmit {
+                                        store.updateFriendShareConfig(
+                                            nickname: uiState.friendNicknameInput,
+                                            autoPublish: store.state.friendShare.autoPublish,
+                                            token: nil
+                                        )
+                                        store.publishMyProfile(force: true)
+                                    }
                             }
+                            Toggle(
+                                L("부화·진화·레벨업 시 자동 갱신", "Auto-sync party updates"),
+                                isOn: Binding(
+                                    get: { store.state.friendShare.autoPublish },
+                                    set: { val in
+                                        store.updateFriendShareConfig(
+                                            nickname: uiState.friendNicknameInput,
+                                            autoPublish: val,
+                                            token: nil
+                                        )
+                                    }
+                                )
+                            )
+                            .font(.caption2)
+                            Toggle(
+                                L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"),
+                                isOn: Binding(
+                                    get: { store.state.friendShare.shareTokens },
+                                    set: { val in
+                                        store.updateFriendShareConfig(
+                                            nickname: uiState.friendNicknameInput,
+                                            autoPublish: store.state.friendShare.autoPublish,
+                                            shareTokens: val,
+                                            token: nil
+                                        )
+                                    }
+                                )
+                            )
+                            .font(.caption2)
+
+                            Divider().padding(.vertical, 2)
+
                             HStack(spacing: 4) {
-                                Text(L("토큰", "Token"))
-                                    .font(.caption)
-                                    .frame(width: 40, alignment: .leading)
+                                Text(L("클라우드 PAT", "Cloud PAT"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
                                 if uiState.showFriendToken {
-                                    TextField(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"), text: $uiState.friendTokenInput)
+                                    TextField(L("(선택) 클라우드 세이브용 GitHub PAT", "(Optional) GitHub PAT for Cloud Save"), text: $uiState.friendTokenInput)
                                         .textFieldStyle(.roundedBorder)
                                         .font(.caption)
                                 } else {
-                                    SecureField(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"), text: $uiState.friendTokenInput)
+                                    SecureField(L("(선택) 클라우드 세이브용 GitHub PAT", "(Optional) GitHub PAT for Cloud Save"), text: $uiState.friendTokenInput)
                                         .textFieldStyle(.roundedBorder)
                                         .font(.caption)
                                 }
@@ -1398,96 +1493,10 @@ struct MenuBarPopoverView: View {
                                 .buttonStyle(.borderless)
                                 .help(L("클립보드에서 붙여넣기", "Paste from clipboard"))
                             }
-                            HStack {
-                                Toggle(
-                                    L("부화·진화 시 자동 갱신", "Auto-sync on hatch / evolution"),
-                                    isOn: Binding(
-                                        get: { store.state.friendShare.autoPublish },
-                                        set: { val in
-                                            store.updateFriendShareConfig(
-                                                nickname: uiState.friendNicknameInput,
-                                                autoPublish: val,
-                                                token: nil
-                                            )
-                                        }
-                                    )
-                                )
-                                .font(.caption2)
-                                Spacer()
-                                Button(L("토큰 발급 열기", "Create Token")) {
-                                    if let url = URL(string: "https://github.com/settings/tokens/new?scopes=gist&description=PokeRoam") {
-                                        NSWorkspace.shared.open(url)
-                                    }
-                                }
-                                .font(.caption2)
-                                .buttonStyle(.link)
-                            }
-                            Toggle(
-                                L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"),
-                                isOn: Binding(
-                                    get: { store.state.friendShare.shareTokens },
-                                    set: { val in
-                                        store.updateFriendShareConfig(
-                                            nickname: uiState.friendNicknameInput,
-                                            autoPublish: store.state.friendShare.autoPublish,
-                                            shareTokens: val,
-                                            token: nil
-                                        )
-                                    }
-                                )
-                            )
-                            .font(.caption2)
                             Text(L(
-                                "※ 비공개 Gist에 닉네임·활동 포켓몬·도감 수만 올라갑니다. (토큰 사용량은 위 옵션을 켠 경우에만 포함)",
-                                "* Only nickname, roaming party, and Dex count are uploaded to a Secret Gist. (Tokens included only if enabled above.)"
+                                "※ 친구 기능은 토큰 없이 6자리 코드만으로 동작합니다. 닉네임·활동 포켓몬·도감 수만 동기화됩니다.",
+                                "* Friend sync works with just your 6-char code—no GitHub token needed. Only nickname, roaming party, and Dex count are synced."
                             ))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        Button {
-                            store.updateFriendShareConfig(
-                                nickname: uiState.friendNicknameInput,
-                                autoPublish: store.state.friendShare.autoPublish,
-                                token: uiState.friendTokenInput
-                            )
-                            store.publishMyProfile(force: true)
-                        } label: {
-                            Text(store.isPublishingProfile
-                                ? L("업로드 중…", "Uploading…")
-                                : (store.state.friendShare.gistId == nil ? L("내 파티 공유 시작", "Start Sharing") : L("지금 갱신", "Sync Now")))
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.accentColor.opacity(0.22))
-                                .foregroundStyle(Color.accentColor)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(store.isPublishingProfile)
-
-                        if let shareUrl = store.state.friendShare.shareUrl {
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(shareUrl, forType: .string)
-                                store.friendStatusMessage = L("공유 주소를 클립보드에 복사했어요!", "Share URL copied to clipboard!")
-                            } label: {
-                                Text(L("공유 주소 복사", "Copy Share URL"))
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.teal.opacity(0.22))
-                                    .foregroundStyle(.teal)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        Spacer()
-                        if let ts = store.state.friendShare.lastPublishedAt {
-                            Text(L("공유 \(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))", "Synced \(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))"))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -1506,7 +1515,7 @@ struct MenuBarPopoverView: View {
 
                 // 2. Add Friend Bar
                 HStack(spacing: 5) {
-                    TextField(L("친구 Gist 주소 또는 ID 붙여넣기", "Paste friend's Gist URL or ID"), text: $uiState.friendSourceInput)
+                    TextField(L("6자리 친구 코드 또는 Gist 주소 입력", "Enter 6-char Friend Code or Gist URL"), text: $uiState.friendSourceInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption)
                     Button {
@@ -1553,8 +1562,8 @@ struct MenuBarPopoverView: View {
 
                 if store.state.friends.isEmpty {
                     Text(L(
-                        "친구의 공유 주소(Gist URL 또는 ID)를 추가하면 친구의 파티·도감을 구경하고 대표 포켓몬을 내 바탕화면으로 초대할 수 있어요. (친구 추가에는 GitHub 토큰이 필요 없습니다)",
-                        "Add a friend's Gist URL or ID to view their party & invite their Lead Pokémon onto your desktop. (No GitHub token needed to add friends.)"
+                        "친구의 6자리 코드를 입력하면 친구의 파티·도감을 구경하고 대표 포켓몬을 내 바탕화면으로 초대할 수 있어요. (기존 GitHub Gist 주소도 지원)",
+                        "Enter a friend's 6-char Friend Code to view their party & invite their Lead Pokémon onto your desktop. (Legacy Gist URLs also supported.)"
                     ))
                         .font(.caption)
                         .foregroundStyle(.secondary)

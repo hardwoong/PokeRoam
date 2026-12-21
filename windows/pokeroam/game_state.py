@@ -33,6 +33,7 @@ from .friend_sync import (
     fetch_remote_version,
     is_remote_newer,
     load_local_version,
+    extract_friend_code,
     normalized_source,
 )
 from .l10n import L, is_english, set_language
@@ -432,6 +433,7 @@ class GameStore:
         self.local_app_version: str = load_local_version().version
         self.available_update: Optional[AppVersionInfo] = None
         self._last_auto_publish_ts: float = 0.0
+        self._last_published_sig: str = ""
         self.max_visiting_guests: int = 3
 
         self.today_claude_tokens: int = 0
@@ -1178,42 +1180,52 @@ class GameStore:
         self.save_now()
 
     def publish_my_profile(self, force: bool = True) -> None:
-        token = self.friend_sync.load_token()
-        if not token:
-            if force:
-                self.friend_status_message = "GitHub 토큰(gist 권한)을 입력한 뒤 공유해 주세요."
-                self._emit_state_changed()
-            return
+        profile = self.build_my_friend_profile()
+        sig_dict = profile.to_dict()
+        sig_dict["updatedAt"] = 0
+        sig = json.dumps(sig_dict, sort_keys=True, ensure_ascii=False)
+
         now = time.time()
         if not force:
-            if (
-                not self.friend_share.auto_publish
-                or not self.friend_share.gist_id
-                or (now - self._last_auto_publish_ts) < 180.0
-            ):
+            if not self.friend_share.auto_publish or (now - self._last_auto_publish_ts) < 180.0:
+                return
+            if self._last_published_sig and sig == self._last_published_sig:
                 return
         if self.is_publishing_profile:
             return
         self._last_auto_publish_ts = now
         self.is_publishing_profile = True
         if force:
-            self.friend_status_message = "파티를 Gist에 업로드하는 중…"
+            self.friend_status_message = L("파티를 동기화하는 중…", "Syncing party…")
             self._emit_state_changed()
 
-        profile = self.build_my_friend_profile()
+        code = self.friend_share.friend_code
+        secret = self.friend_share.device_secret
+        token = self.friend_sync.load_token()
         existing_gid = self.friend_share.gist_id
 
         def worker() -> None:
             try:
-                gid, url = self.friend_sync.publish_profile(profile, existing_gid, token)
+                final_code = self.friend_sync.publish_to_worker(profile, code, secret)
+                new_gid, new_url = existing_gid, self.friend_share.share_url
+                if token and existing_gid:
+                    try:
+                        new_gid, new_url = self.friend_sync.publish_profile(profile, existing_gid, token)
+                    except Exception:
+                        pass
 
                 def on_ok() -> None:
-                    self.friend_share.gist_id = gid
-                    self.friend_share.share_url = url
+                    self.friend_share.friend_code = final_code
+                    self.friend_share.gist_id = new_gid
+                    self.friend_share.share_url = new_url
                     self.friend_share.last_published_at = time.time()
+                    self._last_published_sig = sig
                     self.is_publishing_profile = False
                     if force:
-                        self.friend_status_message = "공유 완료! 주소를 친구에게 보내보세요."
+                        self.friend_status_message = L(
+                            f"동기화 완료! 친구 코드({final_code})를 공유해 보세요.",
+                            f"Synced! Share your Friend Code ({final_code}).",
+                        )
                     self.save_now()
                     self._emit_state_changed()
 
@@ -1229,22 +1241,29 @@ class GameStore:
 
                 self.main_thread_invoke(on_err)
 
-        threading.Thread(target=worker, daemon=True, name="pokeroam-gist-pub").start()
+        threading.Thread(target=worker, daemon=True, name="pokeroam-sync-pub").start()
 
     def add_friend(self, source_input: str) -> None:
         parsed = normalized_source(source_input)
         if parsed is None:
-            self.friend_status_message = L("올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요.", "Please enter a valid Gist URL, Gist ID, or JSON URL.")
+            self.friend_status_message = L(
+                "올바른 6자리 친구 코드 또는 Gist 주소를 입력해 주세요.",
+                "Please enter a valid 6-char Friend Code or Gist URL.",
+            )
             self._emit_state_changed()
             return
-        src_url, gid = parsed
+        src_url, gid, fcode = parsed
+        if fcode and fcode == self.friend_share.friend_code:
+            self.friend_status_message = L("내 친구 코드는 추가할 수 없어요.", "You can't add your own Friend Code.")
+            self._emit_state_changed()
+            return
         for f in self.friends:
-            if (gid and f.gist_id == gid) or f.source_url == src_url:
+            if (fcode and f.friend_code == fcode) or (gid and f.gist_id == gid) or f.source_url == src_url:
                 self.friend_status_message = L("이미 등록된 친구입니다. 새로고침합니다.", "Friend already added. Refreshing…")
                 self._emit_state_changed()
                 self.refresh_all_friends()
                 return
-        entry = FriendEntry(id=str(uuid.uuid4()).upper(), source_url=src_url, gist_id=gid)
+        entry = FriendEntry(id=str(uuid.uuid4()).upper(), source_url=src_url, gist_id=gid, friend_code=fcode)
         self.friends.insert(0, entry)
         self.friend_status_message = L("친구 파티 불러오는 중…", "Loading friend's party…")
         self.save_now()
@@ -1298,11 +1317,11 @@ class GameStore:
         entry = next((f for f in self.friends if f.id == friend_id), None)
         if entry is None:
             return
-        src_url, gid = entry.source_url, entry.gist_id
+        src_url, gid, fcode = entry.source_url, entry.gist_id, entry.friend_code
 
         def worker() -> None:
             try:
-                prof = self.friend_sync.fetch_profile(src_url, gid)
+                prof = self.friend_sync.fetch_profile(src_url, gid, fcode)
 
                 def on_ok() -> None:
                     cur = next((f for f in self.friends if f.id == friend_id), None)
@@ -1338,13 +1357,25 @@ class GameStore:
         if not self.friends or self.is_refreshing_friends:
             return
         self.is_refreshing_friends = True
-        snap = [(f.id, f.source_url, f.gist_id) for f in self.friends]
+        snap = [(f.id, f.source_url, f.gist_id, f.friend_code or extract_friend_code(f.source_url)) for f in self.friends]
 
         def worker() -> None:
             results: List[Tuple[str, Optional[FriendProfile], Optional[str]]] = []
-            for fid, src, gid in snap:
+            code_items = [(fid, fc) for fid, _s, _g, fc in snap if fc]
+            if code_items:
                 try:
-                    results.append((fid, self.friend_sync.fetch_profile(src, gid), None))
+                    batch = self.friend_sync.fetch_batch_from_worker([fc for _, fc in code_items])
+                    for fid, fc in code_items:
+                        if fc in batch:
+                            results.append((fid, batch[fc], None))
+                except Exception as e:
+                    for fid, _ in code_items:
+                        results.append((fid, None, str(e)))
+            for fid, src, gid, fc in snap:
+                if fc:
+                    continue
+                try:
+                    results.append((fid, self.friend_sync.fetch_profile(src, gid, None), None))
                 except Exception as e:
                     results.append((fid, None, str(e)))
 

@@ -1,0 +1,8 @@
+name = "pokeroam-sync"
+main = "src/index.js"
+compatibility_date = "2025-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pokeroam-db"
+database_id = "7a69cb80-5eb5-4845-96df-041f6ad858b4"

@@ -486,16 +486,37 @@ class DashboardWindow(QWidget):
         sl = QVBoxLayout(share_card)
         sl.setSpacing(6)
         hdr = QHBoxLayout()
-        self._share_hdr_lbl = QLabel(L("<b>🤝 내 파티 공유 (macOS ↔ Windows)</b>", "<b>🤝 Share My Party (macOS ↔ Windows)</b>"))
+        self._share_hdr_lbl = QLabel(L("<b>🤝 내 친구 코드 (macOS ↔ Windows)</b>", "<b>🤝 My Friend Code (macOS ↔ Windows)</b>"))
         hdr.addWidget(self._share_hdr_lbl)
         hdr.addStretch()
-        self._tok_btn = QPushButton(L("토큰 발급", "Create Token"))
+        self._tok_btn = QPushButton(L("클라우드 PAT", "Cloud PAT"))
         self._tok_btn.setStyleSheet("font-size: 10px; padding: 2px 7px;")
         self._tok_btn.clicked.connect(
             lambda: webbrowser.open("https://github.com/settings/tokens/new?scopes=gist&description=PokeRoam")
         )
         hdr.addWidget(self._tok_btn)
         sl.addLayout(hdr)
+
+        code_row = QHBoxLayout()
+        self._friend_code_lbl = QLabel(self.store.friend_share.friend_code)
+        self._friend_code_lbl.setStyleSheet(
+            "font-family: Consolas, monospace; font-size: 15px; font-weight: bold; color: #5EEAD4; "
+            "background: rgba(20,184,166,0.16); padding: 3px 10px; border-radius: 6px;"
+        )
+        self._friend_code_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        code_row.addWidget(self._friend_code_lbl)
+
+        self._copy_url_btn = QPushButton(L("코드 복사", "Copy Code"))
+        self._copy_url_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
+        self._copy_url_btn.clicked.connect(self._on_copy_share_url)
+        code_row.addWidget(self._copy_url_btn)
+
+        self._pub_btn = QPushButton(L("지금 갱신", "Sync Now"))
+        self._pub_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
+        self._pub_btn.clicked.connect(self._on_publish_profile)
+        code_row.addWidget(self._pub_btn)
+        code_row.addStretch()
+        sl.addLayout(code_row)
 
         r_nick = QHBoxLayout()
         self._nick_lbl = QLabel(L("닉네임", "Name"))
@@ -506,11 +527,11 @@ class DashboardWindow(QWidget):
         sl.addLayout(r_nick)
 
         r_tok = QHBoxLayout()
-        self._tok_lbl = QLabel(L("토큰  ", "Token "))
+        self._tok_lbl = QLabel(L("PAT(선택)", "PAT(Opt)"))
         r_tok.addWidget(self._tok_lbl)
         self._friend_token_edit = QLineEdit(self.store.friend_sync.load_token())
         self._friend_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self._friend_token_edit.setPlaceholderText(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"))
+        self._friend_token_edit.setPlaceholderText(L("(선택) 클라우드 세이브용 GitHub PAT", "(Optional) GitHub PAT for Cloud Save"))
         r_tok.addWidget(self._friend_token_edit, 1)
         self._tok_eye_btn = QPushButton("👁")
         self._tok_eye_btn.setFixedWidth(28)
@@ -523,7 +544,7 @@ class DashboardWindow(QWidget):
         r_tok.addWidget(self._paste_tok_btn)
         sl.addLayout(r_tok)
 
-        self._chk_auto_pub = QCheckBox(L("부화·진화 시 비공개 Gist 자동 갱신", "Auto-sync Secret Gist on hatch / evolution"))
+        self._chk_auto_pub = QCheckBox(L("부화·진화·레벨업 시 자동 갱신", "Auto-sync party updates"))
         self._chk_auto_pub.setChecked(self.store.friend_share.auto_publish)
         self._chk_auto_pub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         sl.addWidget(self._chk_auto_pub)
@@ -532,19 +553,6 @@ class DashboardWindow(QWidget):
         self._chk_share_tokens.setChecked(self.store.friend_share.share_tokens)
         self._chk_share_tokens.setStyleSheet("font-size: 10px; color: #9AA4B2;")
         sl.addWidget(self._chk_share_tokens)
-
-        btn_row = QHBoxLayout()
-        self._pub_btn = QPushButton(L("내 파티 공유 / 갱신", "Share / Sync Party"))
-        self._pub_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
-        self._pub_btn.clicked.connect(self._on_publish_profile)
-        btn_row.addWidget(self._pub_btn)
-
-        self._copy_url_btn = QPushButton(L("공유 주소 복사", "Copy Share URL"))
-        self._copy_url_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
-        self._copy_url_btn.clicked.connect(self._on_copy_share_url)
-        btn_row.addWidget(self._copy_url_btn)
-        btn_row.addStretch()
-        sl.addLayout(btn_row)
 
         self._friend_status_lbl = QLabel("")
         self._friend_status_lbl.setStyleSheet("font-size: 10px; color: #5EEAD4;")
@@ -556,7 +564,7 @@ class DashboardWindow(QWidget):
         add_row = QHBoxLayout()
         add_row.setSpacing(6)
         self._friend_src_edit = QLineEdit()
-        self._friend_src_edit.setPlaceholderText(L("친구 Gist 주소 또는 ID 붙여넣기 (토큰 불필요)", "Paste friend's Gist URL or ID (no token needed)"))
+        self._friend_src_edit.setPlaceholderText(L("6자리 친구 코드 또는 Gist 주소 입력", "Enter 6-char Friend Code or Gist URL"))
         add_row.addWidget(self._friend_src_edit, 1)
         self._add_friend_btn = QPushButton(L("추가", "Add"))
         self._add_friend_btn.setStyleSheet("background-color: #4C9AFF; font-weight: bold;")
@@ -1550,13 +1558,15 @@ class DashboardWindow(QWidget):
         self.store.publish_my_profile(force=True)
 
     def _on_copy_share_url(self) -> None:
-        url = self.store.friend_share.share_url
-        if not url:
+        code = self.store.friend_share.friend_code
+        if not code:
             return
         cb = QApplication.clipboard()
         if cb is not None:
-            cb.setText(url)
-        self.store.friend_status_message = L("공유 주소를 클립보드에 복사했어요!", "Share URL copied to clipboard!")
+            cb.setText(code)
+        self.store.friend_status_message = L(f"친구 코드({code})를 복사했어요!", f"Copied Friend Code ({code})!")
+        if not self.store.friend_share.last_published_at:
+            self.store.publish_my_profile(force=True)
         self._render_friends()
 
     def _on_add_friend(self) -> None:
@@ -1567,13 +1577,14 @@ class DashboardWindow(QWidget):
         self.store.add_friend(raw)
 
     def _render_friends(self) -> None:
+        self._friend_code_lbl.setText(self.store.friend_share.friend_code)
         self._pub_btn.setEnabled(not self.store.is_publishing_profile)
         self._pub_btn.setText(
-            L("업로드 중…", "Uploading…")
+            L("동기화 중…", "Syncing…")
             if self.store.is_publishing_profile
-            else (L("내 파티 공유 시작", "Start Sharing") if not self.store.friend_share.gist_id else L("지금 갱신", "Sync Now"))
+            else L("지금 갱신", "Sync Now")
         )
-        self._copy_url_btn.setVisible(bool(self.store.friend_share.share_url))
+        self._copy_url_btn.setVisible(True)
         status_msg = self.store.friend_status_message or ""
         if not status_msg and self.store.friend_share.last_published_at:
             ts = datetime.datetime.fromtimestamp(self.store.friend_share.last_published_at).strftime("%H:%M")
@@ -1852,18 +1863,18 @@ class DashboardWindow(QWidget):
         self._boss_btn.setToolTip(L("화면 공유용 전체 숨기기/보이기 (Ctrl+Alt+Shift+P)", "Hide/show all desktop Pokémon (Ctrl+Alt+Shift+P)"))
         for i, (ko, en) in enumerate([("홈", "Home"), ("보유", "Party"), ("상점", "Shop"), ("친구", "Friends"), ("도감", "Dex"), ("설정", "Config")]):
             self._tabs.setTabText(i, L(ko, en))
-        self._share_hdr_lbl.setText(L("<b>🤝 내 파티 공유 (macOS ↔ Windows)</b>", "<b>🤝 Share My Party (macOS ↔ Windows)</b>"))
-        self._tok_btn.setText(L("토큰 발급", "Create Token"))
+        self._share_hdr_lbl.setText(L("<b>🤝 내 친구 코드 (macOS ↔ Windows)</b>", "<b>🤝 My Friend Code (macOS ↔ Windows)</b>"))
+        self._tok_btn.setText(L("클라우드 PAT", "Cloud PAT"))
         self._nick_lbl.setText(L("닉네임", "Name"))
         self._friend_nick_edit.setPlaceholderText(L("트레이너", "Trainer"))
-        self._tok_lbl.setText(L("토큰  ", "Token "))
-        self._friend_token_edit.setPlaceholderText(L("GitHub PAT (gist 권한만 필요)", "GitHub PAT (gist scope only)"))
+        self._tok_lbl.setText(L("PAT(선택)", "PAT(Opt)"))
+        self._friend_token_edit.setPlaceholderText(L("(선택) 클라우드 세이브용 GitHub PAT", "(Optional) GitHub PAT for Cloud Save"))
         self._tok_eye_btn.setToolTip(L("토큰 표시/숨기기", "Show/Hide token"))
         self._paste_tok_btn.setText(L("붙여넣기", "Paste"))
-        self._chk_auto_pub.setText(L("부화·진화 시 비공개 Gist 자동 갱신", "Auto-sync Secret Gist on hatch / evolution"))
+        self._chk_auto_pub.setText(L("부화·진화·레벨업 시 자동 갱신", "Auto-sync party updates"))
         self._chk_share_tokens.setText(L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"))
-        self._copy_url_btn.setText(L("공유 주소 복사", "Copy Share URL"))
-        self._friend_src_edit.setPlaceholderText(L("친구 Gist 주소 또는 ID 붙여넣기 (토큰 불필요)", "Paste friend's Gist URL or ID (no token needed)"))
+        self._copy_url_btn.setText(L("코드 복사", "Copy Code"))
+        self._friend_src_edit.setPlaceholderText(L("6자리 친구 코드 또는 Gist 주소 입력", "Enter 6-char Friend Code or Gist URL"))
         self._add_friend_btn.setText(L("추가", "Add"))
         self._ref_friends_btn.setToolTip(L("친구 파티 전체 새로고침", "Refresh all friends"))
         self._dex_search.setPlaceholderText(L("이름 또는 번호 검색 (예: 피카츄, 0025)", "Search name or # (e.g. Pikachu, 0025)"))

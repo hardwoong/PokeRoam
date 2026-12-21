@@ -455,6 +455,7 @@ final class GameStore: ObservableObject {
     private let saveURL: URL
     private var saveWorkItem: DispatchWorkItem?
     private var lastAutoPublishAttempt: Date = .distantPast
+    private var lastPublishedSignature: String = ""
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -1123,41 +1124,57 @@ final class GameStore: ObservableObject {
     }
 
     func publishMyProfile(force: Bool = true) {
-        let token = FriendSyncService.shared.loadToken()
-        guard !token.isEmpty else {
-            if force {
-                friendStatusMessage = L("GitHub 토큰(gist 권한)을 입력한 뒤 공유해 주세요.", "Please enter a GitHub token (gist scope) to share.")
-            }
-            return
-        }
+        let profile = buildMyFriendProfile()
+        // Lightweight change signature (ignores updatedAt) so auto-sync skips unchanged writes
+        var sigProfile = profile
+        sigProfile.updatedAt = 0
+        let sig = (try? String(data: JSONEncoder().encode(sigProfile), encoding: .utf8)) ?? ""
+
         if !force {
             guard state.friendShare.autoPublish,
-                  state.friendShare.gistId != nil,
                   Date().timeIntervalSince(lastAutoPublishAttempt) >= 180.0 else {
+                return
+            }
+            if !lastPublishedSignature.isEmpty && sig == lastPublishedSignature {
                 return
             }
         }
         guard !isPublishingProfile else { return }
         lastAutoPublishAttempt = Date()
         isPublishingProfile = true
-        if force { friendStatusMessage = L("파티를 Gist에 업로드하는 중…", "Uploading party to Gist…") }
+        if force { friendStatusMessage = L("파티를 동기화하는 중…", "Syncing party…") }
 
-        let profile = buildMyFriendProfile()
-        let existingId = state.friendShare.gistId
+        let code = state.friendShare.friendCode
+        let secret = state.friendShare.deviceSecret
+        let token = FriendSyncService.shared.loadToken()
+        let existingGistId = state.friendShare.gistId
 
         Task {
             do {
-                let (gid, url) = try await FriendSyncService.shared.publishProfile(
+                let finalCode = try await FriendSyncService.shared.publishToWorker(
                     profile,
-                    existingGistId: existingId,
-                    token: token
+                    code: code,
+                    secret: secret
                 )
-                self.state.friendShare.gistId = gid
-                self.state.friendShare.shareUrl = url
+                self.state.friendShare.friendCode = finalCode
                 self.state.friendShare.lastPublishedAt = Date().timeIntervalSince1970
+                self.lastPublishedSignature = sig
+
+                // Keep legacy Gist updated in background if user already configured a GitHub PAT + Gist
+                if !token.isEmpty, existingGistId != nil {
+                    if let (gid, url) = try? await FriendSyncService.shared.publishProfile(
+                        profile,
+                        existingGistId: existingGistId,
+                        token: token
+                    ) {
+                        self.state.friendShare.gistId = gid
+                        self.state.friendShare.shareUrl = url
+                    }
+                }
+
                 self.isPublishingProfile = false
                 if force {
-                    self.friendStatusMessage = L("공유 완료! 주소를 친구에게 보내보세요.", "Shared! Send the URL to your friends.")
+                    self.friendStatusMessage = L("동기화 완료! 친구 코드(\(finalCode))를 공유해 보세요.", "Synced! Share your Friend Code (\(finalCode)).")
                 }
                 self.saveNow()
             } catch {
@@ -1174,9 +1191,16 @@ final class GameStore: ObservableObject {
             friendStatusMessage = FriendSyncError.invalidSource.errorDescription
             return
         }
+        // Prevent adding own Friend Code
+        if let code = parsed.friendCode, code == state.friendShare.friendCode {
+            friendStatusMessage = L("내 친구 코드는 추가할 수 없어요.", "You can't add your own Friend Code.")
+            return
+        }
         // Prevent duplicate entry
         if state.friends.contains(where: {
-            ($0.gistId != nil && $0.gistId == parsed.gistId) || $0.sourceUrl == parsed.sourceUrl
+            ($0.friendCode != nil && $0.friendCode == parsed.friendCode)
+                || ($0.gistId != nil && $0.gistId == parsed.gistId)
+                || $0.sourceUrl == parsed.sourceUrl
         }) {
             friendStatusMessage = L("이미 등록된 친구입니다. 새로고침합니다.", "Friend already added. Refreshing…")
             refreshAllFriends()
@@ -1186,6 +1210,7 @@ final class GameStore: ObservableObject {
             id: UUID(),
             sourceUrl: parsed.sourceUrl,
             gistId: parsed.gistId,
+            friendCode: parsed.friendCode,
             isVisiting: false,
             cachedProfile: nil,
             lastFetchedAt: nil,
@@ -1237,7 +1262,8 @@ final class GameStore: ObservableObject {
             do {
                 let prof = try await FriendSyncService.shared.fetchProfile(
                     sourceUrl: entry.sourceUrl,
-                    gistId: entry.gistId
+                    gistId: entry.gistId,
+                    friendCode: entry.friendCode
                 )
                 if let idx = self.state.friends.firstIndex(where: { $0.id == id }) {
                     self.state.friends[idx].cachedProfile = prof
@@ -1266,11 +1292,46 @@ final class GameStore: ObservableObject {
         let snapshot = state.friends
         Task {
             var anyVisitingChanged = false
-            for entry in snapshot {
+            // 1. Batch-fetch all Cloudflare Worker friends in ONE single HTTP request!
+            let codeEntries = snapshot.compactMap { e -> (UUID, String)? in
+                if let c = e.friendCode ?? FriendSyncService.extractFriendCode(from: e.sourceUrl) {
+                    return (e.id, c)
+                }
+                return nil
+            }
+            if !codeEntries.isEmpty {
+                do {
+                    let batch = try await FriendSyncService.shared.fetchBatchFromWorker(
+                        codes: codeEntries.map { $0.1 }
+                    )
+                    for (fid, code) in codeEntries {
+                        guard let idx = self.state.friends.firstIndex(where: { $0.id == fid }) else { continue }
+                        if let prof = batch[code] {
+                            self.state.friends[idx].cachedProfile = prof
+                            self.state.friends[idx].lastFetchedAt = Date().timeIntervalSince1970
+                            self.state.friends[idx].lastError = nil
+                            self.recordSeenFromFriendProfile(prof)
+                            if self.state.friends[idx].isVisiting {
+                                anyVisitingChanged = true
+                            }
+                        }
+                    }
+                } catch {
+                    for (fid, _) in codeEntries {
+                        if let idx = self.state.friends.firstIndex(where: { $0.id == fid }) {
+                            self.state.friends[idx].lastError = error.localizedDescription
+                        }
+                    }
+                }
+            }
+            // 2. Fetch legacy Gist friends individually
+            let codeIds = Set(codeEntries.map { $0.0 })
+            for entry in snapshot where !codeIds.contains(entry.id) {
                 do {
                     let prof = try await FriendSyncService.shared.fetchProfile(
                         sourceUrl: entry.sourceUrl,
-                        gistId: entry.gistId
+                        gistId: entry.gistId,
+                        friendCode: nil
                     )
                     if let idx = self.state.friends.firstIndex(where: { $0.id == entry.id }) {
                         self.state.friends[idx].cachedProfile = prof

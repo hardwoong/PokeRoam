@@ -44,7 +44,7 @@ Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the
 - **Gimmighoul Coin Economy & Shop:** Earn coins from coding (`+0.35 / 1M tokens`), time (`+0.5/hr`), hatches (`+15` / `+60` shiny), evolutions (`+25`), and **Lv.100 mastery bonuses**. Unlock **93 Mega / Primal forms** (branch-selectable X/Y/Z with iridescent aura), **31 Gigantamax forms** (crimson aura + 3 orbiting clouds), **Everstone** (reusable), **Rare Candy**, **Rare Egg Booster**, **Shiny Charm**, or evolve Gimmighoul `#0999` with **999 coins**!
 - **English & Korean UI (Auto-Detect + Live Switch):** Automatically matches your OS language (English on non-Korean systems, Korean on Korean systems) and lets you switch between `Auto / 한국어 / English` anytime in Config — including all 984 Pokémon names, Mega/Gigantamax forms, and 26 evolution items.
 - **Cross-Platform Friends & Cloud Save (`macOS ↔ Windows`):**
-  - Share your party via a **GitHub Secret Gist** (`pokeroam_profile.json`), invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**.
+  - Share your auto-generated **6-char Friend Code** (zero GitHub token or signup required), invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**.
   - Sync your full save across devices via a **separate private Gist** (`pokeroam_save.json`) while keeping each PC's local token baseline and display settings intact.
 
 ---

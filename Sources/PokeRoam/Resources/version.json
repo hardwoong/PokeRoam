@@ -1,4 +1,4 @@
 {
-  "version": "1.7.0",
-  "notes": "AI 코딩 툴 6종 통합 토큰 추적 지원 (Claude Code · Antigravity · Codex CLI · Gemini CLI · OpenCode · Cursor)"
+  "version": "1.8.0",
+  "notes": "토큰 없이 6자리 친구 코드로 바로 연결되는 친구 파티 동기화 (Cloudflare Workers + D1)"
 }

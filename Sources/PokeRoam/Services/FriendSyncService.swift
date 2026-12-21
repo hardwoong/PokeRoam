@@ -48,6 +48,8 @@ struct FriendProfile: Codable, Equatable {
 
 struct FriendShareConfig: Codable, Equatable {
     var nickname: String = "트레이너"
+    var friendCode: String = FriendSyncService.generateFriendCode()
+    var deviceSecret: String = FriendSyncService.generateDeviceSecret()
     var gistId: String? = nil
     var shareUrl: String? = nil
     var autoPublish: Bool = true
@@ -61,6 +63,10 @@ struct FriendShareConfig: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         nickname = try c.decodeIfPresent(String.self, forKey: .nickname) ?? "트레이너"
+        let rawCode = try c.decodeIfPresent(String.self, forKey: .friendCode) ?? ""
+        friendCode = rawCode.count == 6 ? rawCode : FriendSyncService.generateFriendCode()
+        let rawSecret = try c.decodeIfPresent(String.self, forKey: .deviceSecret) ?? ""
+        deviceSecret = rawSecret.count >= 16 ? rawSecret : FriendSyncService.generateDeviceSecret()
         gistId = try c.decodeIfPresent(String.self, forKey: .gistId)
         shareUrl = try c.decodeIfPresent(String.self, forKey: .shareUrl)
         autoPublish = try c.decodeIfPresent(Bool.self, forKey: .autoPublish) ?? true
@@ -75,10 +81,43 @@ struct FriendEntry: Codable, Identifiable, Equatable {
     let id: UUID
     var sourceUrl: String
     var gistId: String?
+    var friendCode: String? = nil
     var isVisiting: Bool = false
     var cachedProfile: FriendProfile? = nil
     var lastFetchedAt: Double? = nil
     var lastError: String? = nil
+
+    init(
+        id: UUID,
+        sourceUrl: String,
+        gistId: String?,
+        friendCode: String? = nil,
+        isVisiting: Bool = false,
+        cachedProfile: FriendProfile? = nil,
+        lastFetchedAt: Double? = nil,
+        lastError: String? = nil
+    ) {
+        self.id = id
+        self.sourceUrl = sourceUrl
+        self.gistId = gistId
+        self.friendCode = friendCode
+        self.isVisiting = isVisiting
+        self.cachedProfile = cachedProfile
+        self.lastFetchedAt = lastFetchedAt
+        self.lastError = lastError
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        sourceUrl = try c.decode(String.self, forKey: .sourceUrl)
+        gistId = try c.decodeIfPresent(String.self, forKey: .gistId)
+        friendCode = try c.decodeIfPresent(String.self, forKey: .friendCode)
+        isVisiting = try c.decodeIfPresent(Bool.self, forKey: .isVisiting) ?? false
+        cachedProfile = try c.decodeIfPresent(FriendProfile.self, forKey: .cachedProfile)
+        lastFetchedAt = try c.decodeIfPresent(Double.self, forKey: .lastFetchedAt)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+    }
 }
 
 enum FriendSyncError: LocalizedError {
@@ -92,7 +131,7 @@ enum FriendSyncError: LocalizedError {
         case .missingToken:
             return L("GitHub 토큰(gist 권한)을 먼저 입력해 주세요.", "Please enter a GitHub token (gist scope) first.")
         case .invalidSource:
-            return L("올바른 Gist URL, Gist ID 또는 JSON 주소를 입력해 주세요.", "Please enter a valid Gist URL, Gist ID, or JSON URL.")
+            return L("올바른 6자리 친구 코드 또는 Gist 주소를 입력해 주세요.", "Please enter a valid 6-char Friend Code or Gist URL.")
         case .networkFailed(let msg):
             return L("네트워크 오류: \(msg)", "Network error: \(msg)")
         case .invalidProfile:
@@ -110,9 +149,19 @@ struct AppVersionInfo: Codable, Equatable {
 final class FriendSyncService {
     static let shared = FriendSyncService()
 
+    static let workerBaseURL = "https://pokeroam-sync.swpark0430.workers.dev"
     static let profileFileName = "pokeroam_profile.json"
     static let cloudSaveFileName = "pokeroam_save.json"
     static let remoteVersionURL = "https://raw.githubusercontent.com/hardwoong/PokeRoam/main/Sources/PokeRoam/Resources/version.json"
+
+    static func generateFriendCode() -> String {
+        let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        return String((0..<6).map { _ in chars.randomElement()! })
+    }
+
+    static func generateDeviceSecret() -> String {
+        UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
     private let tokenURL: URL
     private let session: URLSession
 
@@ -175,19 +224,99 @@ final class FriendSyncService {
         return nil
     }
 
-    static func normalizedSource(_ input: String) -> (sourceUrl: String, gistId: String?)? {
+    static func extractFriendCode(from input: String) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        // Direct 6-char code (optionally with "PK-" prefix or hyphen, e.g. "K7M-4P9")
+        if !trimmed.contains("://") && !trimmed.contains("/") {
+            var upper = trimmed.uppercased()
+            if upper.hasPrefix("PK-") { upper = String(upper.dropFirst(3)) }
+            let cleaned = upper.replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "")
+            let valid = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+            if cleaned.count == 6, cleaned.unicodeScalars.allSatisfy({ valid.contains($0) }) {
+                return cleaned
+            }
+        }
+        // Worker URL: https://pokeroam-sync.../api/profile/XXXXXX
+        if let url = URL(string: trimmed),
+           let host = url.host?.lowercased(),
+           host.contains("pokeroam-sync") {
+            let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            if let last = parts.last {
+                return extractFriendCode(from: last)
+            }
+        }
+        return nil
+    }
+
+    static func normalizedSource(_ input: String) -> (sourceUrl: String, gistId: String?, friendCode: String?)? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let code = extractFriendCode(from: trimmed) {
+            return ("\(workerBaseURL)/api/profile/\(code)", nil, code)
+        }
         if let gid = extractGistId(from: trimmed) {
-            return ("https://gist.github.com/\(gid)", gid)
+            return ("https://gist.github.com/\(gid)", gid, nil)
         }
         if let url = URL(string: trimmed),
            let scheme = url.scheme?.lowercased(),
            (scheme == "https" || scheme == "http"),
            url.host != nil {
-            return (trimmed, nil)
+            return (trimmed, nil, nil)
         }
         return nil
+    }
+
+    // MARK: - Cloudflare Worker Sync (Zero-Setup 6-Char Friend Code)
+
+    func publishToWorker(
+        _ profile: FriendProfile,
+        code: String,
+        secret: String
+    ) async throws -> String {
+        guard let url = URL(string: "\(Self.workerBaseURL)/api/profile/\(code)") else {
+            throw FriendSyncError.invalidSource
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("PokeRoam-macOS/1.8", forHTTPHeaderField: "User-Agent")
+        req.httpBody = try JSONEncoder().encode(profile)
+
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw FriendSyncError.networkFailed(L("응답 없음", "No response"))
+        }
+        if http.statusCode == 403 {
+            // Ultra-rare 6-char code collision: mint a fresh code and retry once
+            let freshCode = Self.generateFriendCode()
+            return try await publishToWorker(profile, code: freshCode, secret: secret)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw FriendSyncError.networkFailed("HTTP \(http.statusCode)")
+        }
+        return code
+    }
+
+    func fetchBatchFromWorker(codes: [String]) async throws -> [String: FriendProfile] {
+        let clean = Array(Set(codes.map { $0.uppercased() })).prefix(20)
+        guard !clean.isEmpty else { return [:] }
+        let query = clean.joined(separator: ",")
+        guard let url = URL(string: "\(Self.workerBaseURL)/api/profiles?codes=\(query)") else {
+            return [:]
+        }
+        var req = URLRequest(url: url)
+        req.setValue("PokeRoam-macOS/1.8", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw FriendSyncError.networkFailed("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        struct BatchResp: Decodable {
+            let profiles: [String: FriendProfile]
+        }
+        let decoded = try JSONDecoder().decode(BatchResp.self, from: data)
+        return decoded.profiles
     }
 
     // MARK: - Publish My Profile (Secret Gist)
@@ -254,7 +383,25 @@ final class FriendSyncService {
 
     // MARK: - Fetch Friend Profile (No Token Required)
 
-    func fetchProfile(sourceUrl: String, gistId: String?) async throws -> FriendProfile {
+    func fetchProfile(sourceUrl: String, gistId: String?, friendCode: String? = nil) async throws -> FriendProfile {
+        if let code = friendCode ?? Self.extractFriendCode(from: sourceUrl) {
+            guard let url = URL(string: "\(Self.workerBaseURL)/api/profile/\(code)") else {
+                throw FriendSyncError.invalidSource
+            }
+            var req = URLRequest(url: url)
+            req.setValue("PokeRoam-macOS/1.8", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                throw FriendSyncError.networkFailed(L("응답 없음", "No response"))
+            }
+            if http.statusCode == 404 {
+                throw FriendSyncError.networkFailed(L("친구 코드를 찾을 수 없습니다 (\(code))", "Friend code not found (\(code))"))
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw FriendSyncError.networkFailed("HTTP \(http.statusCode)")
+            }
+            return try JSONDecoder().decode(FriendProfile.self, from: data)
+        }
         if let gid = gistId ?? Self.extractGistId(from: sourceUrl) {
             guard let apiURL = URL(string: "https://api.github.com/gists/\(gid)") else {
                 throw FriendSyncError.invalidSource

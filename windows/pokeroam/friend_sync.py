@@ -3,20 +3,33 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from .l10n import L
 
+WORKER_BASE_URL = "https://pokeroam-sync.swpark0430.workers.dev"
 PROFILE_FILE_NAME = "pokeroam_profile.json"
 CLOUD_SAVE_FILE_NAME = "pokeroam_save.json"
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/hardwoong/PokeRoam/main/Sources/PokeRoam/Resources/version.json"
 _HEX_RE = re.compile(r"^[0-9a-fA-F]{20,40}$")
+_CODE_RE = re.compile(r"^[A-Z0-9]{6}$")
+
+
+def generate_friend_code() -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(random.choice(alphabet) for _ in range(6))
+
+
+def generate_device_secret() -> str:
+    return uuid.uuid4().hex
 
 
 @dataclass(frozen=True)
@@ -155,6 +168,8 @@ class FriendProfile:
 @dataclass
 class FriendShareConfig:
     nickname: str = "트레이너"
+    friend_code: str = field(default_factory=generate_friend_code)
+    device_secret: str = field(default_factory=generate_device_secret)
     gist_id: Optional[str] = None
     share_url: Optional[str] = None
     auto_publish: bool = True
@@ -166,6 +181,8 @@ class FriendShareConfig:
     def to_dict(self) -> dict:
         d = {
             "nickname": self.nickname,
+            "friendCode": self.friend_code,
+            "deviceSecret": self.device_secret,
             "autoPublish": self.auto_publish,
             "shareTokens": self.share_tokens,
         }
@@ -183,8 +200,14 @@ class FriendShareConfig:
 
     @classmethod
     def from_dict(cls, d: dict) -> "FriendShareConfig":
+        raw_code = str(d.get("friendCode") or "").strip().upper()
+        code = raw_code if _CODE_RE.match(raw_code) else generate_friend_code()
+        raw_sec = str(d.get("deviceSecret") or "").strip()
+        secret = raw_sec if len(raw_sec) >= 16 else generate_device_secret()
         return cls(
             nickname=str(d.get("nickname", "트레이너")),
+            friend_code=code,
+            device_secret=secret,
             gist_id=d.get("gistId"),
             share_url=d.get("shareUrl"),
             auto_publish=bool(d.get("autoPublish", True)),
@@ -200,6 +223,7 @@ class FriendEntry:
     id: str
     source_url: str
     gist_id: Optional[str] = None
+    friend_code: Optional[str] = None
     is_visiting: bool = False
     cached_profile: Optional[FriendProfile] = None
     last_fetched_at: Optional[float] = None
@@ -213,6 +237,8 @@ class FriendEntry:
         }
         if self.gist_id is not None:
             d["gistId"] = self.gist_id
+        if self.friend_code is not None:
+            d["friendCode"] = self.friend_code
         if self.cached_profile is not None:
             d["cachedProfile"] = self.cached_profile.to_dict()
         if self.last_fetched_at is not None:
@@ -228,6 +254,7 @@ class FriendEntry:
             id=str(d["id"]),
             source_url=str(d.get("sourceUrl", "")),
             gist_id=d.get("gistId"),
+            friend_code=d.get("friendCode"),
             is_visiting=bool(d.get("isVisiting", False)),
             cached_profile=FriendProfile.from_dict(cp) if isinstance(cp, dict) else None,
             last_fetched_at=float(d["lastFetchedAt"]) if d.get("lastFetchedAt") is not None else None,
@@ -260,17 +287,43 @@ def extract_gist_id(raw_input: str) -> Optional[str]:
     return None
 
 
-def normalized_source(raw_input: str) -> Optional[Tuple[str, Optional[str]]]:
+def extract_friend_code(raw_input: str) -> Optional[str]:
     s = raw_input.strip()
     if not s:
         return None
+    if "://" not in s and "/" not in s:
+        upper = s.upper()
+        if upper.startswith("PK-"):
+            upper = upper[3:]
+        cleaned = upper.replace("-", "").replace(" ", "")
+        if _CODE_RE.match(cleaned):
+            return cleaned
+    try:
+        parsed = urlparse(s)
+        host = (parsed.hostname or "").lower()
+        if "pokeroam-sync" in host:
+            parts = [p for p in parsed.path.split("/") if p]
+            if parts:
+                return extract_friend_code(parts[-1])
+    except Exception:
+        pass
+    return None
+
+
+def normalized_source(raw_input: str) -> Optional[Tuple[str, Optional[str], Optional[str]]]:
+    s = raw_input.strip()
+    if not s:
+        return None
+    code = extract_friend_code(s)
+    if code:
+        return f"{WORKER_BASE_URL}/api/profile/{code}", None, code
     gid = extract_gist_id(s)
     if gid:
-        return f"https://gist.github.com/{gid}", gid
+        return f"https://gist.github.com/{gid}", gid, None
     try:
         parsed = urlparse(s)
         if parsed.scheme in ("http", "https") and parsed.hostname:
-            return s, None
+            return s, None, None
     except Exception:
         pass
     return None
@@ -355,7 +408,75 @@ class FriendSyncService:
         share_url = obj.get("html_url") or f"https://gist.github.com/{gid}"
         return str(gid), str(share_url)
 
-    def fetch_profile(self, source_url: str, gist_id: Optional[str]) -> FriendProfile:
+    def publish_to_worker(
+        self,
+        profile: FriendProfile,
+        code: str,
+        secret: str,
+    ) -> str:
+        url = f"{WORKER_BASE_URL}/api/profile/{code}"
+        body = json.dumps(profile.to_dict(), ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            method="PUT",
+            headers={
+                "Authorization": f"Bearer {secret}",
+                "Content-Type": "application/json",
+                "User-Agent": "PokeRoam-Win/1.8",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                resp.read()
+            return code
+        except urllib.error.HTTPError as e:
+            if e.code == 403:
+                fresh = generate_friend_code()
+                return self.publish_to_worker(profile, fresh, secret)
+            raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e
+        except Exception as e:
+            raise RuntimeError(L(f"네트워크 오류: {e}", f"Network error: {e}")) from e
+
+    def fetch_batch_from_worker(self, codes: List[str]) -> Dict[str, FriendProfile]:
+        clean = list(dict.fromkeys(c.upper() for c in codes if c))[:20]
+        if not clean:
+            return {}
+        url = f"{WORKER_BASE_URL}/api/profiles?codes={','.join(clean)}"
+        req = urllib.request.Request(url, headers={"User-Agent": "PokeRoam-Win/1.8"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                obj = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e
+        except Exception as e:
+            raise RuntimeError(L(f"네트워크 오류: {e}", f"Network error: {e}")) from e
+        raw_map = obj.get("profiles") if isinstance(obj, dict) else {}
+        out: Dict[str, FriendProfile] = {}
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                if isinstance(v, dict):
+                    out[str(k).upper()] = FriendProfile.from_dict(v)
+        return out
+
+    def fetch_profile(
+        self, source_url: str, gist_id: Optional[str], friend_code: Optional[str] = None
+    ) -> FriendProfile:
+        code = friend_code or extract_friend_code(source_url)
+        if code:
+            req = urllib.request.Request(
+                f"{WORKER_BASE_URL}/api/profile/{code}",
+                headers={"User-Agent": "PokeRoam-Win/1.8"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return FriendProfile.from_dict(json.loads(resp.read().decode("utf-8")))
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    raise RuntimeError(L(f"친구 코드를 찾을 수 없습니다 ({code})", f"Friend code not found ({code})")) from e
+                raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e
+            except Exception as e:
+                raise RuntimeError(L(f"네트워크 오류: {e}", f"Network error: {e}")) from e
         gid = gist_id or extract_gist_id(source_url)
         if gid:
             headers = {

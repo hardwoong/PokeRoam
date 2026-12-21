@@ -184,6 +184,7 @@ def run_gui() -> int:
 
     # Refresh friends & check app updates on launch & every 10 minutes
     store.refresh_all_friends()
+    store.publish_my_profile(force=False)
     store.check_for_app_update()
     friend_timer = QTimer()
     friend_timer.setInterval(600_000)
