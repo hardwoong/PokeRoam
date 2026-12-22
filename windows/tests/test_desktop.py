@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import QBuffer, Qt, QPoint
     from PySide6.QtTest import QTest
-    from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+    from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPixmap
     from PySide6.QtWidgets import QApplication, QFrame, QLabel, QWidget
 except ModuleNotFoundError as exc:
     if exc.name != "PySide6" or os.environ.get("REQUIRE_QT"):
@@ -275,10 +275,15 @@ class SpecialFormTest(unittest.TestCase):
             QTest.mouseClick(window._guide_btn, Qt.MouseButton.LeftButton)
             self.assertIs(window._pages.currentWidget(), guide)
             window.show()
+            # Offscreen Windows has no fonts and draws every letter as an equal square, so widths mean nothing there.
+            # The CI step with native widgets checks them with real fonts.
+            letters = QFontMetrics(guide.title.font())
+            has_fonts = letters.horizontalAdvance("i") < letters.horizontalAdvance("W")
             for section in sections():
                 guide.unfold(section["id"])
                 self.app.processEvents()
-                self.assertLessEqual(guide.scroll.widget().minimumSizeHint().width(), guide.scroll.viewport().width(), section["id"])
+                if has_fonts:
+                    self.assertLessEqual(guide.scroll.widget().minimumSizeHint().width(), guide.scroll.viewport().width(), section["id"])
             guide.unfold(sections()[-1]["id"])
             self.assertIsNone(guide.section)
             QTest.mouseClick(guide.back_btn, Qt.MouseButton.LeftButton)
