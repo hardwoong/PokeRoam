@@ -15,7 +15,10 @@ let package = Package(
             path: "Sources/PokeRoam",
             resources: [
                 .copy("Resources/pokemon_catalog.json"),
+                .copy("Resources/pokedex_text.json"),
                 .copy("Resources/gimmighoul_coin.png"),
+                .copy("Resources/pond.png"),
+                .copy("Resources/guide"),
                 .copy("Resources/version.json")
             ],
             linkerSettings: [

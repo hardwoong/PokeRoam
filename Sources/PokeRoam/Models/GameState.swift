@@ -289,6 +289,7 @@ struct AppSettings: Codable, Equatable {
     var alwaysOnTop: Bool = false
     var language: AppLanguage = .system
     var manualHatchAndEvo: Bool = true
+    var miniGames: MiniGameSettings = MiniGameSettings()
 
     init() {}
 
@@ -305,6 +306,7 @@ struct AppSettings: Codable, Equatable {
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         manualHatchAndEvo = try c.decodeIfPresent(Bool.self, forKey: .manualHatchAndEvo) ?? true
+        miniGames = try c.decodeIfPresent(MiniGameSettings.self, forKey: .miniGames) ?? MiniGameSettings()
     }
 }
 
@@ -374,12 +376,12 @@ struct PersistedState: Codable {
     // Cross-platform Friends & Guest Visiting (Cloudflare Workers + legacy Gist)
     var friendShare: FriendShareConfig = FriendShareConfig()
     var friends: [FriendEntry] = []
-    // v1.9.0 Living Desktop: daily egg diminishing returns, adventure diary & box expeditions
-    var eggTokenDayKey: String = ""
-    var eggTokensAppliedToday: Int64 = 0
+    // v1.9.0 Living Desktop: adventure diary & box expeditions
     var diary: [DiaryEntry] = []
     var activeExpedition: ActiveExpedition? = nil
     var pendingEggs: [PendingEgg] = []
+    /// Desktop events & mini-games: local success statistics and the daily bracket counter
+    var miniGameStats: MiniGameStats = MiniGameStats()
 
     init() {}
 
@@ -404,11 +406,10 @@ struct PersistedState: Codable {
         nextEggRareBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggRareBoost) ?? false
         friendShare = try c.decodeIfPresent(FriendShareConfig.self, forKey: .friendShare) ?? FriendShareConfig()
         friends = try c.decodeIfPresent([FriendEntry].self, forKey: .friends) ?? []
-        eggTokenDayKey = try c.decodeIfPresent(String.self, forKey: .eggTokenDayKey) ?? ""
-        eggTokensAppliedToday = try c.decodeIfPresent(Int64.self, forKey: .eggTokensAppliedToday) ?? 0
         diary = try c.decodeIfPresent([DiaryEntry].self, forKey: .diary) ?? []
         activeExpedition = try c.decodeIfPresent(ActiveExpedition.self, forKey: .activeExpedition)
         pendingEggs = try c.decodeIfPresent([PendingEgg].self, forKey: .pendingEggs) ?? []
+        miniGameStats = try c.decodeIfPresent(MiniGameStats.self, forKey: .miniGameStats) ?? MiniGameStats()
     }
 }
 
@@ -419,12 +420,8 @@ struct VisitingGuest: Identifiable, Equatable {
     let pet: FriendRoamingPet
 }
 
-/// Heavy long-term pacing tuned so:
-/// - Pure wall-clock time alone: 1,200 EP/hour = 28,800 EP/day -> ~3.47 days per egg (100,000 EP)
-/// - Heavy AI coding (~100M tokens/day): +45,000 EP/day + 28,800 time = 73,800 EP/day -> ~1.35 days per egg!
-/// - Moderate AI coding (~50M tokens/day): +22,500 EP/day + 28,800 time = 51,300 EP/day -> ~1.95 days per egg!
 enum ProgressionConfig {
-    static let eggTargetEP: Double = 100_000.0
+    static let eggTargetEP: Double = 120_000.0
     static let epPerHour: Double = 1_200.0
     static let epPerMillionTokens: Double = 450.0
     static let coinsPerHour: Double = 0.5
@@ -580,7 +577,7 @@ final class GameStore: ObservableObject {
 
         guard ep > 0 else { return }
 
-        addProgressEP(timeEP: ep, eggTokenEP: 0, partyTokenEP: 0)
+        addProgressEP(ep)
     }
 
     /// Called when the user pets a roaming Pokémon with the mouse (+2 friendship, 60s cooldown handled by overlay).
@@ -626,7 +623,7 @@ final class GameStore: ObservableObject {
 
         let sameDay = (state.tokenBaseline.dayKey == result.dayKey)
         func calcDelta(_ cur: Int64, _ prev: Int64) -> Int64 {
-            sameDay ? max(0, cur - prev) : min(max(0, cur), 150_000_000)
+            sameDay ? max(0, cur - prev) : max(0, cur)
         }
 
         let totalDelta =
@@ -651,28 +648,11 @@ final class GameStore: ObservableObject {
         }
         state.totalTokensTracked += totalDelta
 
-        // Egg hatching uses daily piecewise diminishing returns (100% / 70% / 30% / 10%);
-        // party leveling & Gimmighoul Coins keep full 100% token efficiency!
-        if state.eggTokenDayKey != result.dayKey {
-            state.eggTokenDayKey = result.dayKey
-            state.eggTokensAppliedToday = 0
-        }
-        let effectiveEggTokens = EggTokenDiminishing.effectiveEggTokens(
-            prevAppliedToday: state.eggTokensAppliedToday,
-            delta: totalDelta
-        )
-        state.eggTokensAppliedToday += totalDelta
-
-        let eggTokenEP = (effectiveEggTokens / 1_000_000.0) * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
-        let partyTokenEP = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
+        let tokenEP = Double(totalDelta) / 1_000_000 * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
         let tokenCoins = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.coinsPerMillionTokens
         earnCoins(tokenCoins)
-        addProgressEP(timeEP: 0, eggTokenEP: eggTokenEP, partyTokenEP: partyTokenEP)
+        addProgressEP(tokenEP, fromTokens: true)
         onTokensGained?(totalDelta)
-    }
-
-    var currentEggTokenEfficiencyPercent: Int {
-        EggTokenDiminishing.currentRatePercent(appliedToday: state.eggTokensAppliedToday)
     }
 
     private func earnCoins(_ amount: Double) {
@@ -686,27 +666,32 @@ final class GameStore: ObservableObject {
         }
     }
 
-    private func addProgressEP(timeEP: Double, eggTokenEP: Double, partyTokenEP: Double) {
-        let eggTotalEP = timeEP + eggTokenEP
-        let partyTotalEP = timeEP + partyTokenEP
-        guard eggTotalEP > 0 || partyTotalEP > 0 else { return }
-
-        // 1. Advance active egg
-        state.egg.currentEP += eggTotalEP
-        state.egg.timeContributedEP += timeEP
-        state.egg.tokenContributedEP += eggTokenEP
-
-        // Hatch (or queue zero-loss pending egg) if reached target
-        if state.egg.currentEP >= state.egg.targetEP {
-            let overflow = min(state.egg.currentEP - state.egg.targetEP, state.egg.targetEP * 0.25)
-            if state.settings.manualHatchAndEvo {
-                queuePendingEgg(overflowEP: overflow)
+    private func addProgressEP(_ amount: Double, fromTokens: Bool = false) {
+        guard amount.isFinite, amount > 0 else { return }
+        var remaining = amount
+        // Split at hatch boundaries so a new party member only shares subsequent EP.
+        while remaining > 0 {
+            let needed = max(0, state.egg.targetEP - state.egg.currentEP)
+            let chunk = min(remaining, needed)
+            state.egg.currentEP += chunk
+            if fromTokens {
+                state.egg.tokenContributedEP += chunk
             } else {
-                hatchEgg(overflowEP: overflow)
+                state.egg.timeContributedEP += chunk
+            }
+            advanceParty(by: chunk)
+            remaining -= chunk
+            if chunk < needed { break }
+            if state.settings.manualHatchAndEvo {
+                queuePendingEgg()
+            } else {
+                hatchEgg()
             }
         }
+        scheduleSave()
+    }
 
-        // 2. Grow roaming non-mastered Pokémon (and any pending eggs waiting for open roaming slots so zero level is lost!)
+    private func advanceParty(by partyTotalEP: Double) {
         let activeIndices = state.owned.indices.filter { idx in
             state.owned[idx].isRoaming && !state.owned[idx].isMastered
         }
@@ -733,10 +718,9 @@ final class GameStore: ObservableObject {
             checkLv100MasteryReward(at: idx)
         }
 
-        scheduleSave()
     }
 
-    private func queuePendingEgg(overflowEP: Double) {
+    private func queuePendingEgg() {
         let pending = PendingEgg(
             shinyBoosted: state.nextEggShinyBoost,
             rareBoosted: state.nextEggRareBoost,
@@ -746,9 +730,7 @@ final class GameStore: ObservableObject {
         state.nextEggRareBoost = false
         state.pendingEggs.append(pending)
 
-        var nextEgg = EggState.fresh()
-        nextEgg.currentEP = overflowEP
-        state.egg = nextEgg
+        state.egg = .fresh()
 
         pushEvent(L(
             "🥚 알 부화 준비 완료! 팝오버에서 직접 부화시켜 보세요! (대기 \(state.pendingEggs.count)개)",
@@ -825,7 +807,7 @@ final class GameStore: ObservableObject {
         return pet
     }
 
-    private func hatchEgg(overflowEP: Double) {
+    private func hatchEgg() {
         let shinyOdds = currentShinyOddsDenominator
         let rareBoost = state.nextEggRareBoost
         state.nextEggShinyBoost = false
@@ -858,9 +840,7 @@ final class GameStore: ObservableObject {
         let bonus = baseBonus + dupBonus
         earnCoins(Double(bonus))
 
-        var nextEgg = EggState.fresh()
-        nextEgg.currentEP = overflowEP
-        state.egg = nextEgg
+        state.egg = .fresh()
 
         let shinyTag = roll.isShiny ? L(" ✨이로치", " ✨Shiny") : ""
         let rarityTag: String
@@ -1021,6 +1001,45 @@ final class GameStore: ObservableObject {
         pushEvent(L("🪙 \(def.nameKo) 구매! (-\(def.price))", "🪙 Bought \(def.nameEn)! (-\(def.price))"))
         saveNow()
         return true
+    }
+
+    @discardableResult
+    func sellEvoItem(_ itemId: String) -> Int? {
+        guard let def = PokemonCatalog.evoItemById[itemId],
+              state.inventory.count(of: itemId) > 0 else {
+            return nil
+        }
+        let refund = max(1, def.price / 2)
+        state.inventory.evoItems[itemId] = max(0, state.inventory.count(of: itemId) - 1)
+        earnCoins(Double(refund))
+        pushEvent(L("🪙 \(def.nameKo) 판매! (+\(refund))", "🪙 Sold \(def.nameEn)! (+\(refund))"))
+        saveNow()
+        return refund
+    }
+
+    @discardableResult
+    func sellShopItem(_ item: ShopItem) -> Int? {
+        let refund = max(1, item.price / 2)
+        switch item {
+        case .megaStone:
+            guard state.inventory.megaStones > 0 else { return nil }
+            state.inventory.megaStones -= 1
+        case .maxSoup:
+            guard state.inventory.maxSoups > 0 else { return nil }
+            state.inventory.maxSoups -= 1
+        case .rareCandy:
+            guard state.inventory.rareCandies > 0 else { return nil }
+            state.inventory.rareCandies -= 1
+        case .everstone:
+            guard state.inventory.everstones > 0 else { return nil }
+            state.inventory.everstones -= 1
+        case .shinyCharm, .rareEggCharm:
+            return nil
+        }
+        earnCoins(Double(refund))
+        pushEvent(L("🪙 \(item.nameKo) 판매! (+\(refund))", "🪙 Sold \(item.nameEn)! (+\(refund))"))
+        saveNow()
+        return refund
     }
 
     @discardableResult
@@ -1352,6 +1371,13 @@ final class GameStore: ObservableObject {
         state.owned.filter { !$0.isRoaming && !isOnExpedition($0.id) }
     }
 
+    /// How many of these Pokémon share a type with the destination.
+    func expeditionTypeMatches(_ dest: ExpeditionDestination, petIds: [UUID]) -> Int {
+        state.owned.filter { pet in
+            petIds.contains(pet.id) && (PokemonCatalog.shared.species(id: pet.speciesId).map(dest.matches) ?? false)
+        }.count
+    }
+
     @discardableResult
     func startExpedition(destinationId: String, pokemonIds: [UUID]) -> Bool {
         guard state.activeExpedition == nil,
@@ -1406,41 +1432,30 @@ final class GameStore: ObservableObject {
             state.owned.first(where: { $0.id == pid })
         }
         let partyCount = max(participants.count, 1)
-        let countMult: Double = partyCount >= 3 ? 1.75 : (partyCount == 2 ? 1.35 : 1.0)
-        var rarityMult = 1.0
-        var avgLevelSum = 0.0
-        for p in participants {
-            avgLevelSum += Double(p.level)
-            if let sp = PokemonCatalog.shared.species(id: p.speciesId) {
-                switch sp.rarity {
-                case .rare: rarityMult += 0.08
-                case .epic: rarityMult += 0.16
-                case .legendary: rarityMult += 0.25
-                case .common: break
-                }
-            }
-        }
-        let avgLevelBonus = 1.0 + (avgLevelSum / Double(partyCount)) * 0.002
-        let totalMult = countMult * rarityMult * avgLevelBonus
+        let typeMatches = expeditionTypeMatches(dest, petIds: exp.pokemonIds)
+        let totalMult = ExpeditionDestination.coinMultiplier(
+            rarities: participants.map { PokemonCatalog.shared.species(id: $0.speciesId)?.rarity ?? .common },
+            averageLevel: Double(participants.reduce(0) { $0 + $1.level }) / Double(partyCount),
+            typeMatches: typeMatches
+        )
 
         let baseCoins = Double(Int.random(in: dest.minCoins...dest.maxCoins))
         let coinsEarned = max(10, Int((baseCoins * totalMult).rounded()))
         earnCoins(Double(coinsEarned))
 
-        let eggBonus = (dest.eggEPBonus * min(countMult, 1.5)).rounded()
+        let eggBonus = (dest.eggEPBonus * (partyCount >= 3 ? 1.5 : (partyCount == 2 ? 1.35 : 1))).rounded()
         if eggBonus > 0 {
-            addProgressEP(timeEP: eggBonus, eggTokenEP: 0, partyTokenEP: 0)
+            addProgressEP(eggBonus)
         }
 
-        let itemChance = min(0.95, dest.itemDropChance * countMult)
+        let itemChance = dest.itemDropChance + ExpeditionDestination.typeItemBonus * Double(typeMatches)
         var evoItemEarned: String? = nil
         if Double.random(in: 0..<1) < itemChance, let picked = dest.possibleEvoItems.randomElement() {
             state.inventory.evoItems[picked, default: 0] += 1
             evoItemEarned = picked
         }
 
-        let candyChance = min(0.85, dest.rareCandyChance * countMult)
-        let rareCandyEarned = Double.random(in: 0..<1) < candyChance
+        let rareCandyEarned = Double.random(in: 0..<1) < dest.rareCandyChance
         if rareCandyEarned {
             state.inventory.rareCandies += 1
         }
@@ -1490,11 +1505,84 @@ final class GameStore: ObservableObject {
             eggEPBonus: eggBonus,
             rareCandyEarned: rareCandyEarned,
             evoItemIdEarned: evoItemEarned,
-            participantNames: namesDisplay
+            participantNames: namesDisplay,
+            typeMatches: typeMatches
         )
         lastExpeditionReward = result
         saveNow()
         return result
+    }
+
+    // MARK: - Mini-games & Desktop Events (rewards go through RewardManager)
+
+    private static let miniGameDayFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd"
+        return df
+    }()
+
+    private var activeGameCoinsToday: Double {
+        let today = Self.miniGameDayFormatter.string(from: Date())
+        return state.miniGameStats.activeDayKey == today ? state.miniGameStats.activeCoinsToday : 0
+    }
+
+    /// Current payout rate of active mini-games (100 / 50 / 10) shown in the Home tab.
+    var activeGameRatePercent: Int {
+        MiniGameConfig.activeRatePercent(earnedToday: activeGameCoinsToday)
+    }
+
+    func recordMiniGameShown(_ key: String) {
+        state.miniGameStats.records[key, default: MiniGameRecord()].shown += 1
+        scheduleSave()
+    }
+
+    /// Pays a finished round and saves right away, so a crash can neither lose nor repeat the reward.
+    /// Only `RewardManager` should call this (it guards against double payouts).
+    func grantMiniGameReward(
+        key: String,
+        coins: Int,
+        isActiveGame: Bool,
+        reactionSeconds: Double?,
+        score: Int
+    ) -> Int {
+        var stats = state.miniGameStats
+        var paid = max(0, coins)
+        if isActiveGame && paid > 0 {
+            let before = activeGameCoinsToday
+            stats.activeDayKey = Self.miniGameDayFormatter.string(from: Date())
+            stats.activeCoinsToday = before + Double(paid)
+            paid = MiniGameConfig.activePayout(earnedToday: before, amount: paid)
+        }
+        var record = stats.records[key] ?? MiniGameRecord()
+        record.success += 1
+        record.coins += paid
+        record.best = max(record.best, score)
+        if let reactionSeconds {
+            record.reactionMsTotal += reactionSeconds * 1_000
+        }
+        stats.records[key] = record
+        state.miniGameStats = stats
+        earnCoins(Double(paid))
+        saveNow()
+        return paid
+    }
+
+    /// Rare fishing catch: a Rare Candy or an evolution stone goes into the existing inventory.
+    func grantFishingItem() -> String {
+        let name: String
+        if Double.random(in: 0..<1) >= MiniGameConfig.fishingRareCandyShare,
+           let slug = MiniGameConfig.fishingRareItems.randomElement(),
+           let def = PokemonCatalog.evoItemById[slug] {
+            state.inventory.evoItems[slug, default: 0] += 1
+            name = def.displayName
+        } else {
+            state.inventory.rareCandies += 1
+            name = ShopItem.rareCandy.displayName
+        }
+        saveNow()
+        return name
     }
 
     func scheduleSave() {
@@ -1568,7 +1656,15 @@ final class GameStore: ObservableObject {
         saveNow()
     }
 
+    #if DEBUG
+    /// Set by scripts/run_dev.sh: a test save must never reach the friend server.
+    static let isIsolatedDevRun = ProcessInfo.processInfo.environment["POKEROAM_DEV"] != nil
+    #endif
+
     func publishMyProfile(force: Bool = true) {
+        #if DEBUG
+        if Self.isIsolatedDevRun { return }
+        #endif
         let profile = buildMyFriendProfile()
         // Lightweight change signature (ignores updatedAt) so auto-sync skips unchanged writes
         var sigProfile = profile
@@ -1732,6 +1828,9 @@ final class GameStore: ObservableObject {
     }
 
     func refreshAllFriends() {
+        #if DEBUG
+        if Self.isIsolatedDevRun { return }
+        #endif
         guard !state.friends.isEmpty, !isRefreshingFriends else { return }
         isRefreshingFriends = true
         let snapshot = state.friends

@@ -4,6 +4,7 @@ import SwiftUI
 enum MainTab: String, CaseIterable {
     case home
     case box
+    case games
     case shop
     case friends
     case dex
@@ -13,12 +14,18 @@ enum MainTab: String, CaseIterable {
         switch self {
         case .home: return L("홈", "Home")
         case .box: return L("보유", "Party")
+        case .games: return L("게임", "Games")
         case .shop: return L("상점", "Shop")
         case .friends: return L("친구", "Friends")
         case .dex: return L("도감", "Dex")
         case .settings: return L("설정", "Config")
         }
     }
+}
+
+extension MainTab {
+    /// Tabs in the segmented bar. Settings open from the gear button in the header.
+    static let bar: [MainTab] = allCases.filter { $0 != .settings }
 }
 
 enum ShopSubTab: String, CaseIterable {
@@ -35,7 +42,38 @@ enum ShopSubTab: String, CaseIterable {
 
 @MainActor
 final class PopoverUIState: ObservableObject {
-    @Published var selectedTab: MainTab = .home
+    @Published var selectedTab: MainTab = .home {
+        didSet {
+            if oldValue != .settings { tabBeforeSettings = oldValue }
+            detailStack = []
+            showsGuide = false
+        }
+    }
+    @Published var showsGuide = false
+    /// Unfolded section of the guide.
+    @Published var guideSection: String? = nil
+    /// Open detail pages, the last one on top. Evolutions push another page.
+    @Published private(set) var detailStack: [PokemonDetail] = []
+    @Published var detailShowsShiny = false
+
+    func openDetail(_ detail: PokemonDetail) {
+        guard detailStack.last != detail else { return }
+        detailShowsShiny = false
+        detailStack.append(detail)
+    }
+
+    func closeDetail() {
+        detailShowsShiny = false
+        _ = detailStack.popLast()
+    }
+
+    private(set) var tabBeforeSettings: MainTab = .home
+
+    /// The gear button opens the settings and goes back to the previous tab when pressed again.
+    func toggleSettings() {
+        selectedTab = selectedTab == .settings ? tabBeforeSettings : .settings
+    }
+
     @Published var shopSubTab: ShopSubTab = .general
     @Published var dexSearch: String = ""
     @Published var selectedGen: Int = 0
@@ -48,6 +86,7 @@ final class PopoverUIState: ObservableObject {
     @Published var selectedExpeditionPetIds: [UUID] = []
     @Published var showAllDiary: Bool = false
     @Published var confirmReleasePetId: UUID? = nil
+    @Published var selectedGamePetId: UUID? = nil
 }
 
 @MainActor
@@ -57,6 +96,7 @@ final class ThumbnailCache: ObservableObject {
     @Published var animatedThumbs: [String: AnimatedThumbnail] = [:]
     @Published var itemImages: [ItemSpriteKind: NSImage] = [:]
     @Published var evoItemImages: [String: NSImage] = [:]
+    private var portraits: [String: AnimatedThumbnail] = [:]
     private var loadingKeys: Set<String> = []
     private var loadingAnimatedKeys: Set<String> = []
     private var loadingItems: Set<ItemSpriteKind> = []
@@ -68,6 +108,15 @@ final class ThumbnailCache: ObservableObject {
 
     func animatedThumb(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) -> AnimatedThumbnail? {
         animatedThumbs[key(for: species, isShiny: isShiny, specialForm: specialForm)]
+    }
+
+    /// Border-free version for the large picture on a detail page.
+    func portrait(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm?) -> AnimatedThumbnail? {
+        let k = key(for: species, isShiny: isShiny, specialForm: specialForm)
+        if let done = portraits[k] { return done }
+        guard let trimmed = animatedThumbs[k]?.trimmed() else { return nil }
+        portraits[k] = trimmed
+        return trimmed
     }
 
     func loadAnimatedIfNeeded(species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm? = nil) {
@@ -137,7 +186,7 @@ final class ThumbnailCache: ObservableObject {
     }
 
     private func key(for species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm?) -> String {
-        let ftag = (specialForm?.hasCustomSprite == true) ? (specialForm?.formId ?? "base") : "base"
+        let ftag = (specialForm?.hasOwnArt == true) ? (specialForm?.formId ?? "base") : "base"
         return "\(species.id)-\(ftag)-\(isShiny)"
     }
 }
@@ -334,9 +383,40 @@ struct MenuBarPopoverView: View {
             headerBar
             Divider()
 
-            Picker("", selection: $uiState.selectedTab) {
-                ForEach(MainTab.allCases, id: \.self) { tab in
-                    Text(tab.label).tag(tab)
+            ZStack {
+                // Kept alive under a detail page so going back returns to the same scroll position
+                tabArea
+                    .opacity(isTabVisible ? 1 : 0)
+                    .allowsHitTesting(isTabVisible)
+                    .accessibilityHidden(!isTabVisible)
+                if uiState.showsGuide {
+                    GuideView(uiState: uiState)
+                } else if let detail = uiState.detailStack.last {
+                    PokemonDetailView(store: store, uiState: uiState, detail: detail)
+                }
+            }
+        }
+        .frame(width: 390, height: 560)
+        .overlay {
+            if let ceremony = store.activeCeremony {
+                CeremonyOverlayView(payload: ceremony, startedAt: store.ceremonyStartedAt) {
+                    store.activeCeremony = nil
+                }
+            }
+        }
+    }
+
+    private var isTabVisible: Bool { uiState.detailStack.isEmpty && !uiState.showsGuide }
+
+    private var tabArea: some View {
+        VStack(spacing: 0) {
+            // Nothing is highlighted while the settings are open
+            Picker("", selection: Binding<MainTab?>(
+                get: { uiState.selectedTab == .settings ? nil : uiState.selectedTab },
+                set: { if let tab = $0 { uiState.selectedTab = tab } }
+            )) {
+                ForEach(MainTab.bar, id: \.self) { tab in
+                    Text(tab.label).tag(MainTab?.some(tab))
                 }
             }
             .pickerStyle(.segmented)
@@ -349,6 +429,8 @@ struct MenuBarPopoverView: View {
                     homeTab
                 case .box:
                     boxTab
+                case .games:
+                    MiniGamesTab(store: store, uiState: uiState)
                 case .shop:
                     shopTab
                 case .friends:
@@ -361,14 +443,6 @@ struct MenuBarPopoverView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 390, height: 560)
-        .overlay {
-            if let ceremony = store.activeCeremony {
-                CeremonyOverlayView(payload: ceremony, startedAt: store.ceremonyStartedAt) {
-                    store.activeCeremony = nil
-                }
-            }
-        }
     }
 
     // MARK: - Header
@@ -379,6 +453,18 @@ struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     Text("PokeRoam")
                         .font(.headline)
+                    Button {
+                        uiState.showsGuide.toggle()
+                    } label: {
+                        Image(systemName: "book.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(uiState.showsGuide ? Color.accentColor : Color.secondary)
+                            .frame(width: 20, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("가이드 보기", "Open the guide"))
+                    .accessibilityLabel(L("가이드", "Guide"))
                     if let upd = store.availableUpdate {
                         Button {
                             if let url = URL(string: "https://github.com/hardwoong/PokeRoam") {
@@ -423,14 +509,6 @@ struct MenuBarPopoverView: View {
             .help(L("모으령의 코인 (토큰 1M당 +0.35코인)", "Gimmighoul Coins (+0.35 per 1M tokens)"))
 
             Button {
-                TokenTracker.shared.scanNow()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.borderless)
-            .help(L("토큰 로그 지금 새로고침", "Refresh token logs now"))
-
-            Button {
                 store.toggleBossKey()
             } label: {
                 HStack(spacing: 4) {
@@ -446,6 +524,25 @@ struct MenuBarPopoverView: View {
             }
             .buttonStyle(.plain)
             .help(L("화면 공유용 전체 숨기기/보이기 (⌘⌥⇧P)", "Hide/show all desktop Pokémon (⌘⌥⇧P)"))
+
+            Button {
+                TokenTracker.shared.scanNow()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .help(L("토큰 로그 지금 새로고침", "Refresh token logs now"))
+
+            Button {
+                uiState.toggleSettings()
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .foregroundStyle(uiState.selectedTab == .settings ? Color.accentColor : Color.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help(L("설정 (다시 누르면 돌아가기)", "Settings (press again to go back)"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -502,26 +599,12 @@ struct MenuBarPopoverView: View {
         let pct = Int((egg.progress * 100.0).rounded(.down))
         let totalContrib = max(egg.timeContributedEP + egg.tokenContributedEP, 1)
         let tokenSharePct = Int(((egg.tokenContributedEP / totalContrib) * 100.0).rounded())
-        let effPct = store.currentEggTokenEfficiencyPercent
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 ItemSpriteView(kind: .pokemonEgg, size: 17)
                 Text(L("부화 중인 알", "Incubating Egg"))
                     .font(.subheadline.weight(.semibold))
-                if effPct < 100 {
-                    Text(L("효율 \(effPct)%", "Rate \(effPct)%"))
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.orange.opacity(0.18))
-                        .foregroundStyle(.orange)
-                        .clipShape(Capsule())
-                        .help(L(
-                            "오늘 누적 토큰 구간에 따라 알 부화 효율이 완만히 조절됩니다 (~5천만 100% / ~1억 70% / ~3억 30% / 3억+ 10%). 레벨업과 코인은 항상 100% 유지됩니다.",
-                            "Daily egg hatching token efficiency scales smoothly (~50M 100% / ~100M 70% / ~300M 30% / 300M+ 10%). Leveling & coins always stay 100%."
-                        ))
-                }
                 Spacer()
                 Text("\(pct)%")
                     .font(.subheadline.monospacedDigit().weight(.bold))
@@ -850,9 +933,12 @@ struct MenuBarPopoverView: View {
                 HStack(spacing: 8) {
                     EvoItemSpriteView(slug: "nugget", size: 20)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("\(reward.destination.nameKo) 보상 획득!", "\(reward.destination.nameEn) Rewards!"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
+                        HStack(spacing: 5) {
+                            Text(L("\(reward.destination.nameKo) 보상 획득!", "\(reward.destination.nameEn) Rewards!"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.green)
+                            typeBonusLabel(reward.typeMatches)
+                        }
                         let evoTxt = reward.evoItemIdEarned.flatMap { PokemonCatalog.evoItemById[$0]?.displayName }
                         let parts = [
                             "+\(reward.coinsEarned) \(L("코인", "Coins"))",
@@ -891,6 +977,7 @@ struct MenuBarPopoverView: View {
                             EvoItemSpriteView(slug: dest.spriteSlug, size: 18)
                             Text(dest.displayName)
                                 .font(.caption.weight(.semibold))
+                            typeBonusLabel(store.expeditionTypeMatches(dest, petIds: exp.pokemonIds))
                             Spacer()
                             Text(done ? L("완료!", "Ready!") : remText)
                                 .font(.caption.monospacedDigit().weight(.semibold))
@@ -948,51 +1035,29 @@ struct MenuBarPopoverView: View {
                 }
             } else {
                 // Destination selector with crisp PokéAPI pixel item icons
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(ExpeditionDestination.all) { dest in
-                            let selected = uiState.selectedExpeditionDestId == dest.id
-                            Button {
-                                uiState.selectedExpeditionDestId = dest.id
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 4) {
-                                        EvoItemSpriteView(slug: dest.spriteSlug, size: 16)
-                                        Text(dest.displayName)
-                                            .font(.caption2.weight(.semibold))
-                                            .lineLimit(1)
-                                    }
-                                    HStack(spacing: 3) {
-                                        Text("\(dest.durationLabel) ·")
-                                            .font(.system(size: 9.5))
-                                            .foregroundStyle(.secondary)
-                                        ItemSpriteView(kind: .gimmighoulCoin, size: 10)
-                                        Text("\(dest.minCoins)~")
-                                            .font(.system(size: 9.5))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.10))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                            .buttonStyle(.plain)
-                        }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
+                    ForEach(ExpeditionDestination.all) { dest in
+                        expeditionDestinationButton(dest)
                     }
                 }
 
-                if let dest = ExpeditionDestination.byId[uiState.selectedExpeditionDestId] {
-                    Text(dest.displayDesc)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                let pickedDest = ExpeditionDestination.byId[uiState.selectedExpeditionDestId]
+                if let dest = pickedDest {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(dest.displayDesc)
+                        Text(L("타입이 맞으면 1마리당 코인 +10%, 진화 도구 확률 +5%p", "Each type match: +10% coins, +5%p Evo Item chance"))
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 }
 
-                let eligible = store.expeditionEligiblePokemon
+                let suits: (OwnedPokemon) -> Bool = { pet in
+                    guard let dest = pickedDest, let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { return false }
+                    return dest.matches(sp)
+                }
+                let resting = store.expeditionEligiblePokemon
+                // Pokémon that suit the destination come first
+                let eligible = resting.filter(suits) + resting.filter { !suits($0) }
                 if eligible.isEmpty {
                     Text(L("탐험 보낼 쉬는 포켓몬이 없어요. 아래에서 포켓몬을 [쉬기]로 전환하면 탐험을 보낼 수 있어요.", "No rested Pokémon available. Rest a Pokémon below to send it on an expedition."))
                         .font(.caption2)
@@ -1014,6 +1079,11 @@ struct MenuBarPopoverView: View {
                                             PokemonThumbnailView(species: sp, isShiny: pet.isShiny, specialForm: pet.activeSpecialForm, size: 22)
                                             Text("\(pet.displayName) Lv.\(pet.level)")
                                                 .font(.caption2.weight(picked ? .semibold : .regular))
+                                            if suits(pet) {
+                                                Text(L("타입 +10%", "Type +10%"))
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(.green)
+                                            }
                                         }
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)
@@ -1036,6 +1106,9 @@ struct MenuBarPopoverView: View {
                         Text(L("선택됨 \(validSelected.count)/3 (인원↑ 보상 보너스)", "Selected \(validSelected.count)/3 (more = bigger bonus)"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                        if let dest = pickedDest {
+                            typeBonusLabel(store.expeditionTypeMatches(dest, petIds: validSelected))
+                        }
                         Spacer()
                         Button {
                             if store.startExpedition(destinationId: uiState.selectedExpeditionDestId, pokemonIds: validSelected) {
@@ -1062,6 +1135,53 @@ struct MenuBarPopoverView: View {
         .padding(10)
         .background(Color.secondary.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private func typeBonusLabel(_ matches: Int) -> some View {
+        if matches > 0 {
+            Text(L("타입 보너스 코인 +\(matches * 10)%", "Type bonus +\(matches * 10)% coins"))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.green)
+        }
+    }
+
+    private func expeditionDestinationButton(_ dest: ExpeditionDestination) -> some View {
+        let selected = uiState.selectedExpeditionDestId == dest.id
+        return Button {
+            uiState.selectedExpeditionDestId = dest.id
+        } label: {
+            VStack(spacing: 2) {
+                EvoItemSpriteView(slug: dest.spriteSlug, size: 22)
+                Text(dest.displayName)
+                    .font(.caption2.weight(.semibold))
+                HStack(spacing: 2) {
+                    Text(dest.durationLabel)
+                    ItemSpriteView(kind: .gimmighoulCoin, size: 10)
+                    Text("\(dest.minCoins)~")
+                }
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                // One Text, so long English names shrink together instead of being cut
+                dest.types.enumerated().reduce(Text("")) { line, item in
+                    line + Text((item.offset == 0 ? "" : " ") + item.element.label)
+                        .foregroundStyle(colorFromHex(item.element.colorHex))
+                }
+                .font(.system(size: 9.5, weight: .semibold))
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity)
+            .background(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
     }
 
     private func petRow(pet: OwnedPokemon, species: PokemonSpecies, compact: Bool) -> some View {
@@ -1092,10 +1212,22 @@ struct MenuBarPopoverView: View {
                         if let form = activeForm {
                             ItemSpriteView(kind: form.kind == .mega ? .megaStone : .maxSoup, size: 13)
                         }
-                        Text(pet.displayName)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        Button {
+                            uiState.openDetail(PokemonDetail(speciesId: pet.speciesId, petId: pet.id))
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text(pet.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("상세 보기", "View details"))
                         if isLead {
                             HStack(spacing: 2) {
                                 Image(systemName: "crown.fill")
@@ -1537,10 +1669,14 @@ struct MenuBarPopoverView: View {
             switch item {
             case .megaStone: return store.state.inventory.megaStones
             case .maxSoup: return store.state.inventory.maxSoups
+            case .rareCandy: return store.state.inventory.rareCandies
+            case .everstone: return store.state.inventory.everstones
             case .shinyCharm: return store.state.inventory.shinyCharms
             default: return 0
             }
         }()
+        let canSell = (item == .megaStone || item == .maxSoup || item == .rareCandy || item == .everstone) && ownedSpecialCount > 0
+        let sellRefund = max(1, item.price / 2)
 
         return HStack(spacing: 10) {
             ItemSpriteView(kind: itemSpriteKind(for: item), size: 24)
@@ -1578,24 +1714,42 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
-            Button {
-                store.buyItem(item)
-            } label: {
-                HStack(spacing: 3) {
-                    if !alreadyActive {
-                        ItemSpriteView(kind: .gimmighoulCoin, size: 13)
+            VStack(alignment: .trailing, spacing: 4) {
+                Button {
+                    store.buyItem(item)
+                } label: {
+                    HStack(spacing: 3) {
+                        if !alreadyActive {
+                            ItemSpriteView(kind: .gimmighoulCoin, size: 13)
+                        }
+                        Text(shinyMaxed ? "MAX ★" : (alreadyActive ? L("적용중", "Active") : "\(item.price)"))
                     }
-                    Text(alreadyActive ? L("적용중", "Active") : "\(item.price)")
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                    .foregroundStyle(canAfford ? .orange : .secondary)
+                    .clipShape(Capsule())
                 }
-                .font(.caption.monospacedDigit().weight(.bold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
-                .foregroundStyle(canAfford ? .orange : .secondary)
-                .clipShape(Capsule())
+                .buttonStyle(.plain)
+                .disabled(!canAfford)
+
+                if canSell {
+                    Button {
+                        _ = store.sellShopItem(item)
+                    } label: {
+                        Text(L("판매 +\(sellRefund)", "Sell +\(sellRefund)"))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Color.secondary.opacity(0.16))
+                            .foregroundStyle(.secondary)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("보유 중인 \(item.nameKo) 1개를 \(sellRefund)코인에 되팔기", "Sell 1 \(item.nameEn) for \(sellRefund) coins"))
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!canAfford)
         }
         .padding(highlight ? 9 : 10)
         .background(highlight ? Color.primary.opacity(0.05) : Color.secondary.opacity(0.08))
@@ -1743,22 +1897,41 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
-            Button {
-                store.buyEvoItem(item.id)
-            } label: {
-                HStack(spacing: 3) {
-                    ItemSpriteView(kind: .gimmighoulCoin, size: 13)
-                    Text("\(item.price)")
+            VStack(alignment: .trailing, spacing: 4) {
+                Button {
+                    store.buyEvoItem(item.id)
+                } label: {
+                    HStack(spacing: 3) {
+                        ItemSpriteView(kind: .gimmighoulCoin, size: 13)
+                        Text("\(item.price)")
+                    }
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                    .foregroundStyle(canAfford ? .orange : .secondary)
+                    .clipShape(Capsule())
                 }
-                .font(.caption.monospacedDigit().weight(.bold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
-                .foregroundStyle(canAfford ? .orange : .secondary)
-                .clipShape(Capsule())
+                .buttonStyle(.plain)
+                .disabled(!canAfford)
+
+                if ownedCount > 0 {
+                    let refund = max(1, item.price / 2)
+                    Button {
+                        _ = store.sellEvoItem(item.id)
+                    } label: {
+                        Text(L("판매 +\(refund)", "Sell +\(refund)"))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Color.secondary.opacity(0.16))
+                            .foregroundStyle(.secondary)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("보유 중인 \(item.nameKo) 1개를 \(refund)코인에 되팔기", "Sell 1 \(item.nameEn) for \(refund) coins"))
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!canAfford)
         }
         .padding(9)
         .background(highlight ? Color.primary.opacity(0.05) : Color.secondary.opacity(0.08))
@@ -1796,7 +1969,7 @@ struct MenuBarPopoverView: View {
                 // 1. My Friend Code Card (Zero-Setup Cloudflare Sync)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(L("🤝 내 친구 코드 (macOS ↔ Windows)", "🤝 My Friend Code (macOS ↔ Windows)"))
+                        Text(L("🤝 내 친구 코드", "🤝 My Friend Code"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Button(uiState.showShareSetup ? L("접기", "Hide") : L("설정", "Setup")) {
@@ -2210,38 +2383,44 @@ struct MenuBarPopoverView: View {
                         let cardBg: Color = discovered
                             ? Color.accentColor.opacity(0.08)
                             : Color.secondary.opacity(0.06)
-                        VStack(spacing: 4) {
-                            ZStack(alignment: .topTrailing) {
-                                PokemonThumbnailView(
-                                    species: sp,
-                                    isShiny: shinyFound,
-                                    size: 46,
-                                    dimmed: !(discovered || seenOnly)
-                                )
-                                .opacity(seenOnly ? 0.62 : 1.0)
-                                HStack(spacing: 2) {
-                                    if shinyFound {
-                                        Text("✨")
-                                            .font(.system(size: 9))
-                                    }
-                                    if discovered || seenOnly {
-                                        PokeballBadgeView(caught: discovered, size: 11)
+                        Button {
+                            uiState.openDetail(PokemonDetail(speciesId: sp.id))
+                        } label: {
+                            VStack(spacing: 4) {
+                                ZStack(alignment: .topTrailing) {
+                                    PokemonThumbnailView(
+                                        species: sp,
+                                        isShiny: shinyFound,
+                                        size: 46,
+                                        dimmed: !(discovered || seenOnly)
+                                    )
+                                    .opacity(seenOnly ? 0.62 : 1.0)
+                                    HStack(spacing: 2) {
+                                        if shinyFound {
+                                            Text("✨")
+                                                .font(.system(size: 9))
+                                        }
+                                        if discovered || seenOnly {
+                                            PokeballBadgeView(caught: discovered, size: 11)
+                                        }
                                     }
                                 }
+                                Text("#\(sp.dex)")
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Text(nameText)
+                                    .font(.caption2.weight(.medium))
+                                    .lineLimit(1)
+                                    .foregroundStyle(nameColor)
                             }
-                            Text("#\(sp.dex)")
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                            Text(nameText)
-                                .font(.caption2.weight(.medium))
-                                .lineLimit(1)
-                                .foregroundStyle(nameColor)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 4)
+                            .background(cardBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 4)
-                        .background(cardBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .buttonStyle(.plain)
                         .help(seenOnly ? L("친구 파티에서 본 포켓몬 (미포획)", "Seen in a friend's party (not caught)") : "")
                     }
                 }
@@ -2378,6 +2557,11 @@ struct MenuBarPopoverView: View {
                 .background(Color.secondary.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
+                MiniGameSettingsCard(store: store)
+                #if DEBUG
+                MiniGameDebugCard(store: store)
+                #endif
+
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L("성장 페이스", "Growth Pacing"))
                         .font(.subheadline.weight(.semibold))
@@ -2394,8 +2578,8 @@ struct MenuBarPopoverView: View {
                     .font(.caption)
 
                     Text(L(
-                        "기본 1.0x 기준: 순수 시간만으로 약 3.5일에 1알, Claude/agy 토큰 하루 5천만~1억 소모 시 약 1.3~2일에 1알 부화합니다.",
-                        "At 1.0x: ~3.5 days per Egg on time alone, or ~1.3–2 days at 50M–100M tokens/day."
+                        "기본 1배에서 시간당 1,200 EP, 토큰 100만 개당 450 EP를 얻어요. 선택한 배율은 부화와 레벨업에 모두 적용돼요.",
+                        "At 1x, earn 1,200 EP per hour and 450 EP per million tokens. Pace applies to both hatching and leveling."
                     ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)

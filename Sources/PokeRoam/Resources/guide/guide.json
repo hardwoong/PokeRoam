@@ -1,0 +1,461 @@
+[
+ {
+  "id": "new",
+  "icon": "star-piece",
+  "titleKo": "2.0에서 달라진 것",
+  "titleEn": "What's new in 2.0",
+  "summaryKo": "새 기능 한눈에 보기",
+  "summaryEn": "All the new things at a glance",
+  "items": [
+   {
+    "ko": "돌발 이벤트",
+    "en": "Desktop events",
+    "valueKo": "방문객, 메타몽, 잠만보, 로켓단이 바탕화면에 불쑥 나타나요.",
+    "valueEn": "A visitor, a Ditto, a Snorlax, or Team Rocket may show up on your desktop."
+   },
+   {
+    "ko": "미니게임과 낚시",
+    "en": "Mini-games and fishing",
+    "valueKo": "나무열매 받기, 달리기 경주, 연못 낚시로 코인을 벌어요.",
+    "valueEn": "Earn coins with Berry Catch, Race, and a fishing pond."
+   },
+   {
+    "ko": "탐험지 8곳",
+    "en": "Eight expeditions",
+    "valueKo": "타입이 맞는 포켓몬을 보내면 보상이 커져요.",
+    "valueEn": "Send Pokémon of the right type for bigger rewards."
+   },
+   {
+    "ko": "상세페이지",
+    "en": "Pokémon pages",
+    "valueKo": "도감 칸이나 포켓몬 이름을 누르면 열려요.",
+    "valueEn": "Click a Pokédex cell or a Pokémon's name."
+   },
+   {
+    "ko": "메가진화와 거다이맥스",
+    "en": "Mega and Gigantamax",
+    "valueKo": "124가지 모두 전용 도트로 나와요.",
+    "valueEn": "All 124 forms have their own pixel art."
+   },
+   {
+    "ko": "레벨업 속도",
+    "en": "Leveling pace",
+    "valueKo": "하루에 쓴 양과 관계없이 토큰 100만 개마다 450 EP를 얻어요. 부화도 같아요.",
+    "valueEn": "Every million tokens gives 450 EP, no matter how much you use in a day. Hatching works the same way."
+   }
+  ]
+ },
+ {
+  "id": "basics",
+  "icon": "poke-ball",
+  "titleKo": "기본 조작",
+  "titleEn": "The basics",
+  "summaryKo": "옮기기, 쓰다듬기, 숨기기",
+  "summaryEn": "Moving, petting, and hiding",
+  "items": [
+   {
+    "ko": "옮기기",
+    "en": "Move",
+    "valueKo": "바탕화면의 포켓몬을 누른 채 끌어요.",
+    "valueEn": "Press and drag a Pokémon on your desktop."
+   },
+   {
+    "ko": "쓰다듬기",
+    "en": "Pet",
+    "valueKo": "커서를 가까이 대면 하트가 뜨고 친밀도가 올라요.",
+    "valueEn": "Move the cursor close. A heart appears and friendship goes up."
+   },
+   {
+    "ko": "대표 정하기",
+    "en": "Choose your Lead",
+    "valueKo": "홈이나 보유 탭에서 포켓몬 그림을 누르면 👑 대표가 돼요. 친구 바탕화면에 놀러 가는 포켓몬이에요.",
+    "valueEn": "Click a Pokémon's picture on the Home or Party tab to make it your 👑 Lead. It is the one that visits friends."
+   },
+   {
+    "ko": "한 번에 숨기기",
+    "en": "Hide everything",
+    "valueKo": "⌘ + ⌥ + ⇧ + P (보스 키). 한 번 더 누르면 돌아와요.",
+    "valueEn": "⌘ + ⌥ + ⇧ + P (Boss Key). Press it again to bring them back.",
+    "os": "mac"
+   },
+   {
+    "ko": "한 번에 숨기기",
+    "en": "Hide everything",
+    "valueKo": "Ctrl + Alt + Shift + P (보스 키). 한 번 더 누르면 돌아와요.",
+    "valueEn": "Ctrl + Alt + Shift + P (Boss Key). Press it again to bring them back.",
+    "os": "windows"
+   },
+   {
+    "ko": "설정",
+    "en": "Settings",
+    "valueKo": "오른쪽 위 톱니바퀴를 눌러요.",
+    "valueEn": "Click the gear in the top right.",
+    "os": "mac"
+   },
+   {
+    "ko": "설정",
+    "en": "Settings",
+    "valueKo": "맨 오른쪽 설정 탭이에요.",
+    "valueEn": "Open the Config tab on the far right.",
+    "os": "windows"
+   }
+  ]
+ },
+ {
+  "id": "growth",
+  "icon": "lucky-egg",
+  "titleKo": "알과 성장",
+  "titleEn": "Eggs and growth",
+  "summaryKo": "부화, 레벨업, 진화",
+  "summaryEn": "Hatching, leveling, and evolving",
+  "items": [
+   {
+    "ko": "알은 컴퓨터를 켜 둔 시간과 AI 코딩 도구의 토큰 사용량으로 자라요. 토큰을 쓰지 않아도 **약 4.2일**이면 부화해요.",
+    "en": "Eggs grow with the time your computer is on and the tokens your AI coding tools use. Without any tokens, an Egg hatches in **about 4.2 days**."
+   },
+   {
+    "ko": "바탕화면에 나와 있는 포켓몬도 같은 방식으로 레벨이 올라요. 여러 마리면 경험치를 나눠 가져요.",
+    "en": "Pokémon out on your desktop level up the same way. If several are out, they share the experience."
+   },
+   {
+    "ko": "이미 도감에 있는 포켓몬이 또 나오면 코인을 더 받고, 이로치 확률도 **2배**예요.",
+    "en": "Hatching a species you already have gives extra coins and **doubles** its Shiny chance."
+   },
+   {
+    "ko": "진화할 때가 되면 **진화!** 버튼이 떠요. 누르기 전에도 경험치는 계속 쌓여요.",
+    "en": "When a Pokémon is ready, an **Evolve!** button appears. Experience keeps adding up until you press it."
+   }
+  ]
+ },
+ {
+  "id": "expedition",
+  "icon": "town-map",
+  "titleKo": "탐험 보내기",
+  "titleEn": "Expeditions",
+  "summaryKo": "탐험지 8곳과 유리한 타입",
+  "summaryEn": "Eight destinations and favored types",
+  "items": [
+   {
+    "ko": "**1.** 보유 탭에서 보낼 포켓몬을 **쉬기**로 바꿔요.",
+    "en": "**1.** On the Party tab, set the Pokémon you want to send to **Rest**."
+   },
+   {
+    "ko": "**2.** 탐험지와 포켓몬을 최대 3마리 골라요. 2마리면 코인 +20%, 3마리면 +40%를 받아요.",
+    "en": "**2.** Pick a destination and up to three Pokémon. Two earn 20% more coins, and three earn 40% more."
+   },
+   {
+    "ko": "**3.** 탐험 출발을 누르고, 시간이 지나면 보상을 받아요.",
+    "en": "**3.** Press Depart, then collect the reward when the time is up."
+   },
+   {
+    "ko": "타입이 맞는 포켓몬 1마리마다 **코인 +10%, 진화 도구 확률 +5%p**를 더 받아요.",
+    "en": "Each Pokémon of a favored type adds **10% coins and 5 percentage points to the Evolution Item chance**."
+   },
+   {
+    "live": "expeditions"
+   },
+   {
+    "ko": "컴퓨터를 꺼도 탐험은 계속돼요.",
+    "en": "Expeditions keep going while your computer is off."
+   }
+  ]
+ },
+ {
+  "id": "pages",
+  "icon": "poke-radar",
+  "titleKo": "포켓몬 상세페이지",
+  "titleEn": "Pokémon pages",
+  "summaryKo": "도감 설명, 진화 조건, 함께한 기록",
+  "summaryEn": "Entries, evolutions, and your history",
+  "items": [
+   {
+    "ko": "도감 칸이나 보유 포켓몬의 **이름**을 누르면 열려요. Esc를 눌러도 돌아가요.",
+    "en": "Click a Pokédex cell or the **name** of a Pokémon you own. Esc also goes back."
+   },
+   {
+    "ko": "타입, 도감 설명, 진화 조건, 유리한 탐험지가 나와요. 진화 그림을 누르면 그 포켓몬으로 넘어가요.",
+    "en": "See its types, Pokédex entry, evolution conditions, and good expeditions. Click an evolution to jump to it."
+   },
+   {
+    "ko": "내 포켓몬은 성격, 친밀도, 함께 걸은 걸음, 태어난 날도 보여요.",
+    "en": "Your own Pokémon also show nature, bond, steps walked, and the day they hatched."
+   },
+   {
+    "ko": "아직 못 만난 포켓몬은 그림자와 타입, 희귀도만 보여요.",
+    "en": "Pokémon you have not met show only a silhouette, types, and rarity."
+   }
+  ]
+ },
+ {
+  "id": "events",
+  "icon": "poke-doll",
+  "titleKo": "돌발 이벤트",
+  "titleEn": "Desktop events",
+  "summaryKo": "놓쳐도 잃는 것은 없어요",
+  "summaryEn": "Missing one costs nothing",
+  "items": [
+   {
+    "ko": "바탕화면이 보일 때 **5~10분에 한 번**쯤 나타나요. 전체 화면이거나 자리를 비우면 쉬어요.",
+    "en": "One shows up **every 5 to 10 minutes** while your desktop is visible. They pause for full-screen apps and while you are away."
+   },
+   {
+    "ko": "나타나면 메뉴바의 알 옆에서 **❗와 ✨가 번갈아 깜빡여요**.",
+    "en": "When one appears, **❗ and ✨ blink next to the Egg** in the menu bar.",
+    "os": "mac"
+   },
+   {
+    "ko": "나타나면 작업표시줄 트레이의 몬스터볼에 **노란 별이 깜빡여요**.",
+    "en": "When one appears, **a yellow star blinks** on the Poké Ball in the system tray.",
+    "os": "windows"
+   },
+   {
+    "ko": "수상한 방문객",
+    "en": "Mysterious Visitor",
+    "valueKo": "잠깐 나타난 포켓몬이 사라지기 전에 눌러요.\n코인 3 / 희귀 8 / 이로치 15 / 전설 45",
+    "valueEn": "Click the Pokémon before it leaves.\nCoins: 3 / Rare 8 / Shiny 15 / Legendary 45",
+    "image": "event-visitor"
+   },
+   {
+    "ko": "메타몽을 찾아라",
+    "en": "Find the Ditto",
+    "valueKo": "똑같이 생긴 둘 중 가짜를 눌러요. 얼굴, 색, 움직임이 조금 달라요.\n코인 3~6",
+    "valueEn": "Click the fake one of the two. Its face, color, or movement is a bit off.\nCoins: 3 to 6",
+    "image": "event-ditto"
+   },
+   {
+    "ko": "잠만보 깨우기",
+    "en": "Wake Up Snorlax",
+    "valueKo": "5초 안에 여러 번 눌러 게이지를 채워요.\n코인 4",
+    "valueEn": "Click several times within 5 seconds to fill the gauge.\nCoins: 4",
+    "image": "event-snorlax"
+   },
+   {
+    "ko": "로켓단 습격",
+    "en": "Rocket Balloon",
+    "valueKo": "내려오는 집게를 눌러요. 놓쳐도 포켓몬은 돌아와요.\n코인 5",
+    "valueEn": "Click the claw. Your Pokémon comes back even if you miss.\nCoins: 5",
+    "image": "event-balloon"
+   },
+   {
+    "ko": "설정에서 이벤트별로 끄거나 빈도와 난이도를 바꿀 수 있어요.",
+    "en": "Turn off each event, or change how often and how hard they are, in the settings."
+   }
+  ]
+ },
+ {
+  "id": "games",
+  "icon": "old-rod",
+  "titleKo": "미니게임과 낚시",
+  "titleEn": "Mini-games and fishing",
+  "summaryKo": "나무열매 받기, 달리기 경주, 낚시",
+  "summaryEn": "Berry Catch, Race, and Fishing",
+  "items": [
+   {
+    "ko": "**게임 탭**에서 시작해요. 바탕화면에 나와 있는 포켓몬만 출전할 수 있어요.",
+    "en": "Start from the **Games tab**. Only Pokémon out on your desktop can play.",
+    "os": "mac"
+   },
+   {
+    "ko": "**홈 탭의 미니게임 카드**에서 시작해요. 바탕화면에 나와 있는 포켓몬만 출전할 수 있어요.",
+    "en": "Start from the **mini-game card on the Home tab**. Only Pokémon out on your desktop can play.",
+    "os": "windows"
+   },
+   {
+    "image": "game-berry"
+   },
+   {
+    "ko": "나무열매 받기 (최대 12코인)",
+    "en": "Berry Catch (up to 12 coins)",
+    "valueKo": "포켓몬을 좌우로 끌어 13초 동안 열매를 받아요. 황금 열매는 5배, 썩은 열매는 콤보가 끊겨요.",
+    "valueEn": "Drag your Pokémon left and right for 13 seconds. Golden berries are worth 5x, and rotten ones break your combo."
+   },
+   {
+    "image": "game-race"
+   },
+   {
+    "ko": "달리기 경주 (10 / 6코인)",
+    "en": "Race (10 / 6 coins)",
+    "valueKo": "Space로 장애물을 넘어요. 가장 높이 뛴 순간이 장애물 위면 빨라져요. 두 번 이상 뛰고 완주해야 코인을 받고, Esc로 그만둬요.",
+    "valueEn": "Press Space to jump. Peak right over a hurdle to speed up. Finish with at least two jumps to earn coins. Esc quits."
+   },
+   {
+    "image": "game-fishing"
+   },
+   {
+    "ko": "낚시 (0~20코인)",
+    "en": "Fishing (0 to 20 coins)",
+    "valueKo": "연못을 열고 포켓몬을 끌어다 놓아요. 2~5분마다 !가 뜨면 5초 안에 눌러요. 드물게 아이템도 나와요.",
+    "valueEn": "Open the pond and drop a Pokémon on it. A ! appears every 2 to 5 minutes. Click within 5 seconds. Items are rare finds."
+   },
+   {
+    "ko": "나무열매와 경주는 합쳐서 하루 **60코인**까지 전부, 다음 60코인은 절반, 이후는 10%를 받아요. 자정에 초기화돼요.",
+    "en": "Berry Catch and Race together pay in full for the first **60 coins** a day, half for the next 60, then 10%. This resets at midnight."
+   }
+  ]
+ },
+ {
+  "id": "forms",
+  "icon": "charizardite-x",
+  "titleKo": "메가진화와 거다이맥스",
+  "titleEn": "Mega and Gigantamax",
+  "summaryKo": "전용 도트 124가지",
+  "summaryEn": "124 forms with their own art",
+  "items": [
+   {
+    "image": "forms"
+   },
+   {
+    "ko": "**1.** 진화 상점에서 메가스톤(700코인)이나 다이수프(800코인)를 사요.",
+    "en": "**1.** Buy a Mega Stone (700 coins) or Max Soup (800 coins) in the Evolution shop."
+   },
+   {
+    "ko": "**2.** 보유 탭에서 그 포켓몬 아래의 **해금** 버튼을 눌러요.",
+    "en": "**2.** On the Party tab, press the **Unlock** button under that Pokémon."
+   },
+   {
+    "ko": "한 번 열면 계속 쓸 수 있고, 일반 모습과 언제든 바꿀 수 있어요.",
+    "en": "Once unlocked, a form is yours for good. Switch back to the normal look at any time."
+   }
+  ]
+ },
+ {
+  "id": "shop",
+  "icon": "nugget",
+  "titleKo": "코인과 상점",
+  "titleEn": "Coins and the shop",
+  "summaryKo": "코인 버는 법과 추천 아이템",
+  "summaryEn": "Earning coins and useful items",
+  "items": [
+   {
+    "ko": "그냥 두기",
+    "en": "Just waiting",
+    "valueKo": "시간당 0.5코인, 100만 토큰당 0.35코인",
+    "valueEn": "0.5 coins per hour, 0.35 per 1 million tokens"
+   },
+   {
+    "ko": "부화와 진화",
+    "en": "Hatching and evolving",
+    "valueKo": "부화 15코인(이로치 60), 진화 25코인",
+    "valueEn": "Hatch 15 (Shiny 60), evolve 25"
+   },
+   {
+    "ko": "Lv.100 달성",
+    "en": "Reaching Lv.100",
+    "valueKo": "일반 80, 레어 160, 에픽 300, 전설 500",
+    "valueEn": "Common 80, Rare 160, Epic 300, Legendary 500"
+   },
+   {
+    "ko": "이상한사탕 (250)",
+    "en": "Rare Candy (250)",
+    "valueKo": "5레벨만큼 경험치, 친밀도 +15",
+    "valueEn": "5 levels of experience and +15 friendship"
+   },
+   {
+    "ko": "변함없는돌 (300)",
+    "en": "Everstone (300)",
+    "valueKo": "지니면 진화하지 않아요. 빼면 돌려받아요.",
+    "valueEn": "Stops evolution while held. You get it back when removed."
+   },
+   {
+    "ko": "레어 알 부스터 (500)",
+    "en": "Rare Egg Booster (500)",
+    "valueKo": "다음 알은 레어 이상이에요.",
+    "valueEn": "Your next Egg is Rare or better."
+   },
+   {
+    "ko": "빛나는 부적 (1,200)",
+    "en": "Shiny Charm (1,200)",
+    "valueKo": "모든 알의 이로치 확률이 영구히 올라요. 4개까지 쌓여요.",
+    "valueEn": "Permanently raises the Shiny chance of every Egg. Up to 4."
+   },
+   {
+    "ko": "박사님께 보내기",
+    "en": "Send to Professor",
+    "valueKo": "보유 포켓몬을 우클릭해요. 30~250코인을 받고, 보낸 포켓몬은 돌아오지 않아요.",
+    "valueEn": "Right-click a Pokémon on the Party tab. You get 30 to 250 coins, and it does not come back.",
+    "os": "mac"
+   },
+   {
+    "ko": "박사님께 보내기",
+    "en": "Send to Professor",
+    "valueKo": "보유 탭의 버튼을 눌러요. 30~250코인을 받고, 보낸 포켓몬은 돌아오지 않아요.",
+    "valueEn": "Press the button on the Party tab. You get 30 to 250 coins, and the Pokémon does not come back.",
+    "os": "windows"
+   }
+  ]
+ },
+ {
+  "id": "friends",
+  "icon": "friend-ball",
+  "titleKo": "친구",
+  "titleEn": "Friends",
+  "summaryKo": "친구 코드, 초대, 이름 바꾸기",
+  "summaryEn": "Friend Codes, invites, and your name",
+  "items": [
+   {
+    "ko": "친구 탭의 **6자리 코드**를 주고받으면 서로의 파티가 보여요. 가입은 필요 없고, macOS와 Windows끼리도 돼요.",
+    "en": "Trade the **6-character codes** on the Friends tab to see each other's party. No account is needed, and macOS and Windows work together."
+   },
+   {
+    "ko": "**놀러오기**를 누르면 친구의 대표 포켓몬이 내 바탕화면으로 와요. 최대 3마리까지예요.",
+    "en": "Press **Invite** to bring a friend's Lead Pokémon to your desktop. Up to three can visit."
+   },
+   {
+    "ko": "이름 바꾸기",
+    "en": "Changing your name",
+    "valueKo": "친구 탭의 설정을 눌러 닉네임을 적고, 지금 갱신을 눌러요.",
+    "valueEn": "Press Setup on the Friends tab, type your name, then press Sync Now.",
+    "os": "mac"
+   },
+   {
+    "ko": "이름 바꾸기",
+    "en": "Changing your name",
+    "valueKo": "친구 탭의 닉네임 칸에 적고, 지금 갱신을 눌러요.",
+    "valueEn": "Type it in the Name field on the Friends tab, then press Sync Now.",
+    "os": "windows"
+   }
+  ]
+ },
+ {
+  "id": "faq",
+  "icon": "dowsing-machine",
+  "titleKo": "자주 묻는 질문",
+  "titleEn": "FAQ",
+  "summaryKo": "업데이트, 저장, 개인정보",
+  "summaryEn": "Updates, saves, and privacy",
+  "items": [
+   {
+    "ko": "업데이트는 어떻게 하나요?",
+    "en": "How do I update?",
+    "valueKo": "위쪽에 ⬆️ 표시가 뜨면 GitHub Releases에서 새 zip을 받아 앱을 바꿔요. 저장 데이터는 그대로예요.",
+    "valueEn": "When ⬆️ appears at the top, download the new zip from GitHub Releases and replace the app. Your save stays.",
+    "os": "mac"
+   },
+   {
+    "ko": "업데이트는 어떻게 하나요?",
+    "en": "How do I update?",
+    "valueKo": "위쪽에 ⬆️ 표시가 뜨면 GitHub Releases에서 새 exe를 받아 바꿔요. 폴더로 쓰면 git pull을 하고 앱을 다시 켜요. 저장 데이터는 그대로예요.",
+    "valueEn": "When ⬆️ appears at the top, download the new exe from GitHub Releases and replace the old one. If you run it from a folder, run git pull and restart. Your save stays.",
+    "os": "windows"
+   },
+   {
+    "ko": "컴퓨터를 끄면 탐험이 초기화되나요?",
+    "en": "Does turning off my computer reset expeditions?",
+    "valueKo": "아니요. 꺼 둔 동안에도 시간이 흘러요.",
+    "valueEn": "No. Time keeps passing while it is off."
+   },
+   {
+    "ko": "프롬프트나 코드도 보나요?",
+    "en": "Does it read my prompts or code?",
+    "valueKo": "아니요. 토큰 사용량 숫자만 이 컴퓨터 안에서 읽어요.",
+    "valueEn": "No. It only reads token counts, on your own computer."
+   },
+   {
+    "ko": "다른 컴퓨터에서 이어서 하려면?",
+    "en": "Can I continue on another computer?",
+    "valueKo": "설정의 클라우드 세이브를 쓰면 돼요. GitHub 토큰이 필요해요.",
+    "valueEn": "Yes, with Cloud Save in the settings. It needs a GitHub token."
+   }
+  ]
+ }
+]

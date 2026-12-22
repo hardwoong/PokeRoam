@@ -16,6 +16,9 @@ TRACKER_URL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/t
 SPECIES_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species.csv"
 NAMES_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv"
 EVOLUTION_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_evolution.csv"
+TYPES_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_types.csv"
+POKEMON_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon.csv"
+FLAVOR_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_flavor_text.csv"
 ITEMS_CSV_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/items.csv"
 
 # Canonical evolution items sold in the Evolution Shop:
@@ -71,6 +74,13 @@ WALK_STEP_EVOLUTIONS = {
 
 # Gen 1-9 gender-specific evolution species (PokéAPI gender_id: 1=female, 2=male)
 GENDER_ID_MAP = {"1": "female", "2": "male"}
+
+
+# PokeAPI type_id 1..18
+TYPE_SLUGS = dict(enumerate((
+    "normal", "fighting", "flying", "poison", "ground", "rock", "bug", "ghost", "steel",
+    "fire", "water", "grass", "electric", "psychic", "ice", "dragon", "dark", "fairy",
+), start=1))
 
 
 def fetch_text(url):
@@ -209,6 +219,29 @@ def extract_special_forms(dex_id, name_ko, entry):
             "hasCustomSprite": custom_sprite,
         })
     return forms
+
+
+def add_form_pictures(catalog, pokemon_csv):
+    """Stores the PokeAPI id of the battle picture for special forms.
+
+    All Gigantamax forms use it, Mega forms only when SpriteCollab has no walking sprite. The first match wins
+    when a form has several looks (Single Strike, male Meowstic).
+    """
+    ids = {}
+    for row in csv.DictReader(io.StringIO(pokemon_csv)):
+        ids.setdefault(int(row["species_id"]), []).append((row["identifier"], int(row["id"])))
+    for species in catalog:
+        for form in species["specialForms"]:
+            if form["kind"] == "gmax":
+                ending = "-gmax"
+            elif form["hasCustomSprite"]:
+                continue
+            elif form["nameKo"].startswith("원시"):
+                ending = "-primal"
+            else:
+                version = form["nameKo"].rpartition(" ")[2]
+                ending = f"-mega-{version.lower()}" if version in ("X", "Y", "Z") else "-mega"
+            form["frontSpriteId"] = next((i for name, i in ids[species["id"]] if name.endswith(ending)), None)
 
 
 def build_evolution_edge(cid, evo_rows, items_by_id, child_stage, child_has_further, parent_lvl):
@@ -366,6 +399,35 @@ def build_evolution_edge(cid, evo_rows, items_by_id, child_stage, child_has_furt
     }
 
 
+def write_pokedex_text(species_ids, names_csv, flavor_csv, pokemon_csv, out_path):
+    """Category, size and newest Pokédex entry per species, kept apart from the catalog and read on demand."""
+    genus, text, size = defaultdict(dict), defaultdict(dict), {}
+    for row in csv.DictReader(io.StringIO(names_csv)):
+        if row["local_language_id"] in ("3", "9"):
+            genus[int(row["pokemon_species_id"])][row["local_language_id"]] = row["genus"]
+    for row in csv.DictReader(io.StringIO(flavor_csv)):
+        if row["language_id"] in ("3", "9"):
+            best = text[int(row["species_id"])]
+            version = int(row["version_id"])
+            if version >= best.get(row["language_id"], (0, ""))[0]:
+                # Game text has hard line breaks, form feeds and soft hyphens
+                clean = " ".join(row["flavor_text"].replace("\u00ad\n", "").replace("\u00ad", "").split())
+                best[row["language_id"]] = (version, clean)
+    for row in csv.DictReader(io.StringIO(pokemon_csv)):
+        size[int(row["id"])] = (int(row["height"]), int(row["weight"]))
+    out = {
+        str(sid): {
+            "genusKo": genus[sid]["3"], "genusEn": genus[sid]["9"],
+            "textKo": text[sid]["3"][1], "textEn": text[sid]["9"][1],
+            "height": size[sid][0], "weight": size[sid][1],  # decimetres, hectograms
+        }
+        for sid in species_ids
+    }
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"Wrote Pokédex text for {len(out)} Pokémon to {out_path}")
+
+
 def main():
     print("Fetching PMDCollab/SpriteCollab tracker.json...")
     tracker = json.loads(fetch_text(TRACKER_URL))
@@ -375,6 +437,13 @@ def main():
     names_csv = fetch_text(NAMES_CSV_URL)
     evo_csv = fetch_text(EVOLUTION_CSV_URL)
     items_csv = fetch_text(ITEMS_CSV_URL)
+    types_csv = fetch_text(TYPES_CSV_URL)
+
+    # Types of the default form (pokemon_id equals the species id up to 1025)
+    type_rows = sorted(csv.DictReader(io.StringIO(types_csv)), key=lambda r: (int(r["pokemon_id"]), int(r["slot"])))
+    types_by_id = defaultdict(list)
+    for row in type_rows:
+        types_by_id[int(row["pokemon_id"])].append(TYPE_SLUGS[int(row["type_id"])])
 
     items_by_id = {}
     for row in csv.DictReader(io.StringIO(items_csv)):
@@ -553,6 +622,7 @@ def main():
             "evolutions": evolutions,
             "shinyPath": meta["shinyPath"],
             "specialForms": special_forms,
+            "types": types_by_id[sid],
         })
 
     out_path = os.path.join(
@@ -560,10 +630,16 @@ def main():
         "Sources", "PokeRoam", "Resources", "pokemon_catalog.json"
     )
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    pokemon_csv = fetch_text(POKEMON_CSV_URL)
+    add_form_pictures(catalog, pokemon_csv)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
 
     print(f"Wrote {len(catalog)} Pokémon to {out_path}")
+    write_pokedex_text(
+        [s["id"] for s in catalog], names_csv, fetch_text(FLAVOR_CSV_URL), pokemon_csv,
+        os.path.join(os.path.dirname(out_path), "pokedex_text.json"),
+    )
     print(f"PokéRogue Rarity distribution: {dict(rarity_counts)}")
     print(f"Evolution kinds: {dict(kind_counts)}")
     by_id = {c["id"]: c for c in catalog}

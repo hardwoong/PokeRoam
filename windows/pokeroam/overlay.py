@@ -6,13 +6,15 @@ import math
 import random
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .catalog import GENDER_SYMBOL, PokemonCatalog, PokemonSpecialForm, PokemonSpecies
+from .desktop_games import DesktopGames
 from .friend_sync import VisitingGuest
 from .game_state import GameStore, OwnedPokemon
 from .l10n import L
@@ -20,7 +22,6 @@ from .living_desktop import (
     ARCHETYPE_PARAMS,
     deterministic_nature,
     nature_archetype,
-    nature_display_name,
 )
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 from .win_desktop import (
@@ -31,6 +32,39 @@ from .win_desktop import (
     pin_to_bottom_if_needed,
     set_click_through,
 )
+
+
+CLOUD_GRID = (
+    "...........mm....mmmm.........",
+    ".........mmwpmm.mwwppm........",
+    "........mwpppppmwpppppm.......",
+    ".......mppppprrpppprrrm.......",
+    "....mmmpppprrrppprrrrrpmmmm...",
+    "...mwpppprrrpwwpppprrpwppppm..",
+    "..mpppppppppwppppprppppppprm..",
+    "..mppprpwppppppprrpwpppprrrm..",
+    "..mrrrrpppprrprrrrpppprrrrrm..",
+    "..drrrrprrrrrrrrrrprrrrrrrmm..",
+    "...ddddddddddddddddddddddddd..",
+)
+CLOUD_PALETTE = {"d": "#5E0F2A", "m": "#96183C", "r": "#CE2652", "p": "#F26082", "w": "#FFBECC"}
+
+
+@lru_cache(maxsize=1)
+def dynamax_cloud() -> QPixmap:
+    img = QImage(len(CLOUD_GRID[0]), len(CLOUD_GRID), QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    for y, row in enumerate(CLOUD_GRID):
+        for x, ch in enumerate(row):
+            if ch in CLOUD_PALETTE:
+                img.setPixelColor(x, y, QColor(CLOUD_PALETTE[ch]))
+    return QPixmap.fromImage(img)
+
+
+@lru_cache(maxsize=48)
+def enlarged(pm: QPixmap, times: int) -> QPixmap:
+    """Whole-number enlargement. Shrinking it smoothly to the final size keeps all pixels equally wide."""
+    return pm.scaled(pm.width() * times, pm.height() * times) if times > 1 else pm
 
 
 @dataclass
@@ -81,6 +115,7 @@ class RoamingOverlayWindow(QWidget):
         self.actor_order: List[str] = []
         self.dragged_id: Optional[str] = None
         self.drag_offset: Tuple[float, float] = (0.0, 0.0)
+        self.games = DesktopGames(self)
         self._last_time = time.monotonic()
         self._last_social_check = 0.0
         self._next_social_allowed = self._last_time + 14.0
@@ -108,6 +143,8 @@ class RoamingOverlayWindow(QWidget):
         self.rebuild_geometry()
         self.sync_actors()
         self._timer.start()
+        for sid in (132, 143):
+            self.sprites.load_async(PokemonCatalog.shared().species(sid), False, lambda _: None)
 
     def _apply_window_flags(self) -> None:
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -122,6 +159,8 @@ class RoamingOverlayWindow(QWidget):
 
     def rebuild_geometry(self) -> None:
         rect = self._compute_target_rect()
+        if self.geometry() != rect:
+            self.games.reset()
         self.setGeometry(rect)
         # Clamp existing actors inside new bounds
         margin = 48.0
@@ -145,7 +184,9 @@ class RoamingOverlayWindow(QWidget):
 
     def sync_actors(self) -> None:
         settings = self.store.settings
+        self.games.settings_changed()
         if settings.is_hidden_by_boss_key:
+            self.games.reset()
             self.hide()
             return
 
@@ -329,7 +370,7 @@ class RoamingOverlayWindow(QWidget):
         if self.store.settings.is_hidden_by_boss_key or not self.actors:
             return
         now = time.monotonic()
-        picks = list(self.actors.values())
+        picks = [a for a in self.actors.values() if not self.games.frozen(a.pet_id)]
         random.shuffle(picks)
         label = f"⚡ +{delta / 1_000_000.0:.1f}M" if delta >= 1_000_000 else f"⚡ +{delta // 1000}K"
         for i, actor in enumerate(picks[:2]):
@@ -359,7 +400,7 @@ class RoamingOverlayWindow(QWidget):
         scale = self.store.settings.sprite_scale
         for pid in reversed(self.actor_order):
             actor = self.actors.get(pid)
-            if actor is None:
+            if actor is None or self.games.reserved(pid):
                 continue
             clip = actor.sprite_set.clip(actor.action) if actor.sprite_set else None
             fw = clip.frame_width if clip else 32
@@ -374,7 +415,17 @@ class RoamingOverlayWindow(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         pt = event.position()
-        actor = self._hit_test(pt.x(), pt.y())
+        if self.games.click(pt.toPoint()):
+            return
+        if self.games.pond and self.games.fisher and self.games.pond.contains(pt.toPoint()):
+            actor = self.actors.get(self.games.fisher)
+            self.games.release()
+            if actor:
+                actor.x, actor.y = pt.x(), pt.y()
+        else:
+            actor = self._hit_test(pt.x(), pt.y())
+        if actor and self.games.frozen(actor.pet_id):
+            return
         if actor is None:
             return
         now = time.monotonic()
@@ -417,6 +468,7 @@ class RoamingOverlayWindow(QWidget):
             actor.frame_index = 0
             actor.frame_elapsed = 0.0
             actor.last_mouse_react = now
+            self.games.drop(actor)
             actor.show_bubble("✨♥" if actor.is_shiny else "♥", 1.4, now)
 
     def _set_click_through(self, enabled: bool) -> None:
@@ -446,7 +498,10 @@ class RoamingOverlayWindow(QWidget):
         mx, my = float(local_mouse.x()), float(local_mouse.y())
 
         # Dynamic click-through: accept mouse ONLY when dragging or hovering directly over a Pokémon
-        should_accept = (self.dragged_id is not None) or (self._hit_test(mx, my) is not None)
+        self.games.step(now, dt)
+        should_accept = (self.dragged_id is not None or self._hit_test(mx, my) is not None
+                         or self.games.hit(local_mouse) is not None or bool(
+                             self.games.fisher and self.games.pond.contains(local_mouse)))
         self._set_click_through(not should_accept)
 
         margin = 46.0
@@ -457,7 +512,7 @@ class RoamingOverlayWindow(QWidget):
 
         for pid in self.actor_order:
             actor = self.actors.get(pid)
-            if actor is None:
+            if actor is None or self.games.frozen(pid):
                 continue
             is_dragged = pid == self.dragged_id
             dist_mouse = math.hypot(mx - actor.x, my - actor.y)
@@ -591,7 +646,7 @@ class RoamingOverlayWindow(QWidget):
     def _try_social_interaction(
         self, min_x: float, min_y: float, max_x: float, max_y: float, now: float
     ) -> None:
-        all_actors = list(self.actors.values())
+        all_actors = [a for a in self.actors.values() if not self.games.frozen(a.pet_id)]
         random.shuffle(all_actors)
         if len(all_actors) < 2:
             return
@@ -723,8 +778,6 @@ class RoamingOverlayWindow(QWidget):
     # MARK: - Rendering
 
     def paintEvent(self, _event) -> None:
-        if not self.actors:
-            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
@@ -738,7 +791,7 @@ class RoamingOverlayWindow(QWidget):
 
         for pid in self.actor_order:
             actor = self.actors.get(pid)
-            if actor is None or actor.sprite_set is None:
+            if actor is None or actor.sprite_set is None or self.games.reserved(pid):
                 continue
             clip = actor.sprite_set.clip(actor.action)
             if clip is None:
@@ -749,7 +802,7 @@ class RoamingOverlayWindow(QWidget):
 
             is_dragged = pid == self.dragged_id
             form = actor.active_form
-            if form is not None:
+            if form is not None and not actor.sprite_set.is_front_art:
                 if form.kind == "gmax":
                     form_boost = 1.28 if form.has_custom_sprite else 1.55
                 else:
@@ -758,22 +811,6 @@ class RoamingOverlayWindow(QWidget):
                 form_boost = 1.0
             w = clip.frame_width * scale * form_boost
             h = clip.frame_height * scale * form_boost
-
-            # Special form aura (Mega iridescent / Gigantamax crimson)
-            if form is not None:
-                pulse = 0.88 + 0.12 * math.sin(now * 4.2)
-                aura_r = max(w, h) * 0.42 * pulse
-                lift_y_a = -12.0 if is_dragged else 0.0
-                if form.kind == "gmax":
-                    painter.setBrush(QColor(235, 30, 82, 60))
-                    painter.setPen(QPen(QColor(255, 90, 135, 140), 2.0))
-                else:
-                    hue = int((now * 65.0) % 360)
-                    c_bg = QColor.fromHsv(hue, 170, 255, 52)
-                    c_bd = QColor.fromHsv(hue, 195, 255, 130)
-                    painter.setBrush(c_bg)
-                    painter.setPen(QPen(c_bd, 1.5))
-                painter.drawEllipse(QPointF(actor.x, actor.y + lift_y_a), aura_r, aura_r)
 
             # Ground shadow
             shadow_scale = 0.72 if is_dragged else 1.0
@@ -784,25 +821,41 @@ class RoamingOverlayWindow(QWidget):
             painter.setBrush(QColor(0, 0, 0, 32 if is_dragged else 58))
             painter.drawEllipse(QPointF(actor.x, sy), sw * 0.5, sh * 0.5)
 
+            # Dynamax clouds. They pass behind the body on the far half of their circle.
+            lift_y = -12.0 if is_dragged else 0.0
+            clouds = []
+            if form is not None and form.kind == "gmax":
+                for ci in range(3):
+                    phase = now * 1.1 + ci * (2.0 * math.pi / 3.0)
+                    pixel = scale * (0.5 if ci == 1 else 0.75)
+                    cw, ch = 30 * pixel, 11 * pixel
+                    cx = actor.x + math.cos(phase) * w * 0.36
+                    cy = actor.y - h * 0.46 - math.sin(phase) * 6.0 + lift_y
+                    clouds.append((math.sin(phase) > 0, QRectF(cx - cw / 2, cy - ch / 2, cw, ch)))
+                cloud = dynamax_cloud()
+                for behind, rect in clouds:
+                    if behind:
+                        painter.drawPixmap(rect, cloud, QRectF(cloud.rect()))
+
             # Pixel-crisp sprite
             painter.save()
-            lift_y = -12.0 if is_dragged else 0.0
-            painter.translate(actor.x, actor.y + lift_y)
+            if actor.sprite_set.is_front_art:
+                ratio = w * self.devicePixelRatioF() / pm.width()
+                if abs(ratio - round(ratio)) > 0.01:
+                    pm = enlarged(pm, math.ceil(ratio))
+                    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                painter.translate(round(actor.x), round(actor.y + lift_y))
+            else:
+                painter.translate(actor.x, actor.y + lift_y)
             if is_dragged:
                 painter.rotate(math.sin(now * 14.0) * 6.5)
                 painter.scale(1.12, 1.12)
             painter.drawPixmap(QRectF(-w * 0.5, -h * 0.5, w, h), pm, QRectF(pm.rect()))
             painter.restore()
 
-            # 3 orbiting crimson Dynamax clouds above Gigantamax Pokémon
-            if form is not None and form.kind == "gmax":
-                painter.setBrush(QColor(240, 42, 88, 215))
-                painter.setPen(QPen(QColor(255, 140, 165, 220), 1.0))
-                for ci in range(3):
-                    phase = now * 2.2 + ci * (2.0 * math.pi / 3.0)
-                    cx = actor.x + math.cos(phase) * (w * 0.34)
-                    cy = actor.y - h * 0.48 - math.sin(phase) * 5.0 + lift_y
-                    painter.drawRoundedRect(QRectF(cx - 7.0, cy - 3.0, 14.0, 6.0), 3.0, 3.0)
+            for behind, rect in clouds:
+                if not behind:
+                    painter.drawPixmap(rect, cloud, QRectF(cloud.rect()))
 
             # Speech bubble
             if actor.bubble_text:
@@ -830,8 +883,7 @@ class RoamingOverlayWindow(QWidget):
                     pet = owned_by_id.get(pid)
                     lvl = pet.level if pet else 1
                     g_sym = f" {pet.gender_symbol}" if (pet and pet.gender_symbol) else ""
-                    n_txt = f" · {nature_display_name(actor.nature)}"
-                    tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}{n_txt}"
+                    tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}"
                     bg_c = QColor(0, 0, 0, 150)
                 self._draw_pill(
                     painter,
@@ -842,6 +894,7 @@ class RoamingOverlayWindow(QWidget):
                     bg_c,
                 )
 
+        self.games.paint(painter, now)
         painter.end()
 
     @staticmethod

@@ -10,6 +10,12 @@ final class PokeRoamMain {
             runSelfTest()
             return
         }
+        #if DEBUG
+        if CommandLine.arguments.contains("--minigame-test") {
+            MiniGameSelfTest.launch()
+            return
+        }
+        #endif
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -20,6 +26,9 @@ final class PokeRoamMain {
     private static func runSelfTest() {
         let catalog = PokemonCatalog.shared
         precondition(catalog.allSpecies.count > 900, "Catalog failed to load: \(catalog.allSpecies.count)")
+        precondition(PixelArt.pondFrames.count == 4, "Pond picture missing")
+        precondition(!PokedexText.all.isEmpty, "Pokédex text missing")
+        precondition(!GuideBook.sections.isEmpty && GuideBook.picture("forms") != nil, "Guide missing")
         precondition(catalog.baseSpecies.count > 450, "Base species count low: \(catalog.baseSpecies.count)")
         let pika = catalog.species(id: 25)
         precondition(pika?.nameKo == "피카츄", "Korean name mismatch")
@@ -38,19 +47,29 @@ final class PokeRoamMain {
         precondition(catalog.species(id: 984)?.rarity == .epic, "Great Tusk epic rarity mismatch")
         precondition(catalog.species(id: 384)?.rarity == .legendary, "Rayquaza legendary rarity mismatch")
         precondition(FriendSyncService.extractGistId(from: "https://gist.github.com/user/0123456789abcdef0123456789abcdef") == "0123456789abcdef0123456789abcdef", "Gist ID parse mismatch")
-        // Verify v1.9.0 Living Desktop models: 25 natures, egg diminishing returns, expeditions
+        // Verify v1.9.0 Living Desktop models: 25 natures, expeditions
         precondition(PokemonNature.allCases.count == 25, "Expected 25 canonical Pokémon natures")
         let n1 = PokemonNature.deterministic(from: "11111111-2222-3333-4444-555555555555")
         let n2 = PokemonNature.deterministic(from: "11111111-2222-3333-4444-555555555555")
         precondition(n1 == n2, "Deterministic nature mismatch")
-        let eff1 = EggTokenDiminishing.effectiveEggTokens(prevAppliedToday: 0, delta: 100_000_000)
-        precondition(abs(eff1 - 85_000_000.0) < 1.0, "Egg diminishing 0->100M mismatch: \(eff1)")
-        let eff2 = EggTokenDiminishing.effectiveEggTokens(prevAppliedToday: 100_000_000, delta: 300_000_000)
-        precondition(abs(eff2 - 70_000_000.0) < 1.0, "Egg diminishing 100M->400M mismatch: \(eff2)")
-        precondition(ExpeditionDestination.all.count == 5, "Expedition destination count mismatch")
+        precondition(ExpeditionDestination.all.count == 8, "Expedition destination count mismatch")
+        precondition(catalog.allSpecies.allSatisfy { sp in ExpeditionDestination.all.contains { $0.matches(sp) } }, "A species has no matching expedition")
         let charizard = catalog.species(id: 6)
         precondition(charizard?.megaForms.isEmpty == false, "Charizard mega form missing")
         precondition(charizard?.gmaxForms.isEmpty == false, "Charizard gmax form missing")
+
+        // A malformed friend profile must not block the others
+        let good = #"{"version":1,"nickname":"A","platform":"macos","updatedAt":1,"discoveredCount":1,"shinyCount":0,"totalOwned":1,"roaming":[{"speciesId":1}]}"#
+        let batch = #"{"profiles":{"AAAAAA":\#(good),"BBBBBB":{"nickname":"B","roaming":[{}]},"CCCCCC":7}}"#
+        precondition((try? FriendSyncService.decodeBatch(Data(batch.utf8)))?.keys.sorted() == ["AAAAAA"], "Friend batch decode mismatch")
+
+        // Verify mini-game balance tables
+        precondition(MiniGameConfig.eventWeights.reduce(0) { $0 + $1.weight } == 100, "Event weights must sum to 100")
+        precondition(MiniGameConfig.visitorTiers.reduce(0) { $0 + $1.weight } == 100, "Visitor weights must sum to 100")
+        precondition(MiniGameConfig.fishingTable.reduce(0) { $0 + $1.weight } == 100, "Fishing weights must sum to 100")
+        precondition(MiniGameConfig.activePayout(earnedToday: 0, amount: 10) == 10, "Active payout 100% mismatch")
+        precondition(MiniGameConfig.activePayout(earnedToday: 90, amount: 10) == 5, "Active payout 50% mismatch")
+        precondition(MiniGameConfig.activePayout(earnedToday: 900, amount: 1) == 0, "Active payout carry mismatch")
 
         // Verify weighted distribution across 10,000 simulated hatches
         var legendaryCount = 0
@@ -102,6 +121,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var friendSyncTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
     private var hotKeyRef: EventHotKeyRef?
+    /// App that was in front before the popover opened; gets the focus back after a mini-game.
+    private var previousApp: NSRunningApplication?
+    private var coinFlashTimer: Timer?
+    private var eventMarkTimer: Timer?
+    private var eventMark = "❗"
     private var eventHandlerRef: EventHandlerRef?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -134,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Start desktop roaming overlay
         RoamingOverlayController.shared.start()
+        connectMiniGames()
 
         // Apply offline catch-up time & start wall-clock timer (every 10s)
         store.applyTimeTick()
@@ -182,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        MiniGameManager.shared.cancelAll()
         GameStore.shared.applyTimeTick()
         GameStore.shared.saveNow()
         TokenTracker.shared.stopPolling()
@@ -191,6 +217,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
         }
+    }
+
+    // MARK: - Mini-games
+
+    private func connectMiniGames() {
+        let games = MiniGameManager.shared
+        games.onGameWillStart = { [weak self] in
+            self?.popover?.performClose(nil)
+        }
+        games.restorePreviousApp = { [weak self] in
+            guard NSApp.isActive, let app = self?.previousApp, !app.isTerminated else { return }
+            NSApp.yieldActivation(to: app)
+            app.activate()
+        }
+        games.effects?.coinTarget = { [weak self] in
+            guard let frame = self?.statusItem?.button?.window?.frame else { return nil }
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        games.events?.onVisibleChange = { [weak self] in self?.showEventMark($0) }
+        games.effects?.onCoinsLanded = { [weak self] amount in
+            self?.flashCoins(amount)
+        }
+    }
+
+    /// Shows the reward in the menu bar for a moment, where the coins just landed.
+    private func flashCoins(_ amount: Int) {
+        guard let button = statusItem?.button, !GameStore.shared.state.settings.isHiddenByBossKey else { return }
+        coinFlashTimer?.invalidate()
+        button.title = "🪙 +\(amount)"
+        coinFlashTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.coinFlashTimer = nil
+                self?.updateStatusItemTitle()
+            }
+        }
+    }
+
+    /// ❗ and ✨ take turns next to the egg while a desktop event can be clicked.
+    private func showEventMark(_ isVisible: Bool) {
+        eventMarkTimer?.invalidate()
+        eventMarkTimer = nil
+        if isVisible {
+            eventMark = "❗"
+            eventMarkTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.eventMarkTimer != nil else { return }
+                    self.eventMark = self.eventMark == "❗" ? "✨" : "❗"
+                    self.updateStatusItemTitle()
+                }
+            }
+        }
+        updateStatusItemTitle()
     }
 
     // MARK: - Standard Edit Menu (enables Cmd+V / Cmd+C / Cmd+X / Cmd+A / Cmd+Z in .accessory popover)
@@ -234,15 +312,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItemTitle() {
         guard let button = statusItem?.button else { return }
         let store = GameStore.shared
+        if coinFlashTimer != nil && !store.state.settings.isHiddenByBossKey { return }
+        let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
         if store.state.settings.isHiddenByBossKey {
             button.title = "🙈"
+        } else if eventMarkTimer != nil {
+            button.title = "🥚\(eventMark) \(pct)%"
         } else if !store.state.pendingEggs.isEmpty {
             button.title = "🥚✨ \(store.state.pendingEggs.count)"
         } else if store.state.settings.manualHatchAndEvo && store.hasAnyReadyEvolution {
-            let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
             button.title = "✨🥚 \(pct)%"
         } else {
-            let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
             button.title = "🥚 \(pct)%"
         }
     }
@@ -252,6 +332,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            if let front = NSWorkspace.shared.frontmostApplication,
+               front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                previousApp = front
+            }
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()

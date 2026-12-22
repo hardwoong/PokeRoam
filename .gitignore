@@ -10,3 +10,5 @@ windows/build/
 windows/dist/
 windows/*.spec
 windows/PokeRoam.ico
+.wrangler/
+.dev.vars*

@@ -1,0 +1,54 @@
+# 미니게임과 재화 수급 진행 기록
+
+마지막 갱신: 2026-12-22
+
+## 상태
+
+| Phase | 내용 | 상태 |
+| :--- | :--- | :--- |
+| 1 | 분석, 공통 구조, 보상, 설정, 진입 메뉴 | 끝 |
+| 2 | 수상한 방문객, 메타몽 | 끝 |
+| 3 | 낚시, 나무열매 받기 | 끝 |
+| 4 | 잠만보, 로켓단 열기구, 달리기 경주 | 끝 |
+| 5 | 밸런스, 성능, 자동 시험, 문서 | 끝 (실제 화면에서 사람이 해 보는 확인은 남음) |
+
+## 구조
+
+- macOS 수치는 `Models/MiniGameConfig.swift`, Windows 규칙은 `windows/pokeroam/minigames.py`에 있음
+- `Overlay/MiniGameManager.swift`: 게임, 연못, 이벤트의 주인. 마우스와 키 입력을 나눠 줌
+- `Overlay/EventManager.swift` + `Services/EventScheduler.swift`: 언제 어떤 이벤트를 띄울지
+- `Services/RewardManager.swift`: 보상 지급. `RewardTicket` 하나는 한 번만 지급됨. 실제 지급은 `GameStore.grantMiniGameReward`가 기존 `earnCoins`로 처리하고 바로 저장
+- `Overlay/OverlaySession.swift`: 이벤트와 게임이 따르는 규약. 자체 타이머 없이 기존 30fps 루프가 진행시킴
+- 이벤트나 게임이 쓰는 포켓몬은 `reserveActor`로 빌리고 `releaseActor`로 돌려줌 (`.scripted` 상태)
+- 저장: `settings.miniGames`, `miniGameStats` 두 키 추가. 없으면 기본값
+
+## 밸런스 근거
+
+- 2026-12-22 저장 데이터 기준 평균 수입이 시간당 약 14.2코인이라 이것을 기준으로 정함
+- 돌발 이벤트: 성공률을 60% 안팎으로 보면 한 번에 평균 3코인 정도. 바탕화면이 계속 보일 때 시간당 최대 8회쯤
+- 낚시: 한 번에 평균 2.1코인. 입질 2~5분 간격, 전부 잡으면 시간당 최대 약 35코인
+- 나무열매와 경주: 일일 기본 보상 60까지 100%, 120까지 50%, 그 뒤 10%. 누적 지급액의 차이로 정산하며 자정에 초기화
+- 경주는 화면 가장자리에서 1대1로 진행하며 기본 보상은 10 / 6코인. 점프 2회 이상과 완주가 필요함
+- 레벨업(2026-12-22): 토큰 경험치에 하루 구간 100/70/50/30% 적용(`EggTokenDiminishing.levelBrackets`, Windows는 `LEVEL_TOKEN_BRACKETS`). 하루 평균 3.4억 토큰, 9마리 기준으로 마리당 하루 6만 EP에서 3.9만 EP로 줄어듦. 시간 경과 경험치와 코인은 그대로
+- 탐험 보상 낮춤(2026-12-22): 기본 코인과 진화 도구, 사탕 확률은 예전의 약 74%(6시간 최대 270에서 200, 처음에 40%로 낮췄다가 사용자가 너무 많이 깎았다고 해서 올림). 마릿수, 등급, 레벨, 타입 보너스는 곱하지 않고 더해서 최대 2.1배(`coinMultiplier`, Windows는 `expedition_coin_multiplier`). 마릿수는 아이템 확률에 영향 없음. 알 경험치는 그대로
+- 탐험 타입 보너스(2026-12-22): 탐험지 8곳(`ExpeditionDestination.all`, Windows는 `EXPEDITION_DESTINATIONS`), 타입이 맞는 포켓몬 1마리당 코인 +10%, 진화 도구 확률 +5%p. 984종 모두 맞는 곳이 하나 이상 있음. 포켓몬 타입은 `pokemon_catalog.json`의 `types`이고 `scripts/build_catalog.py`가 PokéAPI 표에서 채움
+- 포켓몬 상세페이지(2026-12-22): `UI/PokemonDetailView.swift`, 자료는 `Resources/pokedex_text.json`(`Models/PokedexText.swift`가 처음 열 때 읽음). 페이지 이동은 `PopoverUIState.detailStack`. Windows는 `windows/pokeroam/detail_view.py`, 설명 자료는 같은 JSON을 실행 파일에 함께 담음(`build_exe.bat`, `windows.yml`)
+- 연못 그림(2026-12-22): EpicDay의 HGSS 풍 공개 타일을 조립한 `Resources/pond.png`(104x68 4장), Windows는 `windows/pokeroam/pond.png`에 같은 파일
+- 거다이맥스 31종과 메가진화 49종 도트(2026-12-22): `Services/FrontArt.swift`(Windows는 `windows/pokeroam/front_art.py`)가 PokéAPI 그림 1장으로 대기, 걷기, 깡총, 잠 동작을 만들고 테두리를 두름(거다이맥스 붉은색, 메가진화 무지개색). 나머지 메가 44종은 8방향 도트에 테두리만. 그림 번호는 `pokemon_catalog.json`의 `frontSpriteId`, 못 받으면 예전처럼 원래 도트로 보임
+
+## 시험 방법
+
+- `bash scripts/run_dev.sh`: 저장을 `.build/dev-home`에 분리한 개발 빌드. 설정(오른쪽 위 톱니바퀴)에 강제 실행 패널. 친구 서버에는 연결하지 않음
+- `bash scripts/run_dev.sh --minigame-test [그림 폴더]`: 창 없이 자동 시험
+- `MINIGAME_TEST_PART=events|games|forms|soak`로 나눠 돌릴 수 있음
+
+- `MINIGAME_TEST_PART=offline bash scripts/run_dev.sh --minigame-test`는 캐시에서 가능한 방문객을 확인함. 엄격한 전체 검사는 희귀도별 이미지가 필요함
+- Windows의 `tests/test_minigames.py`는 Qt 없이 규칙과 저장을 검증함. `tests/test_desktop.py`는 PySide6가 필요함
+- Windows 자동 검사 `.github/workflows/windows.yml`은 Qt 화면, 입력 및 실행 파일 빌드를 검사함
+
+## 남은 일
+
+1. 실제 화면에서 확인: 키보드 초점, 모니터 두 대, 전체 화면, 잠자기 뒤 복귀
+2. 방문객 성공률: 설정의 통계를 보고 50%에서 많이 벗어나면 `visitorTiers`의 시간 조정
+3. Windows용 7종을 구현함. 실제 Windows Qt 입력, 창 배치 및 패키징은 Windows 환경에서 확인 필요
+4. 직접 그린 임시 도트 교체: `Overlay/PixelArt.swift`의 찌, 장화, 상자, 열기구, 집게, 트랙, 허들

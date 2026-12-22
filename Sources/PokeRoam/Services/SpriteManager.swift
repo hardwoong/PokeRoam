@@ -65,6 +65,16 @@ struct AnimatedThumbnail {
     let durations: [Double]
     let totalDuration: Double
 
+    /// Cuts the empty border shared by all frames, so the motion stays in place.
+    func trimmed() -> AnimatedThumbnail {
+        let images = frames.compactMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+        let rect = images.compactMap(\.opaqueRect).reduce(CGRect.null) { $0.union($1) }
+        guard images.count == frames.count, !rect.isEmpty else { return self }
+        let cut = images.compactMap { $0.cropping(to: rect) }.map { NSImage(cgImage: $0, size: rect.size) }
+        guard cut.count == frames.count else { return self }
+        return AnimatedThumbnail(frames: cut, durations: durations, totalDuration: totalDuration)
+    }
+
     func frame(at time: TimeInterval) -> NSImage? {
         guard !frames.isEmpty else { return nil }
         if frames.count == 1 || totalDuration <= 0 { return frames[0] }
@@ -85,6 +95,8 @@ struct PokemonSpriteSet {
     let speciesId: Int
     let isShiny: Bool
     let clips: [SpriteAction: ParsedAnimClip]
+    /// Made from a single battle picture, already at its final size.
+    var isFrontArt = false
 
     func clip(for action: SpriteAction) -> ParsedAnimClip? {
         if let exact = clips[action] { return exact }
@@ -98,6 +110,10 @@ struct PokemonSpriteSet {
         guard let clip = clip(for: .idle) ?? clip(for: .walk),
               let cg = clip.frame(direction: 0, index: 0) else {
             return nil
+        }
+        if isFrontArt {
+            let art = cg.trimmed()
+            return NSImage(cgImage: art, size: NSSize(width: art.width, height: art.height))
         }
         return NSImage(cgImage: cg, size: NSSize(width: clip.frameWidth, height: clip.frameHeight))
     }
@@ -212,6 +228,12 @@ actor SpriteManager {
         cfg.timeoutIntervalForRequest = 20
         cfg.timeoutIntervalForResource = 45
         cfg.requestCachePolicy = .returnCacheDataElseLoad
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] == "offline",
+           CommandLine.arguments.contains("--minigame-test") {
+            cfg.requestCachePolicy = .returnCacheDataDontLoad
+        }
+        #endif
         self.session = URLSession(configuration: cfg)
     }
 
@@ -220,10 +242,10 @@ actor SpriteManager {
         isShiny: Bool,
         specialForm: PokemonSpecialForm? = nil
     ) async -> PokemonSpriteSet? {
-        let customForm = (specialForm?.hasCustomSprite == true) ? specialForm : nil
+        let customForm = (specialForm?.hasOwnArt == true) ? specialForm : nil
         let useShiny: Bool
         if let customForm {
-            useShiny = isShiny && customForm.shinyPath != nil
+            useShiny = isShiny && (customForm.shinyPath != nil || customForm.usesFrontArt)
         } else {
             useShiny = isShiny && species.shinyPath != nil
         }
@@ -243,10 +265,30 @@ actor SpriteManager {
         inFlight[key] = task
         let result = await task.value
         inFlight[key] = nil
-        if let result {
+        // The plain sprite standing in for a missing picture is not kept, so the next load tries again.
+        if let result, customForm?.usesFrontArt != true || result.isFrontArt {
             memoryCache[key] = result
         }
         return result
+    }
+
+    // Normal party rendering allows a fallback skin. A shiny visitor must have actual shiny frames.
+    func hasShinyFrames(_ species: PokemonSpecies) -> Bool {
+        guard let path = species.shinyPath else { return false }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: cacheDir.appendingPathComponent(path).path)) ?? []
+        return files.contains { $0.hasSuffix("-Anim.png") }
+    }
+
+    /// Candidate IDs only. The loader still validates each cached sprite.
+    func cachedSpeciesIds() -> Set<Int> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path)) ?? []
+        return Set(names.compactMap { Int($0) })
+    }
+
+    /// Frees a temporary sprite set from memory (desktop event visitors). The disk cache is kept.
+    func evict(species: PokemonSpecies, isShiny: Bool) {
+        let tag = isShiny && species.shinyPath != nil ? "shiny" : "normal"
+        memoryCache["\(species.dex)-base-\(tag)"] = nil
     }
 
     func previewImage(
@@ -265,7 +307,7 @@ actor SpriteManager {
         isShiny: Bool,
         specialForm: PokemonSpecialForm? = nil
     ) async -> AnimatedThumbnail? {
-        let formTag = (specialForm?.hasCustomSprite == true) ? (specialForm?.formId ?? "base") : "base"
+        let formTag = (specialForm?.hasOwnArt == true) ? (specialForm?.formId ?? "base") : "base"
         let key = "\(species.id)-\(formTag)-\(isShiny ? "shiny" : "normal")"
         if let cached = animatedMemoryCache[key] {
             return cached
@@ -293,7 +335,11 @@ actor SpriteManager {
             }
             if !imgs.isEmpty {
                 let anim = AnimatedThumbnail(frames: imgs, durations: durs, totalDuration: durs.reduce(0, +))
-                animatedMemoryCache[key] = anim
+                if set.isFrontArt {
+                    animatedMemoryCache[key] = anim.trimmed()
+                    return animatedMemoryCache[key]
+                }
+                if specialForm?.usesFrontArt != true { animatedMemoryCache[key] = anim }
                 return anim
             }
         }
@@ -595,6 +641,16 @@ actor SpriteManager {
         useShiny: Bool,
         customForm: PokemonSpecialForm?
     ) async -> PokemonSpriteSet? {
+        if let customForm, customForm.usesFrontArt, let artId = customForm.frontSpriteId {
+            if let picture = await loadFrontPicture(id: artId, shiny: useShiny) {
+                return PokemonSpriteSet(
+                    speciesId: species.id, isShiny: useShiny, clips: FrontArt.clips(from: picture, kind: customForm.kind),
+                    isFrontArt: true
+                )
+            }
+            let plain = await loadOrDownload(species: species, useShiny: useShiny && species.shinyPath != nil, customForm: nil)
+            return plain?.glowing(customForm.kind)
+        }
         let primaryPath: String
         let fallbackPath: String
         if let customForm, let formSpritePath = customForm.spritePath {
@@ -650,7 +706,21 @@ actor SpriteManager {
         }
 
         guard !clips.isEmpty else { return nil }
-        return PokemonSpriteSet(speciesId: species.id, isShiny: useShiny, clips: clips)
+        let set = PokemonSpriteSet(speciesId: species.id, isShiny: useShiny, clips: clips)
+        return customForm.map { set.glowing($0.kind) } ?? set
+    }
+
+    private func loadFrontPicture(id: Int, shiny: Bool) async -> CGImage? {
+        let local = animatedCacheDir.appendingPathComponent("front_\(id)_\(shiny ? "shiny" : "normal").png")
+        var data = try? Data(contentsOf: local)
+        if data == nil, let url = URL(string: "\(pokeAPISpriteBase)/pokemon/\(shiny ? "shiny/" : "")\(id).png"),
+           let (body, response) = try? await session.data(from: url),
+           (response as? HTTPURLResponse)?.statusCode == 200, !body.isEmpty {
+            try? body.write(to: local, options: .atomic)
+            data = body
+        }
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     private func fetchCachedFile(remoteSubpath: String) async -> Data? {

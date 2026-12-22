@@ -1,0 +1,461 @@
+"""Desktop sessions use overlay coordinates and the existing 30 Hz tick."""
+from __future__ import annotations
+
+import math
+import random
+import sys
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QCursor, QColor, QPixmap
+from PySide6.QtWidgets import QApplication
+
+from .catalog import PokemonCatalog
+from .game_window import EdgeRace, Playfield, sprite, label, GOLD, MINT, WHITE
+from .l10n import L
+from .minigames import (EVENTS, VISITORS, DIFFICULTY, INTERVAL, FISH, STONES,
+                        Ticket, enabled, visitor_pool, weighted)
+from .win_desktop import desktop_available
+
+
+def box(x, y, w, h):
+    return QRect(int(x-w/2), int(y-h/2), w, h)
+
+
+_POND_FRAMES = None
+
+
+def _build_pond_frames():
+    """Four 104x68 frames side by side in pond.png (EpicDay's HGSS-style public tiles)."""
+    global _POND_FRAMES
+    if _POND_FRAMES is None:
+        folders = [getattr(sys, "_MEIPASS", None), Path(__file__).resolve().parent]
+        strips = (QPixmap(str(Path(d) / "pond.png")) for d in folders if d)
+        strip = next((s for s in strips if not s.isNull()), QPixmap())
+        _POND_FRAMES = [strip.copy(x, 0, 104, 68) for x in range(0, strip.width(), 104)]
+    return _POND_FRAMES
+
+
+class DesktopGames:
+    _event = None
+    on_event = None  # called with True when a desktop event appears and False when it is over
+
+    def __init__(self, overlay):
+        self.overlay, self.store = overlay, overlay.store
+        self.selected = self.play = self.event = self.loading = None
+        self.pond = self.fisher = self.bite = self.notice = None
+        self.last = time.monotonic()
+        self.schedule(self.last)
+
+    @property
+    def event(self):
+        return self._event
+
+    @event.setter
+    def event(self, ticket):
+        changed = (ticket is None) != (self._event is None)
+        self._event = ticket
+        if changed and self.on_event:
+            self.on_event(ticket is not None)
+
+    @property
+    def settings(self):
+        return self.store.settings.mini_games
+
+    @property
+    def difficulty(self):
+        value = self.settings.get("difficulty")
+        return value if value in DIFFICULTY else "normal"
+
+    def pet(self, pid):
+        return next((p for p in self.store.roaming_pokemon if p.id == pid), None)
+
+    def sound(self):
+        if self.settings.get("soundEnabled"):
+            QApplication.beep()
+
+    def hold(self):
+        self.due = max(self.due, time.monotonic()+random.uniform(60, 150))
+
+    def schedule(self, now):
+        self.frequency = self.settings.get("frequency", "normal")
+        self.due = now+random.uniform(*INTERVAL.get(self.frequency, INTERVAL["normal"]))
+
+    def settings_changed(self):
+        if self.frequency != self.settings.get("frequency", "normal"):
+            self.schedule(time.monotonic())
+        if self.loading and not enabled(self.settings, self.loading[0]):
+            self.cancel_event()
+        if self.event and not enabled(self.settings, self.kind):
+            self.cancel_event()
+
+    def cancel_event(self):
+        self.loading = None
+        ticket, self.event = self.event, None
+        if ticket:
+            ticket.settle()
+
+    def reset(self):
+        self.cancel_event()
+        self.close_pond()
+        if self.play:
+            self.play.close()
+        self.notice = None
+        self.hold()
+
+    def reserved(self, pid):
+        return self.fisher == pid or bool(self.play and self.play.actor.pet_id == pid)
+
+    def frozen(self, pid):
+        return self.reserved(pid) or bool(self.event and self.target == pid)
+
+    def area(self):
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        rect = screen.availableGeometry().intersected(self.overlay.geometry())
+        if rect.width() < 240 or rect.height() < 240:
+            rect = QApplication.primaryScreen().availableGeometry()
+        return rect.translated(-self.overlay.geometry().topLeft())
+
+    def visible(self, point):
+        g = self.overlay.mapToGlobal(point)
+        screen = QApplication.screenAt(g)
+        if not screen or not screen.availableGeometry().contains(g):
+            return False
+        origin = screen.geometry().topLeft()
+        px = origin+(g-origin)*screen.devicePixelRatio()
+        return desktop_available(px.x(), px.y(), self.store.settings.always_on_top)
+
+    def launch(self, kind, pid, dashboard):
+        if self.store.settings.is_hidden_by_boss_key:
+            return
+        if kind == "pond":
+            if self.pond:
+                self.close_pond()
+                self.store._emit_state_changed()
+            else:
+                area = self.area()
+                self.pond = QRect(area.right()-233, area.bottom()-163, 208, 136)
+                dashboard.hide()
+            return
+        actor = self.overlay.actors.get(pid)
+        if self.play or not actor or not actor.sprite_set or not self.pet(pid):
+            return
+        self.cancel_event()
+        if self.fisher == pid:
+            self.release()
+        elif self.bite:
+            self.next_bite(time.monotonic())
+        if kind == "race":
+            self.play = EdgeRace(self, actor, getattr(dashboard, "previous_work_window", None))
+            self.play.show()
+            self.play.target.activateWindow()
+            self.play.target.setFocus()
+            dashboard.hide()
+            return
+        dashboard.hide()
+        self.play = Playfield(self, kind, actor)
+        self.play.show()
+        self.play.activateWindow()
+        self.play.setFocus()
+
+    def release(self):
+        if self.bite:
+            self.bite.settle()
+        self.fisher = self.bite = None
+
+    def close_pond(self):
+        self.release()
+        self.pond = None
+
+    def drop(self, actor):
+        if not self.pond or self.play or actor.is_guest or not self.pond.adjusted(-22,-20,22,20).contains(
+                QPoint(int(actor.x), int(actor.y))):
+            return
+        self.release()
+        self.fisher = actor.pet_id
+        self.next_bite(time.monotonic())
+
+    def next_bite(self, now):
+        if self.bite:
+            self.bite.settle()
+        self.bite = None
+        self.bite_at = now + random.uniform(120, 300)
+
+    def show(self, text, pos, now, reveal=None):
+        self.notice = (text, pos, now, reveal)
+        self.sound()
+
+    def catch(self, now):
+        result = weighted(FISH)
+        coins = FISH[result][1]
+        item = None
+        if result == "rareItem":
+            item = "rare-candy" if random.random() < .5 else random.choice(STONES)+"-stone"
+        names = {"trash": L("장화", "Boot"), "commonFish": L("물고기", "Fish"),
+                 "rareFish": L("희귀 물고기", "Rare fish"), "bigFish": L("대어", "Big fish"),
+                 "treasure": L("보물상자", "Treasure"), "rareItem": item}
+        record = self.store.mini_game_stats["records"].setdefault("fishing."+result, {})
+        record["shown"] = record.get("shown", 0)+1
+        self.bite.settle(coins, seconds=now-self.bite_at, item=item)
+        self.next_bite(now)
+        self.show(f"{names[result]}  +{coins}", self.pond.center(), now)
+
+    def step(self, now, dt):
+        if now-self.last > 10:
+            self.reset()
+        self.last = now
+        if self.notice and now-self.notice[2] > 1.8:
+            self.notice = None
+        self.settings_changed()
+        if self.play:
+            if self.overlay.actors.get(self.play.actor.pet_id) is not self.play.actor:
+                self.play.close()
+            else:
+                self.play.step(now, dt)
+            return
+        if self.fisher and self.fisher not in self.overlay.actors:
+            self.release()
+        if self.event:
+            if now >= self.deadline or (self.target and self.target not in self.overlay.actors):
+                self.cancel_event()
+            elif self.kind == "balloon":
+                self.pos = self.anchor+QPoint(0, int(-130+105*(now-self.started)/(self.deadline-self.started)))
+            return
+        if self.loading:
+            if now-self.loading[1] > 7:
+                self.loading = None
+                self.due = now+random.uniform(30, 60)
+            return
+        if self.fisher and now >= self.bite_at:
+            if not self.bite:
+                self.bite = Ticket(self.store, "fishing.bite")
+                self.bite_at = now
+                self.bite_end = now+5*DIFFICULTY[self.difficulty][0]
+                self.sound()
+            elif now >= self.bite_end:
+                self.next_bite(now)
+            return
+        if now < self.due or self.overlay.dragged_id or not self.settings.get("eventsEnabled", True):
+            return
+        choices = [k for k in EVENTS if enabled(self.settings, k)]
+        self.due = now+random.uniform(30, 60)
+        area = self.area().adjusted(64, 64, -64, -64)
+        probes = (area.center(), area.topLeft(), area.topRight(), area.bottomLeft(), area.bottomRight())
+        if not choices or not any(self.visible(pt) for pt in probes):
+            return
+        self.prepare(random.choices(choices, [EVENTS[k] for k in choices])[0], now)
+
+    def prepare(self, kind, now, tier=None):
+        self.loading = token = (kind, now)
+        cat = PokemonCatalog.shared()
+        if kind == "balloon":
+            self.begin(token, None)
+        elif kind == "visitor":
+            tier = tier or weighted(VISITORS)
+            used = {a.species_id for a in self.overlay.actors.values()}
+            pool = visitor_pool(cat, used, tier)
+            cached = self.overlay.sprites.cached_species()
+            choices = [(random.choice(pool), tier)] if pool else []
+            for key in dict.fromkeys((tier, "common")):
+                local = [s for s in visitor_pool(cat, used, key) if s.id in cached]
+                random.shuffle(local)
+                choices.extend((s, key) for s in local[:3])
+
+            def attempt():
+                if self.loading is not token:
+                    return
+                if not choices:
+                    self.loading = None
+                    return
+                sp, key = choices.pop(0)
+                def loaded(art):
+                    if self.loading is not token:
+                        return
+                    if art and (key != "shiny" or self.overlay.sprites.has_shiny_frames(sp)):
+                        self.begin(token, art, key)
+                    else:
+                        attempt()
+                self.overlay.sprites.load_async(sp, key == "shiny", loaded)
+            attempt()
+        else:
+            self.overlay.sprites.load_async(cat.species(132 if kind == "ditto" else 143), False,
+                                            lambda art: self.begin(token, art))
+
+    def begin(self, token, art, tier=None):
+        if self.loading is not token:
+            return
+        self.loading = None
+        kind = token[0]
+        o = self.overlay
+        if self.play or o.dragged_id or self.store.settings.is_hidden_by_boss_key or not enabled(self.settings, kind):
+            return
+        if not art and kind == "snorlax":
+            art = next((a.sprite_set for a in o.actors.values() if a.sprite_set and not a.is_guest), None)
+        if not art and kind in ("visitor", "snorlax"):
+            return
+        area = self.area().adjusted(86, 90, -86, -80)
+        if area.isEmpty():
+            return
+        self.kind, self.art, self.target = kind, art, None
+        scale, bonus = DIFFICULTY[self.difficulty]
+        candidates = [a for a in o.actors.values() if not a.is_guest and a.sprite_set and not self.reserved(a.pet_id)]
+        random.shuffle(candidates)
+        if kind in ("ditto", "balloon"):
+            for a in candidates:
+                origin = QPoint(int(a.x), int(a.y))
+                if area.contains(origin) and self.visible(origin) and (kind != "balloon" or
+                        origin.y() >= area.top()+100 and self.visible(origin-QPoint(0, 130))):
+                    self.target, self.anchor = a.pet_id, origin
+                    break
+            if not self.target:
+                return
+        mouse = o.mapFromGlobal(QCursor.pos())
+        if kind != "balloon":
+            for _ in range(50):
+                pos = QPoint(random.randint(area.left(), area.right()), random.randint(area.top(), area.bottom()))
+                if self.pond and self.pond.adjusted(-70, -70, 70, 70).contains(pos):
+                    continue
+                if kind == "ditto" and (pos-self.anchor).manhattanLength() > 410:
+                    continue
+                if any(math.hypot(pos.x()-a.x, pos.y()-a.y) < 85 for a in o.actors.values()):
+                    continue
+                if kind == "visitor" and (pos-mouse).manhattanLength() < 180:
+                    continue
+                if self.visible(pos):
+                    self.pos = pos
+                    break
+            else:
+                return
+        if art or kind == "ditto":
+            clip = (self.overlay.actors[self.target].sprite_set if kind == "ditto" else art).clip("Idle")
+            self.size = int(max(clip.frame_width, clip.frame_height)*self.store.settings.sprite_scale)
+        key = kind
+        if kind == "visitor":
+            if art.species_id in {a.species_id for a in o.actors.values()}:
+                return
+            _, limit, reward = VISITORS[tier]
+            d = self.pos-mouse
+            duration = limit*scale+min(.4, max(0, math.hypot(d.x(), d.y())-420)*.00045)+.05
+            key += "."+tier
+        elif kind == "ditto":
+            self.tell = {"easy": "face", "normal": "tint", "hard": "glitch" if art else "tint"}[self.difficulty]
+            key += "."+self.tell
+            duration = random.uniform(5, 8)*scale
+            reward = {"face": 3, "tint": 4.2, "glitch": 6}[self.tell]
+        elif kind == "snorlax":
+            duration, reward = 5*scale, 4
+            party = self.store.roaming_pokemon
+            bond = sum(p.friendship for p in party) / max(1, len(party))
+            self.needed = math.ceil(8/(1+min(100, bond)*.0025))
+            self.hits = 0
+        else:
+            duration, reward = 3.5*scale, 5
+            self.pos = self.anchor-QPoint(0, 130)
+        self.reward = int(reward*bonus+.5)
+        self.started = time.monotonic()
+        self.deadline = self.started+duration
+        self.event = Ticket(self.store, key)
+        self.schedule(self.started)
+
+    def hit(self, pt):
+        if self.event:
+            radius = {"balloon": 30, "snorlax": 70}.get(self.kind, max(40, getattr(self, "size", 64)*.45+16))
+            if (pt-self.pos).manhattanLength() <= radius*1.35:
+                return "event"
+            if self.kind == "ditto" and (pt-self.anchor).manhattanLength() <= radius*1.2:
+                return "wrong"
+        if self.pond and self.pond.contains(pt):
+            if self.pond.right()-pt.x() < 30 and pt.y()-self.pond.top() < 30:
+                return "close"
+            if self.bite:
+                return "bite"
+        return None
+
+    def click(self, pt):
+        now = time.monotonic()
+        hit = self.hit(pt)
+        if hit == "close":
+            self.close_pond()
+        elif hit == "bite":
+            if now <= self.bite_end:
+                self.catch(now)
+        elif hit == "wrong":
+            self.cancel_event()
+        elif hit == "event":
+            if now > self.deadline:
+                self.cancel_event()
+                return True
+            if self.kind == "snorlax":
+                self.hits += 1
+                if self.hits < self.needed:
+                    return True
+            ticket, self.event = self.event, None
+            paid = ticket.settle(self.reward, seconds=now-self.started)
+            self.show(f"+{paid}", self.pos, now, self.art if self.kind == "ditto" else None)
+        return bool(hit)
+
+    def paint(self, p, now):
+        p.setPen(Qt.PenStyle.NoPen)
+        if self.pond:
+            r = self.pond
+            x, y = r.center().x(), r.center().y()
+            frames = _build_pond_frames()
+            if frames:
+                p.drawPixmap(r, frames[int(now / 0.45) % len(frames)])
+            label(p, QRect(r.right()-28, r.top(), 28, 28), "×")
+            actor = self.overlay.actors.get(self.fisher)
+            if actor:
+                sprite(p, actor.sprite_set, x-64, y-10, 76)
+                dy = int(math.sin(now*5)*4)
+                p.fillRect(x+23, y+dy, 9, 14, QColor("#ff765d"))
+                p.fillRect(x+23, y+dy+8, 9, 5, WHITE)
+                if self.bite:
+                    label(p, box(x+28, y-22, 60, 45), "!", GOLD, 20)
+            else:
+                label(p, box(x, y, 195, 40), L("포켓몬을 끌어오세요", "Drop a Pokémon here"))
+        if self.event:
+            x, y = self.pos.x(), self.pos.y()
+            # A nearly transparent backing keeps pixel-art gaps clickable on layered Win32 windows.
+            p.fillRect(box(x, y, 60, 60), QColor(0, 0, 0, 1))
+            if self.kind == "balloon":
+                top = self.anchor.y()-172
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#ca4663"))
+                p.drawEllipse(box(x, top, 66, 58))
+                label(p, box(x, top, 66, 58), "!", WHITE, 17)
+                p.fillRect(x-2, top+25, 4, max(2, y-top-25), QColor("#4e5667"))
+                for dx in (-17, 10):
+                    p.fillRect(x+dx, y, 7, 19, GOLD)
+                p.fillRect(x-17, y-5, 34, 7, GOLD)
+            elif self.kind == "snorlax":
+                sprite(p, self.art, x, y, 142, "Sleep")
+                p.fillRect(x-48, y-73, 96, 8, QColor("#23333f"))
+                p.fillRect(x-48, y-73, int(96*self.hits/self.needed), 8, MINT)
+                label(p, box(x, y-89, 94, 30), "Zzz", WHITE)
+            elif self.kind == "ditto":
+                a = self.overlay.actors.get(self.target)
+                if a:
+                    glitch = self.tell == "glitch" and (now-self.started)%1.7 > 1.5
+                    sprite(p, self.art if glitch else a.sprite_set, x, y, self.size, a.action, a.direction)
+                    if self.tell == "face":
+                        p.fillRect(x-11, y-6, 22, 12, QColor("#e39dde"))
+                        label(p, box(x, y, 40, 22), "·_·", QColor("#292036"))
+                    elif self.tell == "tint":
+                        p.setBrush(QColor(203, 100, 230, 65))
+                        p.drawEllipse(box(x, y, self.size, self.size))
+            else:
+                sprite(p, self.art, x, y, self.size)
+        if self.notice:
+            text, point, since, art = self.notice
+            x, y = point.x(), point.y()
+            if art:
+                sprite(p, art, x, y, 76)
+            dy = int((now-since)*20)
+            if self.settings.get("effectsEnabled", True):
+                for i in range(7):
+                    a = i*math.tau/7
+                    p.fillRect(x+int(math.sin(a)*(24+dy)), y+int(math.cos(a)*(24+dy)), 5, 5, GOLD)
+            r = box(x, y-40-dy, max(68, len(text)*11), 29)
+            p.fillRect(r, QColor("#202d3a"))
+            label(p, r, text, GOLD)

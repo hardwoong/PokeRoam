@@ -42,10 +42,14 @@ def run_self_test() -> int:
     assert charizard and any(f.kind == "mega" for f in charizard.special_forms)
     assert any(f.kind == "gmax" for f in charizard.special_forms)
 
+    from .guide_view import guide_file, sections
+    assert sections(), "Guide missing"
+    assert all(guide_file(i["image"]) for sec in sections() for i in sec["items"] if "image" in i), "Guide picture missing"
+
     # Weighted roll sanity check (10k trials)
     leg_count = 0
     for _ in range(10_000):
-        sp, _shiny = cat.roll_random_hatch()
+        sp, _shiny, _duplicate = cat.roll_random_hatch()
         if sp.is_legendary or sp.is_mythical:
             leg_count += 1
     print(f"[PASS] Catalog: {len(cat.all_species)} species, {len(cat.base_species)} hatchable lines")
@@ -134,6 +138,7 @@ def run_gui() -> int:
         threading.Thread(target=worker, daemon=True, name="pokeroam-tokens").start()
 
     def quit_app() -> None:
+        overlay.games.reset()
         store.apply_time_tick()
         store.save_now()
         sprites.shutdown()
@@ -143,10 +148,12 @@ def run_gui() -> int:
     dashboard = DashboardWindow(
         store=store,
         sprites=sprites,
+        games=overlay.games,
         on_refresh_tokens=scan_tokens_async,
         on_quit=quit_app,
     )
     tray = TrayController(store=store, dashboard=dashboard, on_quit=quit_app)
+    overlay.games.on_event = tray.show_event_mark
 
     def on_state_changed() -> None:
         tray.update_tooltip()

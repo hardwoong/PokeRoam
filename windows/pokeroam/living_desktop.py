@@ -1,4 +1,4 @@
-"""v1.9.0 Living Desktop models: 25 canonical Pokémon natures, egg diminishing returns,
+"""v1.9.0 Living Desktop models: 25 canonical Pokémon natures,
 adventure diary, and boxed Pokémon expeditions (100% compatible with macOS state.json)."""
 from __future__ import annotations
 
@@ -87,42 +87,6 @@ def random_nature() -> str:
     return random.choice(NATURES_LIST)[0]
 
 
-# MARK: - Egg Hatching Daily Token Diminishing Returns
-
-EGG_TOKEN_BRACKETS: Tuple[Tuple[int, float], ...] = (
-    (50_000_000, 1.0),
-    (100_000_000, 0.7),
-    (300_000_000, 0.3),
-    (10**18, 0.1),
-)
-
-
-def effective_egg_tokens(prev_applied_today: int, delta: int) -> float:
-    if delta <= 0:
-        return 0.0
-    remaining = int(delta)
-    cursor = max(0, int(prev_applied_today))
-    effective = 0.0
-    for limit, rate in EGG_TOKEN_BRACKETS:
-        if remaining <= 0:
-            break
-        if cursor >= limit:
-            continue
-        room = limit - cursor
-        take = min(remaining, room)
-        effective += float(take) * rate
-        cursor += take
-        remaining -= take
-    return effective
-
-
-def current_egg_rate_percent(applied_today: int) -> int:
-    for limit, rate in EGG_TOKEN_BRACKETS:
-        if applied_today < limit:
-            return int(round(rate * 100.0))
-    return 10
-
-
 # MARK: - Persistent Adventure Diary
 
 
@@ -161,6 +125,38 @@ class DiaryEntry:
 # MARK: - Boxed Pokémon Expeditions
 
 
+# Bonus per matching Pokémon (up to 3): +10% of the base coins, evolution item chance +5%p
+EXPEDITION_TYPE_COIN_BONUS = 0.10
+EXPEDITION_TYPE_ITEM_BONUS = 0.05
+
+TYPE_NAMES: Dict[str, Tuple[str, str]] = {
+    "normal": ("노말", "Normal"),
+    "fire": ("불꽃", "Fire"),
+    "water": ("물", "Water"),
+    "grass": ("풀", "Grass"),
+    "electric": ("전기", "Electric"),
+    "ice": ("얼음", "Ice"),
+    "fighting": ("격투", "Fighting"),
+    "poison": ("독", "Poison"),
+    "ground": ("땅", "Ground"),
+    "flying": ("비행", "Flying"),
+    "psychic": ("에스퍼", "Psychic"),
+    "bug": ("벌레", "Bug"),
+    "rock": ("바위", "Rock"),
+    "ghost": ("고스트", "Ghost"),
+    "dragon": ("드래곤", "Dragon"),
+    "dark": ("악", "Dark"),
+    "steel": ("강철", "Steel"),
+    "fairy": ("페어리", "Fairy"),
+}
+
+TYPE_COLOR_HEX: Dict[str, str] = {
+    "normal": "#9FA19F", "fire": "#E8663C", "water": "#3F8CE8", "grass": "#4FA83D", "electric": "#D9A400", "ice": "#35AFC4",
+    "fighting": "#E08327", "poison": "#A05BD0", "ground": "#B0763C", "flying": "#6FA3DC", "psychic": "#EC5C86", "bug": "#8E9C1E",
+    "rock": "#A5986A", "ghost": "#8C5A8C", "dragon": "#6B78E6", "dark": "#84716B", "steel": "#6A9DB5", "fairy": "#E07BE0",
+}
+
+
 @dataclass(frozen=True)
 class ExpeditionDestination:
     id: str
@@ -177,6 +173,16 @@ class ExpeditionDestination:
     item_drop_chance: float
     possible_evo_items: Tuple[str, ...]
     rare_candy_chance: float
+    types: Tuple[str, ...] = ()  # Pokémon of these types bring back a little more
+
+    def matches(self, species) -> bool:
+        return species is not None and any(t in self.types for t in species.types)
+
+    @property
+    def types_label(self) -> str:
+        names = [L(*TYPE_NAMES[t]) for t in self.types]
+        # Three English names do not fit on one line of the destination button
+        return " ".join(names[:2]) + L(" ", "\n") + names[2] if len(names) > 2 else " ".join(names)
 
     @property
     def display_name(self) -> str:
@@ -197,39 +203,75 @@ EXPEDITION_DESTINATIONS: Tuple[ExpeditionDestination, ...] = (
         "viridian_forest", "🌲", "miracle-seed", "상록숲", "Viridian Forest",
         "가볍게 다녀오는 숲속 산책 · 코인 & 리프/태양의돌",
         "Quick forest stroll · Coins & Leaf/Sun Stone chance",
-        3600.0, 25, 45, 1500.0, 0.22,
-        ("leaf-stone", "sun-stone", "sweet-apple", "tart-apple"), 0.12,
+        3600.0, 18, 32, 1500.0, 0.16,
+        ("leaf-stone", "sun-stone", "sweet-apple", "tart-apple"), 0.09,
+        types=("grass", "bug", "poison"),
+    ),
+    ExpeditionDestination(
+        "poni_plains", "🌾", "sharp-beak", "포니광야", "Poni Plains",
+        "알로라의 탁 트인 들판: 코인 & 동글동글돌/빛의돌",
+        "Alola's wide-open plains: Coins & Oval/Shiny Stone",
+        3600.0, 18, 32, 1500.0, 0.16,
+        ("oval-stone", "shiny-stone", "moon-stone", "razor-fang"), 0.09,
+        types=("normal", "flying"),
     ),
     ExpeditionDestination(
         "mt_moon", "🌙", "moon-stone", "달맞이산", "Mt. Moon",
         "신비한 돌이 잠든 동굴 · 코인 & 달/빛의돌",
         "Mysterious moonlit cave · Coins & Moon/Shiny Stone",
-        7200.0, 50, 85, 3500.0, 0.35,
-        ("moon-stone", "shiny-stone", "oval-stone", "water-stone"), 0.18,
+        7200.0, 38, 62, 3500.0, 0.26,
+        ("moon-stone", "shiny-stone", "oval-stone", "water-stone"), 0.13,
+        types=("rock", "ground", "fairy"),
+    ),
+    ExpeditionDestination(
+        "shoal_cave", "🐚", "shoal-shell", "여울의 동굴", "Shoal Cave",
+        "밀물과 썰물이 드나드는 얼음 동굴: 코인 & 물/얼음의돌",
+        "Tidal cave with a frozen depth: Coins & Water/Ice Stone",
+        7200.0, 38, 62, 3500.0, 0.26,
+        ("water-stone", "ice-stone", "prism-scale", "razor-claw"), 0.13,
+        types=("water", "ice"),
     ),
     ExpeditionDestination(
         "power_plant", "⚡", "magnet", "무인발전소", "Power Plant",
         "전기가 흐르는 폐발전소 · 코인 & 천둥의돌/연결의 끈",
         "Abandoned power plant · Coins & Thunder Stone / Linking Cord",
-        10800.0, 80, 130, 5500.0, 0.45,
-        ("thunder-stone", "fire-stone", "linking-cord", "metal-alloy"), 0.25,
+        10800.0, 60, 95, 5500.0, 0.33,
+        ("thunder-stone", "fire-stone", "linking-cord", "metal-alloy"), 0.19,
+        types=("electric", "steel"),
+    ),
+    ExpeditionDestination(
+        "mt_chimney", "🌋", "lava-cookie", "굴뚝산", "Mt. Chimney",
+        "호연지방의 활화산 등반: 코인 & 불꽃의돌/연결의 끈",
+        "Climb Hoenn's active volcano: Coins & Fire Stone / Linking Cord",
+        10800.0, 60, 95, 5500.0, 0.33,
+        ("fire-stone", "dusk-stone", "linking-cord", "auspicious-armor"), 0.19,
+        types=("fire",),
     ),
     ExpeditionDestination(
         "cerulean_cave", "💎", "star-piece", "블루시티 동굴", "Cerulean Cave",
         "강한 포켓몬의 비경 · 높은 코인 & 진화 도구/이상한사탕",
         "Deep hidden cavern · Big coins & Evo Item / Rare Candy",
-        14400.0, 120, 185, 8500.0, 0.60,
-        ("dawn-stone", "dusk-stone", "ice-stone", "linking-cord", "prism-scale"), 0.35,
+        14400.0, 90, 135, 8500.0, 0.45,
+        ("dawn-stone", "dusk-stone", "ice-stone", "linking-cord", "prism-scale"), 0.26,
+        types=("psychic", "fighting"),
     ),
     ExpeditionDestination(
         "distortion_world", "🌌", "griseous-orb", "깨어진 세계", "Distortion World",
         "시공이 뒤틀린 원정 · 대량 코인 & 희귀 진화 도구",
         "Long rift expedition · Huge coins & rare Evo Items",
-        21600.0, 185, 270, 13000.0, 0.80,
+        21600.0, 140, 200, 13000.0, 0.60,
         ("auspicious-armor", "malicious-armor", "black-augurite", "peat-block", "cracked-pot", "unremarkable-teacup", "linking-cord"),
-        0.45,
+        0.33,
+        types=("ghost", "dragon", "dark"),
     ),
 )
+
+def expedition_coin_multiplier(rarities: List[str], average_level: float, type_matches: int) -> float:
+    """The bonuses add up instead of multiplying, so the best team earns 2.1 times the base coins."""
+    team = 0.40 if len(rarities) >= 3 else (0.20 if len(rarities) == 2 else 0.0)
+    rarity = sum({"rare": 0.03, "epic": 0.06, "legendary": 0.10}.get(r, 0.0) for r in rarities)
+    return 1.0 + team + rarity + average_level * 0.001 + EXPEDITION_TYPE_COIN_BONUS * type_matches
+
 
 EXPEDITION_BY_ID: Dict[str, ExpeditionDestination] = {d.id: d for d in EXPEDITION_DESTINATIONS}
 
@@ -287,6 +329,7 @@ class ExpeditionClaimResult:
     rare_candy_earned: bool
     evo_item_id_earned: Optional[str]
     participant_names: List[str]
+    type_matches: int = 0
 
 
 @dataclass

@@ -1,0 +1,240 @@
+# PokeRoam 2.0 Feature Guide
+
+[한국어](GUIDE.md) | **English**
+
+Everything you can do in PokeRoam, whether you just installed it or are coming from 1.9. For installation, see the [README](../README.en.md#quick-start).
+
+- [What's new in 2.0](#whats-new-in-20)
+- [Finding your way around](#finding-your-way-around)
+- [Eggs and growth](#eggs-and-growth)
+- [Playing on the desktop](#playing-on-the-desktop)
+- [Expeditions](#expeditions)
+- [Pokémon pages](#pokémon-pages)
+- [Desktop events](#desktop-events)
+- [Mini-games and fishing](#mini-games-and-fishing)
+- [Mega Evolution and Gigantamax](#mega-evolution-and-gigantamax)
+- [Coins and the shop](#coins-and-the-shop)
+- [Friends](#friends)
+- [FAQ](#faq)
+
+---
+
+## What's new in 2.0
+
+| Feature | In short |
+| :--- | :--- |
+| **Four desktop events** | A visitor, a Ditto, a Snorlax, or Team Rocket may show up on your desktop |
+| **Mini-games and fishing** | Earn coins with Berry Catch, Race, and a fishing pond |
+| **Eight expeditions with favored types** | Send Pokémon of the right type for bigger rewards |
+| **Pokémon pages** | Click a Pokédex cell or a name for its entry, evolutions, and your history together |
+| **Mega and Gigantamax pixel art** | All 124 forms now have their own look |
+| **Growth pace** | 450 EP per million tokens, no matter how much you use in a day. A new Egg takes about 4.2 days on time alone |
+
+Your Pokémon, Pokédex, and coins carry over.
+
+---
+
+## Finding your way around
+
+<p align="center"><img src="images/en/home.png" width="360" alt="Home tab"></p>
+
+Click the Poké Ball in the macOS menu bar, or in the Windows system tray, to open the window. Press the book button next to the title to open a short version of this guide inside the app.
+
+| Tab | What it is for |
+| :--- | :--- |
+| **Home** | Egg progress, today's tokens, and the Pokémon out on your desktop |
+| **Party** | All your Pokémon, and expeditions |
+| **Games** | Mini-games and fishing. On Windows, use the mini-game card on the Home tab |
+| **Shop** | Spend coins on items |
+| **Friends** | Your Friend Code, and inviting friends' Pokémon |
+| **Dex** | All 984 species. Click a cell to open its page |
+
+Settings open from the gear in the top right on macOS, and from the `Config` tab on Windows.
+
+---
+
+## Eggs and growth
+
+- Eggs grow with the time your computer is on and with the tokens your AI coding tools use. At 1x, every million tokens adds 450 EP regardless of daily usage. A new Egg hatches in about 4.2 days on time alone.
+- Pokémon out on your desktop level up the same way. If several are out, they share the experience.
+- Hatching a species you already have gives extra coins, and its Shiny chance is doubled.
+- When a Pokémon is ready to evolve, an `Evolve!` button appears. Experience keeps adding up until you press it. You can switch to automatic evolution in the settings.
+
+---
+
+## Playing on the desktop
+
+- **Move:** press and drag a Pokémon.
+- **Pet:** move the cursor close to it. A heart appears and friendship goes up. Some Pokémon need this to evolve.
+- **Choose your Lead:** click a Pokémon's picture on the Home or Party tab to make it your 👑 Lead. This is the one that visits your friends.
+- **Hide everything (Boss Key):** `⌘ + ⌥ + ⇧ + P` on macOS, `Ctrl + Alt + Shift + P` on Windows. Press it again to bring them back.
+
+---
+
+## Expeditions
+
+<p align="center"><img src="images/en/expedition.png" width="360" alt="Expeditions on the Party tab"></p>
+
+1. On the Party tab, set the Pokémon you want to send to `Rest`. Only resting Pokémon can go.
+2. Pick a destination and up to three Pokémon. A bigger team earns more coins (+20% for two, +40% for three). Higher rarity and levels add a little more, up to 2.1x in total.
+3. Press `Depart`, then collect the reward when the time is up.
+
+**Each Pokémon of a favored type adds 10% coins and 5 percentage points to the Evolution Item chance.** Matching Pokémon are marked in green.
+
+An expedition keeps going while the app or your computer is off.
+
+| Destination | Time | Base coins | Favored types | Evolution Items |
+| :--- | :---: | :---: | :--- | :--- |
+| Viridian Forest | 1h | 18 to 32 | Grass, Bug, Poison | Leaf Stone, Sun Stone, Sweet Apple, Tart Apple |
+| Poni Plains | 1h | 18 to 32 | Normal, Flying | Oval Stone, Shiny Stone, Moon Stone, Razor Fang |
+| Mt. Moon | 2h | 38 to 62 | Rock, Ground, Fairy | Moon Stone, Shiny Stone, Oval Stone, Water Stone |
+| Shoal Cave | 2h | 38 to 62 | Water, Ice | Water Stone, Ice Stone, Prism Scale, Razor Claw |
+| Power Plant | 3h | 60 to 95 | Electric, Steel | Thunder Stone, Fire Stone, Linking Cord, Metal Alloy |
+| Mt. Chimney | 3h | 60 to 95 | Fire | Fire Stone, Dusk Stone, Linking Cord, Auspicious Armor |
+| Cerulean Cave | 4h | 90 to 135 | Psychic, Fighting | Dawn Stone, Dusk Stone, Ice Stone, Linking Cord, Prism Scale |
+| Distortion World | 6h | 140 to 200 | Ghost, Dragon, Dark | Auspicious Armor, Malicious Armor, Black Augurite, Peat Block, Cracked Pot, Unremarkable Teacup, Linking Cord |
+
+You can also get Rare Candies and Egg experience. Longer expeditions give more.
+
+---
+
+## Pokémon pages
+
+<p align="center">
+<img src="images/en/detail-pet.png" width="330" alt="Page of your own Pikachu">
+<img src="images/en/detail-dex.png" width="330" alt="Pokédex page of Eevee">
+</p>
+
+- **Open:** click a Pokédex cell or the name of a Pokémon you own. `Back` returns to the list.
+- **Pokédex:** types, category, height and weight, the original Pokédex entry, evolution conditions, and good expeditions. Click an evolution to jump to its page.
+- **Your Pokémon:** also shows nature, friendship (shown as `Bond`), steps walked together, and the day it hatched.
+- **Not met yet:** only a silhouette, types, and rarity.
+- **Shiny:** once you have met a Shiny, press `✨ Show shiny` to see it.
+
+---
+
+## Desktop events
+
+One shows up every 5 to 10 minutes while your desktop is visible. **Missing one costs nothing.** They stay away while you use a full-screen app or are away from the computer.
+
+When an event appears, ❗ and ✨ blink next to the Egg in the macOS menu bar. On Windows, a yellow star blinks on the Poké Ball in the system tray.
+
+| | Event | What to do | Coins |
+| :---: | :--- | :--- | :---: |
+| <img src="images/event-visitor.png" width="150" alt="Mysterious Visitor"> | **Mysterious Visitor** | A Pokémon that is not in your party appears for a moment. Click it before it leaves. Shiny and Legendary visitors are rare. | Common 3<br>Rare 8<br>Shiny 15<br>Legendary 45 |
+| <img src="images/event-ditto.png" width="150" alt="Find the Ditto"> | **Find the Ditto** | A fake copy of your Pokémon joins in. Look at the face, color, and movement, then click the fake. | 3 to 6 |
+| <img src="images/event-snorlax.png" width="150" alt="Wake Up Snorlax"> | **Wake Up Snorlax** | Click it several times within 5 seconds to fill the gauge. | 4 |
+| <img src="images/event-balloon.png" width="150" alt="Rocket Balloon"> | **Rocket Balloon** | Click the claw coming down for your Pokémon. If you miss, your Pokémon still comes back. | 5 |
+
+In the settings you can turn off each event and change how often they appear and how hard they are. Hard gives less time but 25% more coins.
+
+---
+
+## Mini-games and fishing
+
+<p align="center"><img src="images/en/games.png" width="360" alt="Games tab"></p>
+
+Pick your player first. Only Pokémon out on your desktop can play.
+
+### Berry Catch (up to 12 coins)
+
+<p align="center"><img src="images/en/game-berry.png" width="420" alt="Berry Catch"></p>
+
+- Drag your Pokémon left and right to catch falling berries for 13 seconds.
+- Golden berries are worth 5x. A rotten berry breaks your combo.
+- Every five catches in a row raise your score multiplier.
+
+### Race (10 coins for 1st, 6 for 2nd)
+
+<p align="center"><img src="images/game-race.png" width="620" alt="Race"></p>
+
+- A one-on-one race just below the menu bar on macOS, or just above the taskbar on Windows.
+- Press `Space` to jump the hurdles. Being at the top of your jump right over a hurdle gives you a speed boost.
+- You need at least two jumps and a finish to earn coins. Press `Esc` to quit.
+
+### Fishing (0 to 20 coins, rarely an item)
+
+<p align="center"><img src="images/game-fishing.png" width="420" alt="Fishing pond"></p>
+
+- Press `Open Pond`, then drop a Pokémon on the pond.
+- A `!` appears every 2 to 5 minutes. Click within 5 seconds to land the catch. It is easy to leave running while you work.
+- A treasure chest gives 20 coins. Very rarely you get a Rare Candy or an Evolution Stone.
+
+**Daily rewards:** Berry Catch and Race together pay in full for the first 60 coins of the day, half for the next 60, and 10% after that. This resets at midnight. Fishing and desktop events have no such limit.
+
+---
+
+## Mega Evolution and Gigantamax
+
+<p align="center"><img src="images/forms.png" width="620" alt="Mega and Gigantamax forms"></p>
+
+1. Buy a **Mega Stone** (700 coins) or **Max Soup** (800 coins) in the `Evolution` section of the shop.
+2. On the Party tab, press the `Unlock` button under that Pokémon. If it has several forms, as Charizard does, choose X or Y.
+3. Once unlocked, a form is yours for good, and you can switch back to the normal look at any time.
+
+The 93 Mega forms have a rainbow outline. The 31 Gigantamax forms have a crimson outline and clouds. The pictures are downloaded once, the first time they are needed.
+
+---
+
+## Coins and the shop
+
+<p align="center"><img src="images/en/shop.png" width="360" alt="Evolution shop"></p>
+
+**Ways to earn coins**
+
+| Source | Coins |
+| :--- | :--- |
+| Time | 0.5 per hour |
+| Tokens | 0.35 per 1 million tokens |
+| Hatching | 15 (Shiny 60) |
+| Hatching a duplicate, extra | Common 20, Rare 40, Epic 75, Legendary 120 |
+| Evolving | 25 |
+| Reaching Lv.100 | Common 80, Rare 160, Epic 300, Legendary 500 |
+| Expeditions, mini-games, desktop events | See above |
+| Send to Professor | Common 30, Rare 60, Epic 120, Legendary 250 (double for Shiny) |
+
+**Popular items**
+
+| Item | Price | Effect |
+| :--- | :---: | :--- |
+| Rare Candy | 250 | 5 levels of experience and +15 friendship |
+| Everstone | 300 | Stops evolution while held. You get it back when removed |
+| Rare Egg Booster | 500 | Your next Egg is Rare or better |
+| Shiny Charm | 1,200 | Permanently raises the Shiny chance of every Egg. Up to 4 (from 1/256 to 1/16) |
+| Evolution Stones and items | 300 to 400 | The top of the Evolution shop suggests what you can use right now |
+
+To use `Send to Professor`, right-click a Pokémon on the Party tab on macOS, or press the button on the Party tab on Windows. Pokémon you send away do not come back.
+
+---
+
+## Friends
+
+1. Send a friend the 6-character code on your Friends tab. No account or sign-in is needed.
+2. Enter a friend's code to see their party. macOS and Windows work together.
+3. Press `Invite` to bring a friend's Lead Pokémon to your desktop. Up to three can visit at once.
+
+**Changing your name:** on macOS, press `Setup` on the Friends tab to show the `Name` field. On Windows, the field is already there. Type your name, then press `Sync Now` to save it and share it with friends.
+
+Pokémon you first see in a friend's party are marked with a faded Poké Ball in your Pokédex.
+
+---
+
+## FAQ
+
+**How do I update?**
+When a new version is out, `⬆️ v… pull` appears at the top of the window. The app does not update itself, so follow the steps below. Your save data stays.
+
+- **macOS:** download the zip from [Releases](https://github.com/hardwoong/PokeRoam/releases/latest), replace the app, and open it again.
+- **Windows:** download the new exe from [Releases](https://github.com/hardwoong/PokeRoam/releases/latest), replace the old one, and open it again. If you run it from a cloned folder, run `git pull` and restart the app.
+
+**Does an expedition reset if I turn off my computer?**
+No. Time keeps passing while it is off. If the time is up when you come back, you can collect the reward right away.
+
+**Will it get in the way of my work?**
+Pokémon stay on the desktop, behind your windows. Sound is off by default, and you can turn off desktop events in the settings.
+
+**Does it read my prompts or code?**
+No. It only reads token counts, on your own computer. See [Privacy](../README.en.md#privacy--network-transparency).
+
+**Can I continue on another computer?**
+Yes, with Cloud Save in the settings. It needs a GitHub token with the `gist` permission.

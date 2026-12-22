@@ -1,0 +1,54 @@
+name: Windows mini-games
+on:
+  push:
+    paths: ['windows/**', 'Sources/PokeRoam/Resources/**', '.github/workflows/windows.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: windows
+    env:
+      REQUIRE_QT: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt -r requirements-build.txt
+      - run: python main.py --self-test
+      - run: python -m unittest discover -s tests -v
+      - name: Run UI tests with native Windows widgets
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python -m unittest discover -s tests -p test_desktop.py -v
+      - run: python make_ico.py
+      - run: >
+          python -m PyInstaller --noconfirm --onefile --windowed --name PokeRoam
+          --icon PokeRoam.ico
+          --add-data "../Sources/PokeRoam/Resources/pokemon_catalog.json;."
+          --add-data "../Sources/PokeRoam/Resources/version.json;."
+          --add-data "../Sources/PokeRoam/Resources/pokedex_text.json;."
+          --add-data "pokeroam/gimmighoul_coin.png;."
+          --add-data "pokeroam/pond.png;."
+          --add-data "../Sources/PokeRoam/Resources/guide;guide" main.py
+      - shell: pwsh
+        run: |
+          $app = Start-Process dist/PokeRoam.exe -ArgumentList '--self-test' -Wait -PassThru
+          exit $app.ExitCode
+      # Attach this file to the GitHub Release
+      - shell: pwsh
+        run: |
+          $version = (Get-Content ../Sources/PokeRoam/Resources/version.json -Raw | ConvertFrom-Json).version
+          Move-Item dist/PokeRoam.exe "dist/PokeRoam-v${version}-Windows-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokeRoam-Windows
+          path: windows/dist/*.exe
+          if-no-files-found: error

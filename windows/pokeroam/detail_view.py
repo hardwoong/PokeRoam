@@ -1,0 +1,403 @@
+"""Detail page of one Pokémon, opened from the Pokédex or from the name of an owned Pokémon."""
+from __future__ import annotations
+
+import datetime
+import math
+from html import escape
+from typing import Callable, List, Optional, Tuple
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+
+from .catalog import PokedexText, PokemonCatalog, PokemonEvolution, PokemonSpecies
+from .game_state import APPLE_EPOCH_OFFSET, GameStore, OwnedPokemon
+from .l10n import L
+from .living_desktop import EXPEDITION_DESTINATIONS, TYPE_COLOR_HEX, TYPE_NAMES
+from .sprite_manager import QtSpriteManager
+from .tray_ui import EvoItemIconLabel, PokemonThumbLabel, build_pokeball_pixmap
+
+CENTER = Qt.AlignmentFlag.AlignCenter
+GRAY = "#9AA4B2"
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+class PortraitLabel(PokemonThumbLabel):
+    """Large moving picture without the empty border of the frames."""
+
+    def _on_anim_loaded(self, data) -> None:
+        from .front_art import trimmed
+
+        if data and data[0]:
+            data = [QPixmap.fromImage(f) for f in trimmed([pm.toImage() for pm in data[0]])], data[1]
+        super()._on_anim_loaded(data)
+
+
+class SilhouetteLabel(PokemonThumbLabel):
+    """Shape only, for Pokémon that have not been met yet."""
+
+    def _apply_pixmap(self, pm: QPixmap) -> None:
+        from .front_art import trimmed
+
+        shape = QPixmap.fromImage(trimmed([pm.toImage()])[0])
+        p = QPainter(shape)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        p.fillRect(shape.rect(), QColor(116, 126, 146))
+        p.end()
+        super()._apply_pixmap(shape)
+
+
+def on_click(widget: QWidget, action: Callable[[], None]) -> None:
+    """Makes a plain widget work like a button."""
+    widget.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def released(event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and widget.rect().contains(event.position().toPoint()):
+            action()
+
+    widget.mousePressEvent = lambda event: event.accept()
+    widget.mouseReleaseEvent = released
+
+
+def _text(text: str, size: int = 12, color: str = "#ECEFF4", bold: bool = False) -> QLabel:
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setStyleSheet(f"font-size: {size}px; color: {color}; font-weight: {'bold' if bold else 'normal'};")
+    return label
+
+
+def _rgba(hex_color: str, alpha: float) -> str:
+    c = QColor(hex_color)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
+
+
+class PokemonDetailPage(QWidget):
+    def __init__(self, store: GameStore, sprites: QtSpriteManager, on_change: Callable[[], None]) -> None:
+        super().__init__()
+        self.store, self.sprites, self.on_change = store, sprites, on_change
+        self.pages: List[Tuple[int, Optional[str]]] = []
+        self._shown = None
+        self._shiny = False
+        self.setStyleSheet("QLabel { background: transparent; }")
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(6)
+        self.back_btn = QPushButton()
+        self.back_btn.setStyleSheet("background: transparent; color: #6FB1FF; font-weight: bold; padding: 4px 6px; text-align: left;")
+        self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_btn.clicked.connect(self.back)
+        root.addWidget(self.back_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.back)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        root.addWidget(self.scroll)
+
+    # MARK: Moving between pages
+
+    @property
+    def is_open(self) -> bool:
+        return bool(self.pages)
+
+    def open(self, species_id: int, pet_id: Optional[str] = None) -> None:
+        self.pages.append((species_id, pet_id))
+        self._shiny = False
+        self.on_change()
+
+    def back(self) -> None:
+        if self.pages:
+            self.pages.pop()
+            self._shiny = False
+            self.on_change()
+
+    def _pet(self) -> Optional[OwnedPokemon]:
+        return next((p for p in self.store.owned if p.id == self.pages[-1][1]), None)
+
+    def _known(self, species_id: int) -> str:
+        if species_id in self.store.discovered_species_ids:
+            return "caught"
+        return "seen" if species_id in self.store.seen_species_ids else "unknown"
+
+    def refresh(self) -> None:
+        """Rebuilds the page only when something on it changed, so the picture keeps moving."""
+        pet = self._pet()
+        # Follows the owned Pokémon if it evolves while its page is open.
+        species = PokemonCatalog.shared().species(pet.species_id if pet else self.pages[-1][0])
+        if species is None:
+            return self.back()
+        state = (
+            len(self.pages), self.pages[-1], species.id, self._shiny, L("ko", "en"), datetime.date.today(),
+            len(self.store.discovered_species_ids), len(self.store.seen_species_ids), len(self.store.discovered_shiny_ids),
+            pet and (pet.active_form_id, pet.level, self._exp_to_next(pet), int(pet.friendship), pet.steps_walked),
+        )
+        if state == self._shown:
+            return
+        same_page = self._shown is not None and self._shown[:2] == state[:2]
+        position = self.scroll.verticalScrollBar().value() if same_page else 0
+        self._shown = state
+        self.back_btn.setText(L("‹ 뒤로", "‹ Back"))
+
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(0, 0, 4, 0)
+        box.setSpacing(8)
+        box.addWidget(self._hero(species, pet))
+        if pet:
+            box.addWidget(self._pet_card(pet))
+        box.addWidget(self._entry_card(species))
+        box.addWidget(self._evolution_card(species))
+        box.addWidget(self._expedition_card(species))
+        box.addStretch()
+        self.scroll.setWidget(page)
+        page.adjustSize()
+        self.scroll.verticalScrollBar().setValue(position)
+
+    # MARK: Top
+
+    def _hero(self, species: PokemonSpecies, pet: Optional[OwnedPokemon]) -> QFrame:
+        known = self._known(species.id)
+        tint = TYPE_COLOR_HEX[species.types[0]] if species.types else "#888888"
+        can_show_shiny = pet is None and species.id in self.store.discovered_shiny_ids
+        shiny = pet.is_shiny if pet else (can_show_shiny and self._shiny)
+
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hero.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        hero.setStyleSheet(
+            "QFrame#hero { border-radius: 10px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            f"stop:0 {_rgba(tint, 0.24)}, stop:1 {_rgba(tint, 0.07)}); }}"
+        )
+        row = QHBoxLayout(hero)
+        row.setContentsMargins(10, 10, 10, 10)
+        row.setSpacing(12)
+        if known == "unknown":
+            picture = SilhouetteLabel(species, False, self.sprites, size=108)
+        else:
+            picture = PortraitLabel(
+                species, shiny, self.sprites, size=108, special_form=pet.active_special_form if pet else None, animated=True
+            )
+        picture.setStyleSheet(f"background: {_rgba(tint, 0.20)}; border-radius: 10px;")
+        row.addWidget(picture)
+
+        info = QVBoxLayout()
+        info.setSpacing(5)
+        info.addStretch()
+        number = QHBoxLayout()
+        number.setSpacing(5)
+        number.addWidget(_text(f"#{species.dex}", 11, GRAY))
+        if known != "unknown":
+            ball = QLabel()
+            ball.setPixmap(build_pokeball_pixmap(12, grayscale=known == "seen"))
+            number.addWidget(ball)
+        number.addStretch()
+        info.addLayout(number)
+
+        name = "???" if known == "unknown" else (pet.display_name if pet else species.display_name)
+        title = _text("", 17 if len(name) < 14 else 13, bold=True)
+        title.setTextFormat(Qt.TextFormat.RichText)
+        symbol = pet.gender_symbol if pet else ""
+        sex_color = "#60A5FA" if symbol == "♂" else "#F472B6"
+        title.setText(escape(name) + (f" <span style='color:{sex_color};'>{symbol}</span>" if symbol else "") + (" ✨" if shiny else ""))
+        title.setWordWrap(True)
+        info.addWidget(title)
+        entry = PokedexText.of(species.id)
+        if known != "unknown" and entry:
+            info.addWidget(_text(entry.genus, 11, GRAY))
+
+        chips = QHBoxLayout()
+        chips.setSpacing(5)
+        for t in species.types:
+            chips.addWidget(self._chip(L(*TYPE_NAMES[t]), TYPE_COLOR_HEX[t], filled=True))
+        chips.addWidget(self._chip(species.rarity_label, species.rarity_color_hex))
+        chips.addStretch()
+        info.addLayout(chips)
+        if can_show_shiny:
+            swap = self._chip(L("일반 모습 보기", "Show normal") if shiny else L("✨ 이로치 보기", "✨ Show shiny"), "#F59E0B")
+            on_click(swap, self._toggle_shiny)
+            info.addWidget(swap, alignment=Qt.AlignmentFlag.AlignLeft)
+        info.addStretch()
+        row.addLayout(info, 1)
+        return hero
+
+    def _toggle_shiny(self) -> None:
+        self._shiny = not self._shiny
+        self.refresh()
+
+    # MARK: My Pokémon
+
+    @staticmethod
+    def _exp_to_next(pet: OwnedPokemon) -> int:
+        goal = PokemonCatalog.shared().ep_threshold(pet.species_id, pet.level + 1)
+        return math.ceil(max(0.0, goal - pet.growth_ep))
+
+    def _pet_card(self, pet: OwnedPokemon) -> QFrame:
+        card, box = self._card(L("나와 함께한 기록", "Our Journey"))
+        line = QHBoxLayout()
+        line.addWidget(_text(f"Lv.{pet.level}", 14, bold=True))
+        line.addStretch()
+        exp = self._exp_to_next(pet)
+        line.addWidget(_text(
+            L("최고 레벨 달성", "Max level reached") if pet.level >= 100
+            else L(f"다음 레벨까지 {exp:,} EP", f"{exp:,} EP to next level"), 11, GRAY,
+        ))
+        box.addLayout(line)
+        bar = QProgressBar()
+        bar.setRange(0, 1000)
+        bar.setValue(int(pet.level_progress * 1000))
+        bar.setTextVisible(False)
+        bar.setStyleSheet(
+            "QProgressBar { background-color: #1A1D24; border-radius: 4px; height: 8px; }"
+            "QProgressBar::chunk { background-color: #22C55E; border-radius: 4px; }"
+        )
+        box.addWidget(bar)
+
+        born = datetime.datetime.fromtimestamp(pet.hatched_at + APPLE_EPOCH_OFFSET).date()
+        days = max(0, (datetime.date.today() - born).days) + 1  # the day it hatched counts as day 1
+        box.addLayout(self._facts(
+            (L("성격", "Nature"), pet.nature_display),
+            (L("친밀도", "Bond"), f"{int(pet.friendship)}%"),
+            (L("함께 걸은 걸음", "Steps walked"), L(f"{pet.steps_walked:,}걸음", f"{pet.steps_walked:,}")),
+            (L("태어난 날", "Hatched"), L(f"{born.month}월 {born.day}일 ({days}일째)", f"{MONTHS[born.month - 1]} {born.day} (day {days})")),
+        ))
+        return card
+
+    # MARK: Pokédex entry
+
+    def _entry_card(self, species: PokemonSpecies) -> QFrame:
+        card, box = self._card(L("도감 설명", "Pokédex Entry"))
+        known, entry = self._known(species.id), PokedexText.of(species.id)
+        if known == "caught" and entry:
+            text = _text(entry.text, 12)
+            text.setWordWrap(True)
+            box.addWidget(text)
+            box.addLayout(self._facts((L("키", "Height"), entry.height_label), (L("몸무게", "Weight"), entry.weight_label)))
+        else:
+            hint = _text(
+                L("친구 파티에서 본 포켓몬이에요. 직접 만나면 설명이 열려요.", "Seen in a friend's party. Meet one yourself to read its entry.")
+                if known == "seen"
+                else L("아직 만나지 못한 포켓몬이에요. 알에서 태어나거나 진화하면 도감이 채워져요.", "Not met yet. Hatch or evolve one to fill in its entry."),
+                11, GRAY,
+            )
+            hint.setWordWrap(True)
+            box.addWidget(hint)
+        return card
+
+    # MARK: Evolution
+
+    def _evolution_card(self, species: PokemonSpecies) -> QFrame:
+        card, box = self._card(L("진화", "Evolution"))
+        root = PokemonCatalog.shared().line_root(species)
+        if root.evolutions:
+            box.addWidget(self._branch(root, None, species.id), alignment=Qt.AlignmentFlag.AlignHCenter)
+        else:
+            box.addWidget(_text(L("진화하지 않는 포켓몬이에요.", "Does not evolve."), 11, GRAY))
+        return card
+
+    def _branch(self, species: PokemonSpecies, evo: Optional[PokemonEvolution], current: int) -> QWidget:
+        """One species, then an arrow, then everything it can become."""
+        cell = self._cell(species, evo, current)
+        found = [(e, PokemonCatalog.shared().species(e.to_id)) for e in species.evolutions]
+        following = [(e, s) for e, s in found if s is not None]
+        if not following:
+            return cell
+        branch = QWidget()
+        branch.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(branch)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        row.addWidget(cell, alignment=Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(_text("›", 16, "#6B7280", bold=True))
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        columns = 3 if len(following) > 3 else 1
+        for i, (e, s) in enumerate(following):
+            grid.addWidget(self._branch(s, e, current), i // columns, i % columns)
+        row.addLayout(grid)
+        return branch
+
+    def _cell(self, species: PokemonSpecies, evo: Optional[PokemonEvolution], current: int) -> QFrame:
+        known = self._known(species.id)
+        cell = QFrame()
+        cell.setObjectName("cell")
+        cell.setFixedWidth(76)
+        shade = "rgba(76,154,255,0.20)" if species.id == current else "transparent"
+        cell.setStyleSheet(f"QFrame#cell {{ background: {shade}; border-radius: 8px; }}")
+        box = QVBoxLayout(cell)
+        box.setContentsMargins(0, 5, 0, 5)
+        box.setSpacing(2)
+        kind = SilhouetteLabel if known == "unknown" else PokemonThumbLabel
+        picture = kind(species, False, self.sprites, size=44)
+        picture.setStyleSheet("background: transparent; color: #888;")
+        box.addWidget(picture, alignment=CENTER)
+        label = "???" if known == "unknown" else species.display_name
+        name = _text(label, 10 if len(label) < 11 else 9, bold=species.id == current)
+        name.setAlignment(CENTER)
+        name.setWordWrap(True)
+        box.addWidget(name)
+        if evo:
+            need = _text(evo.condition_label, 9, GRAY)
+            need.setAlignment(CENTER)
+            need.setWordWrap(True)
+            box.addWidget(need)
+        if species.id != current:
+            on_click(cell, lambda s=species.id: self.open(s))
+        return cell
+
+    # MARK: Expeditions
+
+    def _expedition_card(self, species: PokemonSpecies) -> QFrame:
+        card, box = self._card(L("유리한 탐험지", "Good Expeditions"))
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        for dest in EXPEDITION_DESTINATIONS:
+            if not dest.matches(species):
+                continue
+            place = QFrame()
+            place.setObjectName("place")
+            place.setStyleSheet("QFrame#place { background: rgba(255,255,255,0.08); border-radius: 11px; }")
+            inner = QHBoxLayout(place)
+            inner.setContentsMargins(8, 3, 9, 3)
+            inner.setSpacing(4)
+            inner.addWidget(EvoItemIconLabel(dest.sprite_slug, self.sprites, size=16))
+            inner.addWidget(_text(dest.display_name, 11))
+            row.addWidget(place)
+        row.addStretch()
+        box.addLayout(row)
+        return card
+
+    # MARK: Pieces
+
+    @staticmethod
+    def _card(title: str) -> Tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(12, 10, 12, 11)
+        box.setSpacing(7)
+        box.addWidget(_text(title, 11, GRAY, bold=True))
+        return card, box
+
+    @staticmethod
+    def _facts(*facts: Tuple[str, str]) -> QGridLayout:
+        grid = QGridLayout()
+        grid.setSpacing(7)
+        for i, (title, value) in enumerate(facts):
+            box = QVBoxLayout()
+            box.setSpacing(1)
+            box.addWidget(_text(title, 10, GRAY))
+            box.addWidget(_text(value, 12, bold=True))
+            grid.addLayout(box, i // 2, i % 2)
+            grid.setColumnStretch(i % 2, 1)
+        return grid
+
+    @staticmethod
+    def _chip(text: str, color: str, filled: bool = False) -> QLabel:
+        chip = QLabel(text)
+        chip.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 7px; border-radius: 6px; "
+            f"background: {color if filled else _rgba(color, 0.22)}; color: {'#FFFFFF' if filled else color};"
+        )
+        return chip

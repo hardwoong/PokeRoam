@@ -125,3 +125,84 @@ def create_boss_hotkey_filter(on_trigger: Callable[[], None]):
             return False, 0
 
     return _BossKeyFilter()
+
+
+def desktop_available(x: int, y: int, topmost: bool) -> bool:
+    """Check native screen pixels only when an event is due. Never read window titles."""
+    if not IS_WINDOWS:
+        return True
+    user = ctypes.windll.user32
+
+    class LastInput(ctypes.Structure):
+        _fields_ = [("size", wintypes.UINT), ("tick", wintypes.DWORD)]
+
+    info = LastInput(ctypes.sizeof(LastInput), 0)
+    if user.GetLastInputInfo(ctypes.byref(info)):
+        if (ctypes.windll.kernel32.GetTickCount() - info.tick) & 0xffffffff > 120000:
+            return False
+    user.GetForegroundWindow.restype = wintypes.HWND
+    front = user.GetForegroundWindow()
+    if not front:
+        return False
+
+    def desktop(hwnd):
+        name = ctypes.create_unicode_buffer(64)
+        user.GetClassNameW(wintypes.HWND(hwnd), name, 64)
+        return name.value in ("WorkerW", "Progman")
+
+    if not desktop(front):
+        class Monitor(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("rect", wintypes.RECT),
+                        ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+        mon = Monitor(ctypes.sizeof(Monitor))
+        user.MonitorFromPoint.restype = wintypes.HANDLE
+        handle = user.MonitorFromPoint(wintypes.POINT(x, y), 2)
+        rect = wintypes.RECT()
+        if user.GetMonitorInfoW(wintypes.HANDLE(handle), ctypes.byref(mon)) and user.GetWindowRect(
+                wintypes.HWND(front), ctypes.byref(rect)):
+            if (rect.left <= mon.rect.left and rect.top <= mon.rect.top and
+                    rect.right >= mon.rect.right and rect.bottom >= mon.rect.bottom):
+                return False
+    if topmost:
+        return True
+    user.WindowFromPoint.restype = wintypes.HWND
+    user.GetAncestor.restype = wintypes.HWND
+    hit = user.WindowFromPoint(wintypes.POINT(x, y))
+    return bool(hit and desktop(user.GetAncestor(wintypes.HWND(hit), 2)))
+
+
+def previous_work_window():
+    """Remember a normal foreground app before the tray dashboard opens."""
+    if not IS_WINDOWS:
+        return None
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    hwnd = user.GetForegroundWindow()
+    if not hwnd:
+        return None
+    name = ctypes.create_unicode_buffer(64)
+    user.GetClassNameW(wintypes.HWND(hwnd), name, 64)
+    if name.value in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"):
+        return None
+    pid = wintypes.DWORD()
+    user.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    if not pid.value or pid.value == ctypes.windll.kernel32.GetCurrentProcessId():
+        return None
+    return hwnd, pid.value
+
+
+def restore_work_window(previous, race_hwnd):
+    """Respect an Alt-Tab during the race and a closed or replaced work window."""
+    if not IS_WINDOWS or not previous:
+        return
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    if user.GetForegroundWindow() != race_hwnd:
+        return
+    hwnd, pid = previous
+    target = wintypes.HWND(hwnd)
+    owner = wintypes.DWORD()
+    user.GetWindowThreadProcessId(target, ctypes.byref(owner))
+    if owner.value == pid and user.IsWindowVisible(target) and not user.IsIconic(target):
+        user.SetForegroundWindow(target)

@@ -122,6 +122,27 @@ class SpriteDiskCache:
         except Exception:
             return None
 
+    def fetch_front_picture(self, front_id: int, is_shiny: bool) -> Optional[bytes]:
+        """Battle picture of a special form (same cache name as on macOS)."""
+        local = self.animated_cache_dir / f"front_{front_id}_{'shiny' if is_shiny else 'normal'}.png"
+        try:
+            data = local.read_bytes()
+            if data:
+                return data
+        except OSError:
+            pass
+        url = f"{POKEAPI_SPRITE_BASE}/pokemon/{'shiny/' if is_shiny else ''}{front_id}.png"
+        req = urllib.request.Request(url, headers={"User-Agent": "PokeRoam-Win/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = resp.read() if resp.status == 200 else b""
+            if not data:
+                return None
+            local.write_bytes(data)
+            return data
+        except Exception:
+            return None
+
     def fetch_item_png(self, item_key: str) -> Optional[bytes]:
         rel = ITEM_SPRITE_PATHS.get(item_key)
         if not rel:
@@ -302,6 +323,8 @@ class PokemonSpriteSet:
     species_id: int
     is_shiny: bool
     clips: Dict[str, ParsedAnimClip]
+    is_front_art: bool = False
+    thumb_frames: Optional[List[object]] = None  # Idle frames without the empty border
 
     def clip(self, action: str) -> Optional[ParsedAnimClip]:
         if action in self.clips:
@@ -314,6 +337,8 @@ class PokemonSpriteSet:
 
     @property
     def preview_pixmap(self):
+        if self.thumb_frames:
+            return self.thumb_frames[0]
         c = self.clip("Idle") or self.clip("Walk")
         return c.frame(0, 0) if c else None
 
@@ -331,6 +356,23 @@ class QtSpriteManager:
         self._item_memory: Dict[str, object] = {}
         self._item_pending: Dict[str, List[Callable[[Optional[object]], None]]] = {}
         self._pending: Dict[str, List[Callable[[Optional[PokemonSpriteSet]], None]]] = {}
+
+    @staticmethod
+    def _notify(callbacks, result) -> None:
+        for callback in callbacks:
+            try:
+                callback(result)
+            except RuntimeError:  # its widget was replaced while the picture was loading
+                pass
+
+    def has_shiny_frames(self, species):
+        return bool(species.shiny_path and next((self._disk.cache_dir/species.shiny_path).glob("*-Anim.png"), None))
+
+    def cached_species(self):
+        try:
+            return {int(d.name) for d in self._disk.cache_dir.iterdir() if d.name.isdigit()}
+        except OSError:
+            return set()
 
     def get_cached_item(self, item_key: str):
         return self._item_memory.get(item_key)
@@ -364,8 +406,7 @@ class QtSpriteManager:
                 if pm is not None:
                     self._item_memory[key] = pm
                 cbs = self._item_pending.pop(key, [])
-                for cb in cbs:
-                    cb(pm)
+                self._notify(cbs, pm)
 
             self._invoker(on_main)
 
@@ -400,8 +441,7 @@ class QtSpriteManager:
                 if pm is not None:
                     self._item_memory[item_key] = pm
                 cbs = self._item_pending.pop(item_key, [])
-                for cb in cbs:
-                    cb(pm)
+                self._notify(cbs, pm)
 
             self._invoker(on_main)
 
@@ -413,6 +453,8 @@ class QtSpriteManager:
         is_shiny: bool,
         special_form: Optional[PokemonSpecialForm],
     ) -> Tuple[str, bool, Optional[PokemonSpecialForm]]:
+        if special_form and special_form.front_sprite_id:
+            return f"{species.dex}-{special_form.form_id}-{'shiny' if is_shiny else 'normal'}", is_shiny, special_form
         custom_form = special_form if (special_form and special_form.has_custom_sprite and special_form.sprite_path) else None
         if custom_form is not None:
             use_shiny = is_shiny and (custom_form.shiny_path is not None)
@@ -451,32 +493,34 @@ class QtSpriteManager:
             gif_bytes: Optional[bytes] = None
             if special_form is None and species.id <= 649:
                 gif_bytes = self._disk.fetch_bw_animated_gif(species.id, is_shiny)
-            raw_res = None if gif_bytes else self._disk.fetch_species_raw(species, use_shiny, custom_form)
+            fetched = None if gif_bytes else self._fetch(species, use_shiny, custom_form)
 
             def on_main() -> None:
                 result: Optional[Tuple[List[object], List[int]]] = None
                 if gif_bytes:
                     result = self._decode_gif_frames(gif_bytes)
-                if result is None and raw_res:
-                    sprite_set = self._build_qpixmaps(species.id, raw_res)
+                keep = True
+                if result is None and fetched:
+                    sprite_set = self._build(species, custom_form, use_shiny, fetched)
                     if sprite_set:
-                        self._memory[key] = sprite_set
+                        keep = self._is_final(sprite_set, custom_form)
+                        if keep:
+                            self._memory[key] = sprite_set
                         clip = sprite_set.clip("Idle") or sprite_set.clip("Walk")
                         if clip and clip.frame_count > 0:
                             frames = []
                             delays = []
                             for i in range(clip.frame_count):
-                                f = clip.frame(0, i)
+                                f = sprite_set.thumb_frames[i] if sprite_set.thumb_frames else clip.frame(0, i)
                                 if f is not None:
                                     frames.append(f)
                                     delays.append(max(int(clip.duration_seconds(i) * 1000), 50))
                             if frames:
                                 result = (frames, delays)
-                if result is not None:
+                if result is not None and keep:
                     self._anim_thumb_memory[key] = result
                 cbs = self._anim_thumb_pending.pop(key, [])
-                for cb in cbs:
-                    cb(result)
+                self._notify(cbs, result)
 
             self._invoker(on_main)
 
@@ -532,24 +576,53 @@ class QtSpriteManager:
         self._pending[key] = [callback]
 
         def worker() -> None:
-            raw_res = self._disk.fetch_species_raw(species, use_shiny, custom_form)
+            fetched = self._fetch(species, use_shiny, custom_form)
 
             def on_main() -> None:
-                sprite_set = self._build_qpixmaps(species.id, raw_res) if raw_res else None
-                if sprite_set is not None:
+                sprite_set = self._build(species, custom_form, use_shiny, fetched)
+                if sprite_set is not None and self._is_final(sprite_set, custom_form):
                     self._memory[key] = sprite_set
                 cbs = self._pending.pop(key, [])
-                for cb in cbs:
-                    cb(sprite_set)
+                self._notify(cbs, sprite_set)
 
             self._invoker(on_main)
 
         self._executor.submit(worker)
 
+    def _fetch(self, species: PokemonSpecies, use_shiny: bool, form: Optional[PokemonSpecialForm]):
+        """(battle picture, walking sprites). A special form without its picture falls back to the plain sprites."""
+        if form is not None and form.front_sprite_id:
+            picture = self._disk.fetch_front_picture(form.front_sprite_id, use_shiny)
+            return picture, None if picture else self._disk.fetch_species_raw(species, use_shiny, None)
+        return None, self._disk.fetch_species_raw(species, use_shiny, form)
+
+    @staticmethod
+    def _is_final(sprite_set: PokemonSpriteSet, form: Optional[PokemonSpecialForm]) -> bool:
+        """A fallback is not remembered, so the real picture is tried again next time."""
+        return sprite_set.is_front_art == bool(form is not None and form.front_sprite_id)
+
+    def _build(self, species: PokemonSpecies, form: Optional[PokemonSpecialForm], use_shiny: bool, fetched):
+        picture_bytes, raw_res = fetched
+        if picture_bytes and form is not None:
+            from PySide6.QtGui import QImage, QPixmap
+            from .front_art import build_clips, trimmed
+
+            picture = QImage()
+            if picture.loadFromData(picture_bytes, "PNG"):
+                clips = build_clips(picture, form.kind)
+                idle = [pm.toImage() for pm in clips["Idle"].frames[0]]
+                return PokemonSpriteSet(
+                    species.id, use_shiny, clips, is_front_art=True,
+                    thumb_frames=[QPixmap.fromImage(f) for f in trimmed(idle)],
+                )
+            return None
+        return self._build_qpixmaps(species.id, raw_res, form.kind if form else None) if raw_res else None
+
     @staticmethod
     def _build_qpixmaps(
         species_id: int,
         raw_res: Tuple[bool, Dict[str, Tuple[RawAnimMeta, bytes]]],
+        glow: Optional[str] = None,
     ) -> Optional[PokemonSpriteSet]:
         from PySide6.QtGui import QImage, QPixmap
 
@@ -572,6 +645,10 @@ class QtSpriteManager:
                 row_frames: List[object] = []
                 for c in range(expected_cols):
                     sub = img.copy(c * fw, r * fh, fw, fh)
+                    if glow:
+                        from .front_art import outlined
+
+                        sub = outlined(sub, glow)
                     row_frames.append(QPixmap.fromImage(sub))
                 if row_frames:
                     frames.append(row_frames)

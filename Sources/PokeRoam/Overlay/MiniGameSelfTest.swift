@@ -1,0 +1,992 @@
+#if DEBUG
+import AppKit
+import QuartzCore
+import SwiftUI
+
+/// Headless check of events and mini-games: `PokeRoam --minigame-test [snapshot folder]`.
+/// Uses a simulated clock and an overlay window that is never shown. Only runs on an isolated save
+/// (POKEROAM_DEV and CFFIXED_USER_HOME set), because it earns coins and moves Pokémon around.
+@MainActor
+enum MiniGameSelfTest {
+    private static var now: TimeInterval = CACurrentMediaTime()
+    private static var failures: [String] = []
+    private static var checks = 0
+    private static var snapshotDir: URL?
+    private static let cursorAway = CGPoint(x: 5, y: 5)
+
+    private static var stage: RoamingOverlayController { .shared }
+    private static var games: MiniGameManager { .shared }
+    private static var store: GameStore { .shared }
+
+    static func launch() {
+        let env = ProcessInfo.processInfo.environment
+        guard env["POKEROAM_DEV"] != nil, env["CFFIXED_USER_HOME"] != nil else {
+            print("[FAIL] --minigame-test needs an isolated save: scripts/run_dev.sh --minigame-test")
+            exit(2)
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--minigame-test"), i + 1 < CommandLine.arguments.count {
+            snapshotDir = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
+            try? FileManager.default.createDirectory(at: snapshotDir!, withIntermediateDirectories: true)
+        }
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            await run()
+            print(failures.isEmpty ? "[PASS] \(checks) checks" : "[FAIL] \(failures.count) of \(checks) checks")
+            exit(failures.isEmpty ? 0 : 1)
+        }
+        RunLoop.main.run()
+    }
+
+    // MARK: Helpers
+
+    private static func check(_ ok: Bool, _ what: String) {
+        checks += 1
+        if !ok {
+            failures.append(what)
+            print("[FAIL] \(what)")
+        }
+    }
+
+    /// Advances the simulated clock frame by frame.
+    private static func pump(_ seconds: Double, mouse: CGPoint? = nil, until stop: () -> Bool = { false }) {
+        var left = seconds
+        while left > 0, !stop() {
+            now += 1.0 / 30.0
+            left -= 1.0 / 30.0
+            stage.stepFrame(mouseOverride: mouse ?? cursorAway)
+        }
+    }
+
+    /// Lets real async work (sprite loading) finish while the simulated clock stands still.
+    private static func waitFor(_ what: String, _ condition: () -> Bool) async -> Bool {
+        for _ in 0..<400 {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        check(false, "timed out waiting for \(what)")
+        return false
+    }
+
+    private static func start(_ kind: DesktopEventKind, tier: VisitorTier? = nil, tell: DittoTell? = nil) async -> OverlaySession? {
+        guard let events = games.events else { return nil }
+        // A forced event quietly gives up when no spot or free Pokémon is available, so allow a few tries.
+        for _ in 0..<5 {
+            events.start(kind, tier: tier, tell: tell)
+            _ = await waitFor("\(kind) to load") { !events.isActive || events.current != nil }
+            if let current = events.current { return current }
+            pump(3)
+        }
+        check(false, "\(kind) never started")
+        return nil
+    }
+
+    private static func record(_ key: String) -> MiniGameRecord {
+        store.state.miniGameStats.records[key] ?? MiniGameRecord()
+    }
+
+    private static var sublayerCount: Int { stage.stageLayer?.sublayers?.count ?? 0 }
+
+    private static func snapshot(_ name: String, crop: CGRect? = nil) {
+        guard let dir = snapshotDir, let layer = stage.stageLayer else { return }
+        let area = (crop ?? stage.stageBounds).intersection(stage.stageBounds).integral
+        let scale: CGFloat = crop == nil ? 1 : 2
+        guard let ctx = CGContext(
+            data: nil, width: Int(area.width * scale), height: Int(area.height * scale), bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        ctx.setFillColor(red: 0.36, green: 0.55, blue: 0.62, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: area.width * scale, height: area.height * scale))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -area.minX, y: -area.minY)
+        sortByDepth(layer)
+        layer.render(in: ctx)
+        guard let image = ctx.makeImage(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: dir.appendingPathComponent("\(name).png"))
+    }
+
+    /// `render(in:)` ignores zPosition, so put the layers in their on-screen order first.
+    private static func sortByDepth(_ layer: CALayer) {
+        guard let children = layer.sublayers else { return }
+        children.forEach(sortByDepth)
+        guard children.contains(where: { $0.zPosition != 0 }) else { return }
+        layer.sublayers = children.enumerated()
+            .sorted { ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset) }.map(\.element)
+    }
+
+    private static func box(_ p: CGPoint, _ w: CGFloat = 420, _ h: CGFloat = 300) -> CGRect {
+        CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h)
+    }
+
+    // MARK: Run
+
+    /// MINIGAME_TEST_PART=events|games|forms|soak runs one part, so the parts can run side by side on separate saves.
+    private static func run() async {
+        let part = ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] ?? "all"
+        func includes(_ name: String) -> Bool { part == "all" || part == name }
+
+        store.onOverlayConfigChanged = { stage.syncActorsWithStore() }
+        stage.startHeadless(clock: { now })
+        check(!store.roamingPokemon.isEmpty, "test save has roaming Pokémon")
+        _ = await waitFor("party sprites") { stage.availablePartyActors.count == store.roamingPokemon.count }
+        pump(2)
+        store.state.settings.miniGames = MiniGameSettings()
+
+        if includes("events") || part == "offline" {
+            testBalanceTables()
+            testScheduler()
+            testSaveCompatibility()
+            if part == "offline" {
+                // The isolated machine may have no legendary or shiny image. Verify actual fallback play.
+                if let visitor = await start(.visitor) as? VisitorEvent {
+                    pump(0.3)
+                    let before = store.state.coins
+                    _ = games.mouseDown(at: visitor.position)
+                    check(store.state.coins > before, "cached visitor awards coins")
+                    pump(3)
+                }
+            } else {
+                await testVisitors()
+            }
+            await testDitto()
+            await testSnorlax()
+            await testBalloon()
+            await testFishing()
+            await testAutomaticEvents()
+            testPersistence()
+            testLevelPacing()
+            testExpeditionTypes()
+            testDetailPages()
+        }
+        if includes("games") || part == "offline" {
+            testRaceBalance()
+            await testRaceGame()
+            await testBerryGame()
+            await testConflicts()
+        }
+        if includes("forms") { await testSpecialForms() }
+        if includes("soak") || part == "offline" { await testSoak() }
+        await snapshotUI()
+    }
+
+    /// Every Mega and Gigantamax form shows its own look on the desktop, never the ordinary sprite.
+    private static func testSpecialForms() async {
+        let forms = PokemonCatalog.shared.allSpecies.flatMap { s in s.specialForms.map { (s, $0) } }
+        check(forms.count >= 124 && forms.allSatisfy { $0.1.hasOwnArt }, "all special forms have their own art")
+
+        let saved = store.state
+        guard let slot = saved.owned.firstIndex(where: \.isRoaming) else { return check(false, "special forms need a pet") }
+        for (species, form) in forms {
+            let name = "\(species.id)_\(form.formId)"
+            var pet = OwnedPokemon(
+                id: UUID(), speciesId: species.id, isShiny: [94, 130].contains(species.id), hatchedAt: Date(), growthEP: 0, isRoaming: true
+            )
+            pet.unlockedFormIds = [form.formId]
+            pet.activeFormId = form.formId
+            store.state = saved
+            store.state.owned[slot] = pet
+            stage.syncActorsWithStore()
+            guard await waitFor("\(name) sprites", { stage.actor(pet.id)?.spriteSet != nil }),
+                  let actor = stage.actor(pet.id), let set = actor.spriteSet else { continue }
+            check(set.isFrontArt == form.usesFrontArt, "\(name) uses its own look")
+            check(SpriteAction.allCases.allSatisfy { set.clip(for: $0)?.frame(direction: 2, index: 1) != nil }, "\(name) can move")
+            actor.position = CGPoint(x: stage.stageBounds.midX, y: stage.stageBounds.midY)
+            actor.behavior = .scripted
+            for (action, direction) in [(SpriteAction.idle, 0), (.walk, 2)] where direction == 0 || [12, 6, 130].contains(species.id) {
+                actor.currentAction = action
+                actor.direction = direction
+                stage.renderActor(actor, now: now + Double(direction), dt: 0.4)
+                snapshot("form_\(name)_\(action.rawValue)", crop: box(actor.position, 300, 300))
+            }
+            actor.behavior = .idle(until: now + 1)
+        }
+        store.state = saved
+        stage.syncActorsWithStore()
+        _ = await waitFor("party sprites") { stage.availablePartyActors.count == store.roamingPokemon.count }
+    }
+
+    /// Hatching and leveling stay linear across large token snapshots.
+    private static func testLevelPacing() {
+        let saved = store.state
+        defer { store.state = saved; store.saveNow() }
+        func scan(_ claude: Int64, day: String = "pacing-test") -> TokenScanResult {
+            TokenScanResult(dayKey: day, claudeToday: claude, antigravityToday: 0, codexToday: 0,
+                            geminiCliToday: 0, openCodeToday: 0, cursorToday: 0)
+        }
+        store.state.tokenBaseline = TokenBaseline()
+        store.state.pendingEggs = []
+        store.state.egg = .fresh()
+        store.state.settings.manualHatchAndEvo = true
+        store.state.settings.paceMultiplier = 1
+        for i in store.state.owned.indices { store.state.owned[i].growthEP = 0 }
+        let sharers = store.state.owned.filter(\.isRoaming).count
+        guard let id = store.state.owned.first(where: \.isRoaming)?.id else { return check(false, "level pacing needs a roaming pet") }
+        store.state.settings.maxRoamingCount = sharers
+        store.applyTokenSnapshot(scan(0))
+        let coins = store.state.totalCoinsEarned
+        store.applyTokenSnapshot(scan(100_000_000))
+        store.applyTokenSnapshot(scan(400_000_000))
+        store.applyTokenSnapshot(scan(400_000_000))
+        check(store.state.pendingEggs.count == 1 && store.state.egg.tokenContributedEP == 60_000, "linear egg EP and duplicate scan")
+        let grown = store.state.owned.first { $0.id == id }?.growthEP ?? 0
+        let expected = 400.0 * ProgressionConfig.epPerMillionTokens / Double(sharers).squareRoot()
+        check(abs(grown - expected) < 1, "400M tokens give \(Int(expected)) EP per pet (got \(Int(grown)))")
+        check(store.state.totalCoinsEarned - coins >= 139, "coins keep the full token rate")
+        store.state.settings.paceMultiplier = 2.5
+        store.applyTokenSnapshot(scan(400_000_000, day: "next-day"))
+        check(store.state.pendingEggs.count == 5 && store.state.egg.currentEP == 30_000, "2.5x multi-egg carry")
+    }
+
+    /// Three matching Pokémon bring back 30% more coins; others keep the plain reward.
+    private static func testExpeditionTypes() {
+        let saved = store.state
+        defer {
+            store.state = saved
+            store.lastExpeditionReward = nil
+        }
+        // Three Lv.1 Rattata (normal)
+        let team = (0..<3).map { _ in
+            OwnedPokemon(id: UUID(), speciesId: 19, isShiny: false, hatchedAt: Date(), growthEP: 0, isRoaming: false)
+        }
+        func run(_ destId: String) -> (coins: [Int], matches: Set<Int>) {
+            var coins: [Int] = [], matches: Set<Int> = []
+            for _ in 0..<40 {
+                store.state.owned = saved.owned + team
+                store.state.activeExpedition = ActiveExpedition(
+                    id: "test", destinationId: destId, pokemonIds: team.map(\.id), startedAt: 0, endsAt: 1)
+                let before = store.state.totalCoinsEarned
+                guard let r = store.claimExpeditionReward() else { continue }
+                if store.state.totalCoinsEarned - before < r.coinsEarned { matches.insert(-1) }  // not paid out
+                coins.append(r.coinsEarned)
+                matches.insert(r.typeMatches)
+            }
+            return (coins, matches)
+        }
+        let plain = run("viridian_forest"), suited = run("poni_plains")  // same length and base reward
+        check(plain.matches == [0] && plain.coins.allSatisfy { (25...45).contains($0) }, "plain expedition reward \(plain.coins.min() ?? 0)~\(plain.coins.max() ?? 0)")
+        check(suited.matches == [3] && suited.coins.allSatisfy { (31...55).contains($0) } && (suited.coins.max() ?? 0) > 45,
+              "three type matches pay more \(suited.coins.min() ?? 0)~\(suited.coins.max() ?? 0)")
+        let best = ExpeditionDestination.coinMultiplier(rarities: [.legendary, .legendary, .legendary], averageLevel: 100, typeMatches: 3)
+        check(abs(best - 2.1) < 1e-9, "the best team earns 2.1 times the base coins")
+        check(abs(ExpeditionDestination.coinMultiplier(rarities: [.common], averageLevel: 0, typeMatches: 0) - 1) < 1e-9, "one common Pokémon earns the base coins")
+        store.state.activeExpedition = ActiveExpedition(id: "old", destinationId: "mt_moon", pokemonIds: [team[0].id], startedAt: 0, endsAt: 1)
+        check(store.claimExpeditionReward() != nil, "an expedition started before the update can still be claimed")
+    }
+
+    private static func testDetailPages() {
+        let all = PokemonCatalog.shared.allSpecies
+        check(all.allSatisfy { PokedexText.of($0.id).map { !$0.genus.isEmpty && !$0.text.isEmpty && $0.height > 0 && $0.weight > 0 } ?? false },
+              "every species has a Pokédex entry")
+        check(all.allSatisfy { sp in sp.evolutions.allSatisfy { !$0.conditionLabel.isEmpty } && PokemonCatalog.shared.lineRoot(of: sp).evolvesFrom == nil },
+              "every evolution has a condition and a first stage")
+        let ui = PopoverUIState()
+        ui.selectedTab = .dex
+        ui.openDetail(PokemonDetail(speciesId: 133))
+        ui.openDetail(PokemonDetail(speciesId: 134))
+        ui.openDetail(PokemonDetail(speciesId: 134))
+        check(ui.detailStack.map(\.speciesId) == [133, 134], "evolutions stack pages without repeats")
+        ui.closeDetail()
+        check(ui.detailStack.map(\.speciesId) == [133], "back returns to the previous page")
+        ui.toggleSettings()
+        check(ui.detailStack.isEmpty && ui.selectedTab == .settings, "changing tabs closes the pages")
+        ui.toggleSettings()
+        check(ui.selectedTab == .dex, "the gear still returns to the Pokédex")
+
+        check(GuideBook.sections.count == 11 && GuideBook.sections.allSatisfy { !$0.macItems.isEmpty }, "the guide loads")
+        let pictures = GuideBook.sections.flatMap(\.macItems).compactMap(\.image)
+        check(pictures.count == 8 && pictures.allSatisfy { GuideBook.picture($0) != nil }, "every guide picture loads")
+        ui.openDetail(PokemonDetail(speciesId: 133))
+        ui.showsGuide = true
+        ui.showsGuide = false
+        check(ui.detailStack.map(\.speciesId) == [133], "closing the guide returns to the page under it")
+        ui.showsGuide = true
+        ui.toggleSettings()
+        check(!ui.showsGuide, "changing tabs closes the guide")
+    }
+
+    /// Draws the new cards without showing a window.
+    private static func snapshotUI() async {
+        guard let dir = snapshotDir else { return }
+        func draw<V: View>(_ name: String, _ view: V) async {
+            let host = NSHostingView(rootView: view.padding(10).background(Color(nsColor: .windowBackgroundColor)))
+            host.frame = CGRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(nanoseconds: 700_000_000)  // thumbnails load asynchronously
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+        }
+        store.state.miniGameStats.activeCoinsToday = 130
+        let ui = PopoverUIState()
+        for tab in [MainTab.home, .friends, .games, .settings] {
+            ui.selectedTab = tab
+            await draw("ui_tab_\(tab.rawValue)", MenuBarPopoverView(store: store, uiState: ui))
+        }
+        ui.toggleSettings()
+        check(ui.selectedTab == .games, "gear button returns to the previous tab")
+        ui.toggleSettings()
+        check(ui.selectedTab == .settings, "gear button opens the settings")
+        ui.selectedTab = .box
+        ui.selectedExpeditionDestId = "shoal_cave"
+        store.state.activeExpedition = nil
+        let rested = store.expeditionEligiblePokemon.map(\.id)
+        ui.selectedExpeditionPetIds = Array(rested.suffix(2))
+        await draw("ui_tab_box", MenuBarPopoverView(store: store, uiState: ui))
+        let language = store.state.settings.language
+        store.updateSettings { $0.language = .en }
+        await draw("ui_tab_box_en", MenuBarPopoverView(store: store, uiState: ui))
+        store.updateSettings { $0.language = language }
+        if store.startExpedition(destinationId: "shoal_cave", pokemonIds: Array(rested.suffix(2))) {
+            await draw("ui_tab_box_away", MenuBarPopoverView(store: store, uiState: ui))
+            store.cancelExpedition()
+        }
+        store.state.discoveredSpeciesIds.formUnion([133, 134, 136, 197, 281])
+        store.state.discoveredShinyIds.insert(133)
+        let away = store.state.owned.first { $0.speciesId == 984 } ?? store.state.owned[0]
+        let pages: [(String, PokemonDetail, AppLanguage)] = [
+            ("pet", PokemonDetail(speciesId: away.speciesId, petId: away.id), .ko),
+            ("eevee", PokemonDetail(speciesId: 133), .ko),
+            ("kirlia", PokemonDetail(speciesId: 281), .ko),
+            ("unknown", PokemonDetail(speciesId: 6), .ko),
+            ("eevee_en", PokemonDetail(speciesId: 133), .en),
+            ("pet_en", PokemonDetail(speciesId: away.speciesId, petId: away.id), .en),
+        ]
+        for (name, page, lang) in pages {
+            store.updateSettings { $0.language = lang }
+            let ui = PopoverUIState()
+            ui.openDetail(page)
+            await draw("ui_detail_\(name)", MenuBarPopoverView(store: store, uiState: ui))
+        }
+        for lang in [AppLanguage.en, .ko] {
+            store.updateSettings { $0.language = lang }
+            let ui = PopoverUIState()
+            await draw("ui_guide_home_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.showsGuide = true
+            await draw("ui_guide_list_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            for section in GuideBook.sections {
+                ui.guideSection = section.id
+                await draw("ui_guide_\(section.id)_\(lang)", GuideView(uiState: ui).frame(width: 390, height: 1_300))
+            }
+        }
+        await draw("ui_settings", MiniGameSettingsCard(store: store).frame(width: 366))
+        await draw("ui_debug", MiniGameDebugCard(store: store))
+    }
+
+    // MARK: Pure logic
+
+    private static func testBalanceTables() {
+        var tiers: [VisitorTier: Int] = [:]
+        for _ in 0..<100_000 { tiers[MiniGameConfig.rollVisitorTier().tier, default: 0] += 1 }
+        for rule in MiniGameConfig.visitorTiers {
+            let share = Double(tiers[rule.tier] ?? 0) / 1_000
+            check(abs(share - rule.weight) < 0.7, "visitor \(rule.tier) share \(share)% vs \(rule.weight)%")
+        }
+        var fish: [FishingCatch: Int] = [:]
+        let table = MiniGameConfig.fishingTable.map { ($0.result, $0.weight) }
+        for _ in 0..<100_000 { if let r = MiniGameConfig.pick(table) { fish[r, default: 0] += 1 } }
+        for (result, weight) in table {
+            check(abs(Double(fish[result] ?? 0) / 1_000 - weight) < 0.7, "fishing \(result) share")
+        }
+        for tier in VisitorTier.allCases {
+            let pool = EventManager.visitorCandidates(tier: tier, excluding: [25, 150])
+            check(pool.count > 20 && !pool.contains { $0.id == 25 || $0.id == 150 }, "visitor pool \(tier): \(pool.count)")
+        }
+        let near = MiniGameConfig.visitorSeconds(rule: MiniGameConfig.visitorTiers[3], distance: 100, difficulty: .hard)
+        check(abs(near - 0.56) < 0.001, "sub-second limit is kept exactly: \(near)")
+        // Grinding for an hour must stay in the range of normal play
+        var today = 0.0, paid = 0
+        for _ in 0..<120 {
+            paid += MiniGameConfig.activePayout(earnedToday: today, amount: 6)
+            today += 6
+        }
+        print("[INFO] 120 active rounds of 6 coins pay \(paid) coins")
+        check(paid == 150, "daily brackets: \(paid)")
+    }
+
+    private static func testScheduler() {
+        // Ten simulated hours in one-second polls
+        var t = 0.0
+        var scheduler = EventScheduler(now: t, frequency: .normal)
+        var fired: [Double] = []
+        while t < 36_000 {
+            t += 1
+            if scheduler.poll(now: t, frequency: .normal, readiness: { .ready }) { fired.append(t) }
+        }
+        let gaps = zip(fired.dropFirst(), fired).map(-)
+        check(gaps.allSatisfy { $0 >= 299 && $0 <= 602 }, "event gaps within 5 to 10 minutes")
+        check((60...120).contains(fired.count), "events in 10 hours: \(fired.count)")
+
+        // Eight hours away: nothing fires, and nothing fires in a burst afterwards
+        var away = EventScheduler(now: 0, frequency: .normal)
+        t = 0
+        while t < 28_800 {
+            t += 1
+            if away.poll(now: t, frequency: .normal, readiness: { .away }) { check(false, "event fired while away") }
+        }
+        let back = t
+        var after: [Double] = []
+        while t < back + 1_200 {
+            t += 1
+            if away.poll(now: t, frequency: .normal, readiness: { .ready }) { after.append(t - back) }
+        }
+        check((after.first ?? 0) >= 60, "grace period after returning: \(after.first ?? 0)")
+        check(after.count <= 4, "no backlog after returning: \(after.count)")
+
+        var held = EventScheduler(now: 0, frequency: .high)
+        held.holdOff(now: 10_000)
+        check(held.nextFireAt >= 10_060, "hold-off after wake")
+        check(!held.poll(now: 10_030, frequency: .high, readiness: { .ready }), "nothing right after wake")
+    }
+
+    private static func testSaveCompatibility() {
+        // Save from before this feature: no miniGames / miniGameStats keys
+        let old = #"{"version":1,"coins":77,"totalCoinsEarned":90,"settings":{"spriteScale":2.5,"language":"ko"}}"#
+        let decoded = try? JSONDecoder().decode(PersistedState.self, from: Data(old.utf8))
+        check(decoded?.coins == 77 && decoded?.settings.spriteScale == 2.5, "old save keeps its values")
+        check(decoded?.settings.miniGames == MiniGameSettings(), "old save gets default mini-game settings")
+        check(decoded?.miniGameStats == MiniGameStats(), "old save gets empty statistics")
+        // Unknown values from a newer version must not wipe the whole save
+        let odd = #"{"coins":5,"settings":{"miniGames":{"difficulty":"insane","frequency":3}},"miniGameStats":{"records":[]}}"#
+        let tolerant = try? JSONDecoder().decode(PersistedState.self, from: Data(odd.utf8))
+        check(tolerant?.coins == 5 && tolerant?.settings.miniGames.difficulty == .normal, "unknown values fall back")
+    }
+
+    private static func testRaceBalance() {
+        for difficulty in MiniGameDifficulty.allCases {
+            for active in [false, true] {
+                var wins = 0
+                var elapsed = 0.0
+                for _ in 0..<100 {
+                    var sim = RaceSimulation(playerBonus: 0, difficulty: difficulty)
+                    while sim.player.finishTime == nil && sim.time < MiniGameConfig.raceTimeout {
+                        let me = sim.player
+                        if active && me.nextHurdle < sim.hurdles.count && sim.hurdles[me.nextHurdle] - me.distance < 49 {
+                            sim.jump()
+                        }
+                        sim.step(dt: 1.0 / 30)
+                    }
+                    if sim.playerRank == 1 { wins += 1 }
+                    elapsed += sim.time
+                    check((9...14).contains(sim.time), "compact race duration")
+                    check(active ? sim.player.streak == 5 : sim.actions == 0, "jump streak and idle actions")
+                }
+                check(active ? wins >= 95 : wins < 10, "timed jumps decide races")
+                print("[INFO] race \(difficulty) active=\(active) wins=\(wins)% avg=\(elapsed/100)s")
+            }
+        }
+    }
+
+    // MARK: Events
+
+    private static func testVisitors() async {
+        for tier in VisitorTier.allCases {
+            let rule = MiniGameConfig.visitorTiers.first { $0.tier == tier }!
+            let key = "visitor.\(tier.rawValue)"
+
+            // Success: exactly one payout even when clicked repeatedly
+            guard let event = await start(.visitor, tier: tier) as? VisitorEvent else { continue }
+            let layers = sublayerCount
+            pump(0.4)
+            if tier == .shiny || tier == .legendary { snapshot("visitor_\(tier.rawValue)_1", crop: box(event.position)) }
+            check(event.wantsMouse(at: event.position), "\(key) clickable")
+            let before = store.state.coins
+            check(stage.handleMouseDown(at: event.position) == .consumed, "\(key) click consumed")
+            _ = games.mouseDown(at: event.position)
+            _ = event.mouseDown(at: event.position, now: now)
+            let expected = MiniGameConfig.eventReward(
+                MiniGameConfig.visitorBaseReward, multiplier: rule.rewardMultiplier, difficulty: .normal
+            )
+            check(store.state.coins - before == expected, "\(key) paid \(store.state.coins - before), expected \(expected)")
+            pump(0.35)
+            if tier == .shiny || tier == .legendary { snapshot("visitor_\(tier.rawValue)_2", crop: box(event.position)) }
+            pump(4)
+            check(games.events?.isActive == false, "\(key) ends")
+            check(sublayerCount < layers, "\(key) layers removed")
+            check(!store.state.owned.contains { $0.speciesId == 0 }, "party untouched")
+
+            // Time-out: survives until the limit, gone afterwards, no coins
+            guard let missed = await start(.visitor, tier: tier) as? VisitorEvent else { continue }
+            let coins = store.state.coins
+            pump(0.13 + missed.limitSeconds - 0.05)
+            check(missed.wantsMouse(at: missed.position), "\(key) still catchable just before \(missed.limitSeconds)s")
+            pump(0.25)
+            check(!missed.wantsMouse(at: missed.position), "\(key) no longer catchable after the limit")
+            check(games.mouseDown(at: missed.position) == .ignored, "\(key) late click ignored")
+            pump(1)
+            check(store.state.coins == coins, "\(key) time-out costs nothing")
+            check(games.events?.isActive == false, "\(key) leaves")
+            check(record(key).shown >= 2 && record(key).success >= 1, "\(key) statistics")
+        }
+    }
+
+    private static func testDitto() async {
+        for tell in DittoTell.allCases {
+            guard let event = await start(.ditto, tell: tell) as? DittoEvent else { continue }
+            pump(1.0)
+            snapshot("ditto_\(tell.rawValue)", crop: box(event.position, 760, 480))
+            guard games.events?.current != nil else { continue }
+            let before = store.state.coins
+            _ = event.mouseDown(at: event.position, now: now)
+            _ = event.mouseDown(at: event.position, now: now)
+            let expected = MiniGameConfig.eventReward(
+                MiniGameConfig.dittoBaseReward, multiplier: MiniGameConfig.dittoRewardMultiplier(tell), difficulty: .normal
+            )
+            check(store.state.coins - before == expected, "ditto \(tell) paid \(store.state.coins - before) of \(expected)")
+            pump(0.3)
+            if tell == .face { snapshot("ditto_revealed", crop: box(event.position)) }
+            pump(3)
+            check(games.events?.isActive == false, "ditto \(tell) ends")
+        }
+
+        // Clicking the real one fails the event but still picks it up
+        if await start(.ditto, tell: .tint) != nil {
+            pump(0.6)
+            let coins = store.state.coins
+            let shown = record("ditto.tint").success
+            let party = stage.availablePartyActors
+            var hitOriginal = false
+            for actor in party where !hitOriginal {
+                let result = stage.handleMouseDown(at: actor.position)
+                if result == .drag {
+                    check(stage.isDraggingPet, "real Pokémon can still be dragged")
+                    // Release through a normal drop
+                    stage.simulateDrop(at: actor.position)
+                }
+                pump(0.1)
+                hitOriginal = games.events?.current?.wantsMouse(at: actor.position) != true
+            }
+            pump(12)
+            check(store.state.coins == coins && record("ditto.tint").success == shown, "wrong click pays nothing")
+            check(games.events?.isActive == false, "ditto ends after a wrong click")
+        }
+
+        // Ignored
+        var marks: [Bool] = []
+        games.events?.onVisibleChange = { marks.append($0) }
+        if await start(.ditto, tell: .movement) != nil {
+            let coins = store.state.coins
+            check(marks == [true], "the menu bar mark appears with the event")
+            pump(12)
+            check(marks == [true, false], "the menu bar mark goes away with the event")
+            check(games.events?.isActive == false && store.state.coins == coins, "ignored ditto leaves without penalty")
+        }
+    }
+
+    private static func testSnorlax() async {
+        guard let event = await start(.snorlax) as? SnorlaxEvent else { return }
+        pump(0.5)
+        snapshot("snorlax_asleep", crop: box(event.position))
+        let before = store.state.coins
+        var clicks = 0
+        while clicks < 20, store.state.coins == before {
+            _ = games.mouseDown(at: event.position)
+            clicks += 1
+            pump(0.2)
+            if clicks == 4 { snapshot("snorlax_gauge", crop: box(event.position)) }
+        }
+        check((6...8).contains(clicks), "snorlax wakes after \(clicks) clicks")
+        check(store.state.coins - before == 4, "snorlax paid \(store.state.coins - before)")
+        snapshot("snorlax_awake", crop: box(event.position))
+        pump(4)
+        check(games.events?.isActive == false, "snorlax leaves")
+
+        if let second = await start(.snorlax) as? SnorlaxEvent {
+            let coins = store.state.coins
+            _ = games.mouseDown(at: second.position)
+            pump(8)
+            check(games.events?.isActive == false && store.state.coins == coins, "half-woken snorlax pays nothing")
+        }
+    }
+
+    private static func testBalloon() async {
+        for catches in [true, false] {
+            guard let event = await start(.balloon) as? BalloonEvent else { return }
+            let party = store.state.owned
+            let target = stage.scriptedPetIds.first
+            check(target != nil, "balloon reserved a Pokémon")
+            let home = target.flatMap { stage.actor($0)?.position } ?? .zero
+            pump(2.0)
+            snapshot("balloon_\(catches ? "claw" : "claw2")", crop: box(CGPoint(x: home.x, y: home.y + 130), 460, 480))
+            let before = store.state.coins
+            if catches {
+                check(games.mouseDown(at: event.clawPosition) == .consumed, "claw can be clicked")
+                _ = games.mouseDown(at: event.clawPosition)
+                check(store.state.coins - before == 5, "balloon paid \(store.state.coins - before)")
+                pump(0.4)
+                snapshot("balloon_escape", crop: box(CGPoint(x: home.x, y: home.y + 130), 460, 480))
+            } else {
+                pump(1.95)
+                snapshot("balloon_lift", crop: box(CGPoint(x: home.x, y: home.y + 130), 460, 480))
+            }
+            pump(2.5)
+            check(games.events?.isActive == false, "balloon leaves")
+            check(stage.scriptedPetIds.isEmpty, "Pokémon is free again")
+            if let target, let actor = stage.actor(target) {
+                check(hypot(actor.position.x - home.x, actor.position.y - home.y) < 260, "Pokémon is back near its place")
+            }
+            if !catches { check(store.state.coins == before, "failed balloon costs nothing") }
+            check(store.state.owned.map(\.id) == party.map(\.id), "party unchanged by the balloon")
+            check(zip(store.state.owned, party).allSatisfy { $0.friendship >= $1.friendship }, "friendship not reduced")
+        }
+    }
+
+    /// Two simulated hours in which events may only start by themselves.
+    private static func testAutomaticEvents() async {
+        games.cancelAll()
+        var starts: [TimeInterval] = []
+        var kinds: Set<String> = []
+        var last: OverlaySession?
+        let begin = now
+        while now < begin + 7_200 {
+            pump(1.0 / 30.0)
+            if games.events?.isActive == true, games.events?.current == nil {
+                _ = await waitFor("automatic event to load") { games.events?.current != nil || games.events?.isActive == false }
+            }
+            if let current = games.events?.current, current !== last {
+                starts.append(now)
+                kinds.insert(String(describing: type(of: current)))
+                last = current
+            }
+        }
+        let gaps = zip(starts.dropFirst(), starts).map { ($0 - $1) / 60 }
+        print("[INFO] automatic events in 2 hours: \(starts.count), kinds \(kinds.sorted()), gaps "
+            + gaps.map { String(format: "%.1f", $0) }.joined(separator: " "))
+        check((10...25).contains(starts.count), "automatic events in 2 hours: \(starts.count)")
+        check(gaps.allSatisfy { $0 > 4.9 }, "at least 5 minutes between automatic events")
+        pump(20)
+        check(stage.scriptedPetIds.isEmpty, "Pokémon free after automatic events")
+    }
+
+    // MARK: Fishing
+
+    private static func testFishing() async {
+        games.openPond()
+        guard let pond = games.fishing, let pet = stage.availablePartyActors.first else {
+            check(false, "pond opens")
+            return
+        }
+        let center = CGPoint(x: pond.frame.midX, y: pond.frame.midY)
+        pump(0.2)
+        snapshot("pond_empty", crop: box(center, 520, 280))
+
+        // Real drag and drop path
+        check(stage.handleMouseDown(at: pet.position) == .drag, "pick up a Pokémon")
+        guard let dragged = stage.draggedId else { return }
+        stage.simulateDrop(at: center)
+        check(pond.fisherId == dragged && pond.isWaiting, "dropping on the pond starts fishing")
+        pump(1)
+        snapshot("pond_waiting", crop: box(center, 520, 280))
+
+        for result in FishingCatch.allCases {
+            let rule = MiniGameConfig.fishingTable.first { $0.result == result }!
+            pond.forceBite(now: now, result: result)
+            pump(0.2)
+            check(pond.isBiting, "bite \(result)")
+            if result == .trash { snapshot("pond_bite", crop: box(center, 520, 280)) }
+            let coins = store.state.coins
+            let items = store.state.inventory.rareCandies + store.state.inventory.evoItems.values.reduce(0, +)
+            check(games.mouseDown(at: center) == .consumed, "reel in \(result)")
+            _ = games.mouseDown(at: center)
+            check(store.state.coins - coins == Int(rule.coins), "fishing \(result) paid \(store.state.coins - coins)")
+            let gained = store.state.inventory.rareCandies + store.state.inventory.evoItems.values.reduce(0, +) - items
+            check(gained == (result == .rareItem ? 1 : 0), "fishing \(result) items \(gained)")
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            pump(0.35)
+            snapshot("pond_\(result.rawValue)", crop: box(center, 520, 280))
+            pump(3)
+            check(pond.isWaiting, "back to waiting after \(result)")
+        }
+
+        // Missed bite
+        pond.forceBite(now: now, result: nil)
+        let coins = store.state.coins
+        pump(MiniGameConfig.fishingBiteSeconds + 1)
+        check(pond.isWaiting && store.state.coins == coins, "missed bite has no penalty")
+
+        // Lift the fisher out, then close the pond while another one fishes
+        check(stage.handleMouseDown(at: stage.actor(dragged)?.position ?? .zero) == .drag, "lift the fisher out")
+        check(pond.fisherId == nil, "fishing stops when lifted")
+        stage.simulateDrop(at: CGPoint(x: center.x - 420, y: center.y + 300))
+        check(stage.scriptedPetIds.isEmpty, "fisher roams again")
+        pond.seatFisher(dragged, now: now)
+        games.closePond()
+        check(games.fishing == nil && stage.scriptedPetIds.isEmpty, "closing the pond releases the fisher")
+        pump(3)
+    }
+
+    // MARK: Games
+
+    private static func testBerryGame() async {
+        // Bots: position error and share of ignored berries
+        var line = "[INFO] berry:"
+        for (name, error, attention) in [("idle", 0.0, 0.0), ("casual", 34.0, 0.7), ("good", 16.0, 0.92), ("perfect", 0.0, 1.0)] {
+            var total = 0, coinsTotal = 0, best = 0
+            let rounds = 6
+            for round in 0..<rounds {
+                guard let pet = stage.availablePartyActors.first else { return }
+                let home = pet.position
+                games.startGame(.berry, petId: pet.petId)
+                guard await waitFor("berry game", { games.game is BerryCatchGame }),
+                      let game = games.game as? BerryCatchGame else { return }
+                let before = store.state.coins
+                pump(MiniGameConfig.countdownSeconds + 0.1)
+                let grab = CGPoint(x: game.arena.midX, y: game.arena.minY + 40)
+                check(stage.handleMouseDown(at: grab) == .drag, "berry: grab the Pokémon")
+                var ignored: Set<Int> = [], seen: Set<Int> = []
+                var frame = 0
+                while game.isPlaying {
+                    frame += 1
+                    // Go for the lowest good berry, dodge rotten ones
+                    let goal = game.visibleBerries.filter { $0.kind != .rotten && $0.position.y > game.arena.minY + 50 }
+                        .min { $0.position.y < $1.position.y }
+                    if let goal, attention > 0 {
+                        let id = Int(goal.position.x * 10)
+                        if seen.insert(id).inserted && Double.random(in: 0..<1) > attention { ignored.insert(id) }
+                        if !ignored.contains(id) {
+                            let off = error == 0 ? 0 : Double.random(in: -error...error)
+                            games.mouseDragged(to: CGPoint(x: goal.position.x + off, y: grab.y))
+                        }
+                    }
+                    pump(1.0 / 30.0)
+                    if name == "good", round == 0, frame == 210 { snapshot("berry_play", crop: game.arena.insetBy(dx: -30, dy: -20)) }
+                }
+                games.mouseUp(at: grab)
+                total += game.score.points
+                best = max(best, game.score.bestCombo)
+                if name != "idle" { coinsTotal += max(game.score.points > 0 ? 1 : 0, game.score.coins) }
+                let paid = store.state.coins - before
+                if name == "idle" { check(paid == 0, "idle berry round pays nothing") }
+                check(paid <= MiniGameConfig.berryMaxCoins, "berry payout \(paid)")
+                if name == "good", round == 0 {
+                    pump(0.5)
+                    snapshot("berry_result", crop: game.arena.insetBy(dx: -30, dy: -20))
+                }
+                if name == "perfect", round == 0 {
+                    // Play again without leaving, then quit in the middle of the round: no extra coins
+                    let after = store.state.coins
+                    let center = CGPoint(x: game.arena.midX, y: game.arena.midY + 34)
+                    for dx in stride(from: -60.0, through: 60.0, by: 10) where !game.isPlaying {
+                        _ = games.mouseDown(at: CGPoint(x: center.x + dx, y: center.y - 70))
+                        if games.game == nil || game.isFinished { break }
+                        pump(MiniGameConfig.countdownSeconds + 0.1)
+                    }
+                    check(game.isPlaying, "berry: play again restarts")
+                    pump(2)
+                    check(games.keyDown(53), "berry: ESC is handled")
+                    pump(0.1)
+                    check(games.game == nil && store.state.coins == after, "berry: quitting pays nothing")
+                } else {
+                    games.endGame()
+                }
+                check(stage.scriptedPetIds.isEmpty, "berry: Pokémon released")
+                check(hypot(pet.position.x - home.x, pet.position.y - home.y) < 60, "berry: Pokémon back home")
+                check(pet.rootLayer.superlayer === stage.stageLayer, "berry: Pokémon back on the desktop layer")
+                pump(1)
+            }
+            line += "  \(name) \(total / rounds) pts, \(String(format: "%.1f", Double(coinsTotal) / Double(rounds))) coins, combo \(best)"
+        }
+        print(line)
+    }
+
+    private static func testRaceGame() async {
+        guard let pet = stage.availablePartyActors.first else { return }
+        games.startGame(.race, petId: pet.petId)
+        guard await waitFor("race game", { games.game is RaceGame }), let race = games.game as? RaceGame else { return }
+        let crop = race.track
+        check(crop.height <= 48 && crop.maxY == stage.stageBounds.maxY, "small race at the top")
+        check(!games.keyDown(126), "unrelated key ignored")
+        check(games.keyDown(49) && race.simulation.actions == 0, "countdown does not jump")
+        pump(1.0)
+        snapshot("race_countdown", crop: crop)
+        pump(0.5)
+        check(race.isRunning, "race starts")
+        let before = store.state.coins
+        var frames = 0
+        while race.isRunning, frames < 1_200 {
+            frames += 1
+            let me = race.simulation.player
+            if me.nextHurdle < race.simulation.hurdles.count, race.simulation.hurdles[me.nextHurdle] - me.distance < 46 {
+                _ = games.keyDown(49)
+            }
+
+            pump(1.0 / 30.0)
+            if frames == 118 || frames == 160 { snapshot("race_run\(frames)", crop: crop) }
+        }
+        check(!race.isRunning && !games.keyDown(49), "race releases keys on finish")
+        let paid = store.state.coins - before
+        check((0...10).contains(paid) && race.simulation.actions >= 2, "race paid \(paid)")
+        pump(0.9)
+        snapshot("race_result", crop: crop)
+        pump(0.8)
+        check(games.game == nil && store.state.coins == before + paid, "result closes by itself without double pay")
+        games.startGame(.race, petId: pet.petId)
+        _ = await waitFor("race cancel") { games.game is RaceGame }
+        check(games.keyDown(53), "Esc cancels race")
+        pump(0.1)
+        check(games.game == nil && !pet.rootLayer.isHidden && store.state.coins == before + paid, "Esc restores runner")
+        check(stage.scriptedPetIds.isEmpty && pet.rootLayer.superlayer === stage.stageLayer, "race: Pokémon released")
+        check(!games.keyDown(49), "keys are ignored without a game")
+    }
+
+    // MARK: Conflicts, soak, persistence
+
+    private static func testConflicts() async {
+        guard let pet = stage.availablePartyActors.first else { return }
+        // A game cancels the running event and keeps new ones away
+        _ = await start(.balloon)
+        games.startGame(.berry, petId: pet.petId)
+        _ = await waitFor("game over event") { games.game != nil }
+        check(games.events?.isActive == false, "event cancelled by a game")
+        games.events?.start(.visitor)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        check(games.events?.current == nil, "no event during a game")
+        games.startGame(.race, petId: pet.petId)
+        check(games.game is BerryCatchGame, "only one game at a time")
+
+        // Boss key in the middle of a game
+        store.toggleBossKey()
+        check(games.game == nil && stage.scriptedPetIds.isEmpty, "boss key cancels the game")
+        store.toggleBossKey()
+        pump(1)
+
+        // Second event while one is running
+        _ = await start(.visitor, tier: .common)
+        let first = games.events?.current
+        games.events?.start(.snorlax)
+        check(games.events?.current === first, "only one event at a time")
+        games.cancelAll()
+
+        // The target goes back to the box in the middle of an event / while fishing / while playing
+        _ = await start(.balloon)
+        if let id = stage.scriptedPetIds.first {
+            store.toggleRoaming(for: id)
+            pump(3)
+            check(games.events?.isActive == false, "balloon leaves when its target is boxed")
+            store.toggleRoaming(for: id)
+        }
+        _ = await waitFor("sprites after return") { stage.availablePartyActors.count == store.roamingPokemon.count }
+        if let id = stage.availablePartyActors.first?.petId {
+            games.openPond()
+            games.fishing?.seatFisher(id, now: now)
+            store.toggleRoaming(for: id)
+            pump(1)
+            check(games.fishing?.fisherId == nil, "pond is empty when the fisher is boxed")
+            games.closePond()
+            store.toggleRoaming(for: id)
+        }
+        _ = await waitFor("sprites after second return") { stage.availablePartyActors.count == store.roamingPokemon.count }
+        if let id = stage.availablePartyActors.first?.petId {
+            games.startGame(.race, petId: id)
+            _ = await waitFor("race for boxing") { games.game != nil }
+            store.toggleRoaming(for: id)
+            pump(0.2)
+            check(games.game == nil, "race ends when the runner is boxed")
+            store.toggleRoaming(for: id)
+        }
+        _ = await waitFor("sprites after third return") { stage.availablePartyActors.count == store.roamingPokemon.count }
+        // Evolution or hatching during fishing must not wake the fisher
+        if let actor = stage.availablePartyActors.first {
+            games.openPond()
+            games.fishing?.seatFisher(actor.petId, now: now)
+            stage.celebrateTokens(delta: 5_000_000)
+            pump(1)
+            check(actor.isScripted, "token celebration leaves the fisher alone")
+            games.closePond()
+        }
+        // Effects switched off: no particles, coins still paid
+        store.updateSettings { $0.miniGames.effectsEnabled = false }
+        if let event = await start(.visitor, tier: .common) as? VisitorEvent {
+            let before = store.state.coins
+            _ = games.mouseDown(at: event.position)
+            check(store.state.coins - before == 3, "reward without effects")
+        }
+        pump(4)
+        store.updateSettings { $0.miniGames.effectsEnabled = true }
+        let ten = (120..<130).map { MiniGameConfig.activePayout(earnedToday: Double($0), amount: 1) }
+        check(ten.reduce(0,+) == 1, "small payouts retain exactly 10 percent")
+        games.events?.start(.visitor)
+        store.updateSettings { $0.miniGames.setEnabled(.visitor, false) }
+        check(games.events?.isActive == false, "disable while loading")
+        store.updateSettings { $0.miniGames.setEnabled(.visitor, true) }
+        _ = await start(.visitor)
+        // Switched off entirely
+        store.updateSettings { $0.miniGames.eventsEnabled = false }
+        check(games.events?.isActive == false, "disable live event")
+        pump(1_500)
+        check(games.events?.isActive == false, "no events when switched off")
+        store.updateSettings { $0.miniGames.eventsEnabled = true }
+    }
+
+    private static func footprint() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
+    private static func testSoak() async {
+        games.cancelAll()
+        pump(3)
+        let layers = sublayerCount
+        func round(_ i: Int) async {
+            let kind = DesktopEventKind.allCases[i % 4]
+            games.events?.start(kind)
+            for _ in 0..<200 where games.events?.isActive == true && games.events?.current == nil {
+                try? await Task.sleep(nanoseconds: 2_000_000)
+            }
+            pump(Double.random(in: 0.1...2.5))
+            if i % 3 == 0 { games.cancelAll() } else { pump(14) { games.events?.isActive == false } }
+        }
+        var marks: [Double] = [footprint()]
+        for block in 0..<4 {
+            for i in 0..<50 { await round(block * 50 + i) }
+            marks.append(footprint())
+        }
+        pump(3)
+        // The first block fills caches; a leak would keep growing afterwards
+        let grown = marks[4] - marks[1]
+        print("[INFO] soak: 200 events, memory " + marks.map { String(format: "%.1f", $0) }.joined(separator: " > ") + " MB")
+        check(sublayerCount == layers, "layers after soak: \(sublayerCount), before: \(layers)")
+        check(stage.scriptedPetIds.isEmpty, "nobody stuck after soak")
+        check(grown < 40, "memory growth after soak: \(grown) MB")
+
+        // Cost of the overlay loop with nothing going on, compared with an open pond
+        func frameCost() -> Double {
+            let start = CFAbsoluteTimeGetCurrent()
+            pump(60)
+            return (CFAbsoluteTimeGetCurrent() - start) / 1_800 * 1_000
+        }
+        games.events?.holdOff()
+        let idle = frameCost()
+        games.openPond()
+        if let id = stage.availablePartyActors.first?.petId { games.fishing?.seatFisher(id, now: now) }
+        let pond = frameCost()
+        games.closePond()
+        print(String(format: "[INFO] frame cost: idle %.3f ms, with pond %.3f ms", idle, pond))
+        check(pond < idle + 0.35, "fishing adds little work: \(idle) -> \(pond)")
+    }
+
+    private static func testPersistence() {
+        store.saveNow()
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PokeRoam/state.json")
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+            check(false, "save can be read back")
+            return
+        }
+        check(saved.coins == store.state.coins && saved.miniGameStats == store.state.miniGameStats, "coins and statistics saved")
+        check(saved.settings.miniGames == store.state.settings.miniGames, "settings saved")
+        check(saved.owned.count == store.state.owned.count, "party saved")
+        for key in store.state.miniGameStats.records.keys.sorted() {
+            let r = record(key)
+            print("[INFO] \(key): shown \(r.shown), success \(r.success), coins \(r.coins)")
+        }
+    }
+}
+#endif

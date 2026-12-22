@@ -8,6 +8,7 @@ import random
 import sys
 import uuid
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -153,6 +154,8 @@ class PokemonSpecialForm:
     sprite_path: Optional[str]
     shiny_path: Optional[str]
     has_custom_sprite: bool
+    # PokeAPI id of the battle picture: all Gigantamax forms, and the Mega forms without a walking sprite
+    front_sprite_id: Optional[int] = None
 
     def name_en(self, species: "PokemonSpecies") -> str:
         if self.kind == "gmax":
@@ -195,6 +198,22 @@ class PokemonEvolution:
             return not is_day
         return True
 
+    @property
+    def condition_label(self) -> str:
+        """Short condition for the evolution chart, such as "밤 Lv.25" or "물의돌"."""
+        time = {"day": L("낮 ", "Day "), "night": L("밤 ", "Night ")}.get(self.time_of_day or "", "")
+        sex = {"male": " ♂", "female": " ♀"}.get(self.gender or "", "")
+        if self.kind == "item":
+            item = EVO_ITEM_BY_ID.get(self.item_id or "")
+            need = item.display_name if item else L("진화 도구", "Evo Item")
+        elif self.kind == "friendship":
+            need = L("친밀도 100%", "Bond 100%")
+        elif self.kind == "walk":
+            need = L(f"산책 {self.steps or 0}걸음", f"Walk {self.steps or 0} steps")
+        else:
+            need = f"Lv.{self.level or 1}"
+        return time + need + sex
+
 
 @dataclass(frozen=True)
 class PokemonSpecies:
@@ -213,6 +232,7 @@ class PokemonSpecies:
     evolutions: Tuple[PokemonEvolution, ...]
     shiny_path: Optional[str]
     special_forms: Tuple[PokemonSpecialForm, ...] = ()
+    types: Tuple[str, ...] = ()
 
     @property
     def display_name(self) -> str:
@@ -267,11 +287,65 @@ class PokemonSpecies:
         return RARITY_MASTERY_COIN_BONUS.get(self.rarity, 80)
 
 
+def load_resource_json(name: str, override_path: Optional[Path] = None):
+    """Reads a data file shared with the macOS app, also from inside the packaged exe."""
+    here = Path(__file__).resolve().parent
+    candidates: List[Path] = []
+    if override_path:
+        candidates.append(override_path)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / name)
+    candidates.extend(
+        [
+            here.parent / name,
+            here.parent / "resources" / name,
+            here.parent.parent / "Sources" / "PokeRoam" / "Resources" / name,
+        ]
+    )
+    for p in candidates:
+        if p.is_file():
+            with open(p, "r", encoding="utf-8") as f:
+                return json.load(f)
+    raise FileNotFoundError(f"{name} not found. Checked: {[str(c) for c in candidates]}")
+
+
+@dataclass(frozen=True)
+class PokedexText:
+    """Category, size and Pokédex entry of one species."""
+
+    genus: str
+    text: str
+    height_label: str
+    weight_label: str
+
+    @staticmethod
+    def of(species_id: int) -> Optional["PokedexText"]:
+        raw = _pokedex_text().get(str(species_id))
+        if raw is None:
+            return None
+        return PokedexText(
+            genus=L(raw["genusKo"], raw["genusEn"]),
+            text=L(raw["textKo"], raw["textEn"]),
+            height_label=f"{raw['height'] / 10:.1f} m",
+            weight_label=f"{raw['weight'] / 10:.1f} kg",
+        )
+
+
+@lru_cache(maxsize=1)
+def _pokedex_text() -> Dict[str, dict]:
+    """Read the first time a detail page opens, not at launch."""
+    try:
+        return load_resource_json("pokedex_text.json")
+    except (OSError, ValueError):
+        return {}
+
+
 class PokemonCatalog:
     _instance: Optional["PokemonCatalog"] = None
 
     def __init__(self, catalog_path: Optional[Path] = None) -> None:
-        raw = self._load_raw_json(catalog_path)
+        raw = load_resource_json("pokemon_catalog.json", catalog_path)
         species_list: List[PokemonSpecies] = []
         for item in raw:
             evos = tuple(
@@ -295,6 +369,7 @@ class PokemonCatalog:
                     sprite_path=sf.get("spritePath"),
                     shiny_path=sf.get("shinyPath"),
                     has_custom_sprite=bool(sf.get("hasCustomSprite", False)),
+                    front_sprite_id=sf.get("frontSpriteId"),
                 )
                 for sf in item.get("specialForms", [])
             )
@@ -315,6 +390,7 @@ class PokemonCatalog:
                     evolutions=evos,
                     shiny_path=item.get("shinyPath"),
                     special_forms=sforms,
+                    types=tuple(item.get("types", ())),
                 )
             )
         self.all_species: List[PokemonSpecies] = species_list
@@ -327,32 +403,18 @@ class PokemonCatalog:
             cls._instance = cls()
         return cls._instance
 
-    @staticmethod
-    def _load_raw_json(override_path: Optional[Path]) -> list:
-        here = Path(__file__).resolve().parent
-        candidates: List[Path] = []
-        if override_path:
-            candidates.append(override_path)
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            candidates.append(Path(meipass) / "pokemon_catalog.json")
-        candidates.extend(
-            [
-                here.parent / "pokemon_catalog.json",
-                here.parent / "resources" / "pokemon_catalog.json",
-                here.parent.parent / "Sources" / "PokeRoam" / "Resources" / "pokemon_catalog.json",
-            ]
-        )
-        for p in candidates:
-            if p.is_file():
-                with open(p, "r", encoding="utf-8") as f:
-                    return json.load(f)
-        raise FileNotFoundError(
-            f"pokemon_catalog.json not found. Checked: {[str(c) for c in candidates]}"
-        )
-
     def species(self, species_id: int) -> Optional[PokemonSpecies]:
         return self._by_id.get(species_id)
+
+    def line_root(self, species: PokemonSpecies) -> PokemonSpecies:
+        """First species of the evolution line."""
+        current = species
+        for _ in range(4):
+            parent = self.species(current.evolves_from) if current.evolves_from is not None else None
+            if parent is None:
+                break
+            current = parent
+        return current
 
     def roll_random_hatch(
         self,

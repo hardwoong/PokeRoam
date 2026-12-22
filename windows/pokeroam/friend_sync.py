@@ -455,8 +455,11 @@ class FriendSyncService:
         out: Dict[str, FriendProfile] = {}
         if isinstance(raw_map, dict):
             for k, v in raw_map.items():
-                if isinstance(v, dict):
+                # One malformed profile must not stop the other friends from refreshing
+                try:
                     out[str(k).upper()] = FriendProfile.from_dict(v)
+                except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+                    continue
         return out
 
     def fetch_profile(

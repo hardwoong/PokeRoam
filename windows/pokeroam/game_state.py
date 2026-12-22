@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
+from .minigames import load_stats, load_settings
 from .catalog import (
     ALL_EVO_ITEMS,
     DUPLICATE_HATCH_COIN_BONUS,
@@ -41,13 +42,13 @@ from .friend_sync import (
 from .l10n import L, is_english, set_language
 from .living_desktop import (
     EXPEDITION_BY_ID,
+    EXPEDITION_TYPE_ITEM_BONUS,
     ActiveExpedition,
     DiaryEntry,
     ExpeditionClaimResult,
     PendingEgg,
-    current_egg_rate_percent,
     deterministic_nature,
-    effective_egg_tokens,
+    expedition_coin_multiplier,
     nature_display_name,
     nature_name_en,
     nature_name_ko,
@@ -59,7 +60,7 @@ APPLE_EPOCH_OFFSET = 978307200.0
 
 
 class ProgressionConfig:
-    EGG_TARGET_EP: float = 100_000.0
+    EGG_TARGET_EP: float = 120_000.0
     EP_PER_HOUR: float = 1_200.0
     EP_PER_MILLION_TOKENS: float = 450.0
     COINS_PER_HOUR: float = 0.5
@@ -359,6 +360,8 @@ class AppSettings:
     always_on_top: bool = False
     language: str = "system"
     manual_hatch_and_evo: bool = True
+    # Shared macOS and Windows settings, including disabled event names.
+    mini_games: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -373,6 +376,7 @@ class AppSettings:
             "alwaysOnTop": self.always_on_top,
             "language": self.language,
             "manualHatchAndEvo": self.manual_hatch_and_evo,
+            "miniGames": self.mini_games,
         }
 
     @classmethod
@@ -389,6 +393,7 @@ class AppSettings:
             always_on_top=bool(d.get("alwaysOnTop", False)),
             language=str(d.get("language", "system")),
             manual_hatch_and_evo=bool(d.get("manualHatchAndEvo", True)),
+            mini_games=load_settings(d.get("miniGames")),
         )
 
 
@@ -456,8 +461,6 @@ class GameStore:
         self.next_egg_rare_boost: bool = False
         self.friend_share: FriendShareConfig = FriendShareConfig()
         self.friends: List[FriendEntry] = []
-        self.egg_token_day_key: str = ""
-        self.egg_tokens_applied_today: int = 0
         self.diary: List[DiaryEntry] = []
         self.active_expedition: Optional[ActiveExpedition] = None
         self.last_expedition_reward: Optional[ExpeditionClaimResult] = None
@@ -475,6 +478,9 @@ class GameStore:
         self._last_auto_publish_ts: float = 0.0
         self._last_published_sig: str = ""
         self.max_visiting_guests: int = 3
+
+        # Shared daily reward counter and per-game records
+        self.mini_game_stats: dict = {}
 
         self.today_claude_tokens: int = 0
         self.today_antigravity_tokens: int = 0
@@ -524,12 +530,11 @@ class GameStore:
                 self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
                 self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
                 self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
-                self.egg_token_day_key = str(d.get("eggTokenDayKey", ""))
-                self.egg_tokens_applied_today = int(d.get("eggTokensAppliedToday", 0))
                 self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
                 raw_exp = d.get("activeExpedition")
                 self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
                 self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
+                self.mini_game_stats = load_stats(d.get("miniGameStats"))
                 for f in self.friends:
                     if f.cached_profile:
                         for rpet in f.cached_profile.roaming:
@@ -608,7 +613,7 @@ class GameStore:
                     self._check_evolution(pet)
 
         if ep > 0:
-            self._add_progress_ep(time_ep=ep, egg_token_ep=0.0, party_token_ep=0.0)
+            self._add_progress_ep(ep)
 
     def record_petting(self, pet_id: str) -> None:
         pet = next((p for p in self.owned if p.id == pet_id), None)
@@ -666,7 +671,7 @@ class GameStore:
         same_day = self.token_baseline.day_key == day_key
 
         def _delta(cur: int, prev: int) -> int:
-            return max(0, cur - prev) if same_day else min(max(0, cur), 150_000_000)
+            return max(0, cur - prev) if same_day else max(0, cur)
 
         total_delta = (
             _delta(claude_today, self.token_baseline.claude_code_today)
@@ -689,30 +694,36 @@ class GameStore:
             return
 
         self.total_tokens_tracked += total_delta
-        if self.egg_token_day_key != day_key:
-            self.egg_token_day_key = day_key
-            self.egg_tokens_applied_today = 0
-        eff_egg_tokens = effective_egg_tokens(self.egg_tokens_applied_today, total_delta)
-        self.egg_tokens_applied_today += total_delta
-
-        egg_token_ep = (
-            (eff_egg_tokens / 1_000_000.0)
-            * ProgressionConfig.EP_PER_MILLION_TOKENS
-            * self.settings.pace_multiplier
-        )
-        party_token_ep = (
-            (float(total_delta) / 1_000_000.0)
-            * ProgressionConfig.EP_PER_MILLION_TOKENS
-            * self.settings.pace_multiplier
-        )
+        token_ep = (total_delta / 1_000_000.0) * ProgressionConfig.EP_PER_MILLION_TOKENS * self.settings.pace_multiplier
         self._earn_coins((float(total_delta) / 1_000_000.0) * ProgressionConfig.COINS_PER_MILLION_TOKENS)
-        self._add_progress_ep(time_ep=0.0, egg_token_ep=egg_token_ep, party_token_ep=party_token_ep)
+        self._add_progress_ep(token_ep, from_tokens=True)
         if self.on_tokens_gained:
             self.on_tokens_gained(total_delta)
 
-    @property
-    def current_egg_token_efficiency_percent(self) -> int:
-        return current_egg_rate_percent(self.egg_tokens_applied_today)
+    def finish_minigame(self, key, record, coins, score, seconds, item):
+        from datetime import date
+        from .minigames import earned, today_base
+
+        paid = 0
+        if coins is not None:
+            paid = max(0, int(coins))
+            stats = self.mini_game_stats
+            if key in ("berry", "race"):
+                base = today_base(stats)
+                stats.update(activeDayKey=date.today().isoformat(), activeCoinsToday=base+paid)
+                paid = earned(base+paid) - earned(base)
+            record["success"] = record.get("success", 0) + 1
+            record["coins"] = record.get("coins", 0) + paid
+            record["best"] = max(record.get("best", 0), score)
+            record["reactionMsTotal"] = record.get("reactionMsTotal", 0) + max(seconds, 0)*1000
+            if item == "rare-candy":
+                self.inventory.rare_candies += 1
+            elif item:
+                self.inventory.evo_items[item] = self.inventory.count(item) + 1
+            self._earn_coins(paid)
+        self.save_now()
+        self._emit_state_changed()
+        return paid
 
     def _earn_coins(self, amount: float) -> None:
         if amount <= 0:
@@ -724,23 +735,31 @@ class GameStore:
             self.coins += whole
             self.total_coins_earned += whole
 
-    def _add_progress_ep(self, time_ep: float, egg_token_ep: float, party_token_ep: float) -> None:
-        egg_total_ep = time_ep + egg_token_ep
-        party_total_ep = time_ep + party_token_ep
-        if egg_total_ep <= 0 and party_total_ep <= 0:
+    def _add_progress_ep(self, amount: float, from_tokens: bool = False) -> None:
+        if not math.isfinite(amount) or amount <= 0:
             return
-
-        self.egg.current_ep += egg_total_ep
-        self.egg.time_contributed_ep += time_ep
-        self.egg.token_contributed_ep += egg_token_ep
-
-        if self.egg.current_ep >= self.egg.target_ep:
-            overflow = min(self.egg.current_ep - self.egg.target_ep, self.egg.target_ep * 0.25)
-            if self.settings.manual_hatch_and_evo:
-                self._queue_pending_egg(overflow_ep=overflow)
+        remaining = amount
+        # A new party member only shares EP earned after its hatch.
+        while remaining > 0:
+            needed = max(0.0, self.egg.target_ep - self.egg.current_ep)
+            chunk = min(remaining, needed)
+            self.egg.current_ep += chunk
+            if from_tokens:
+                self.egg.token_contributed_ep += chunk
             else:
-                self._hatch_egg(overflow_ep=overflow)
+                self.egg.time_contributed_ep += chunk
+            self._advance_party(chunk)
+            remaining -= chunk
+            if chunk < needed:
+                break
+            if self.settings.manual_hatch_and_evo:
+                self._queue_pending_egg()
+            else:
+                self._hatch_egg()
+        self.save_now()
+        self._emit_state_changed()
 
+    def _advance_party(self, party_total_ep: float) -> None:
         active = [p for p in self.owned if p.is_roaming and not p.is_mastered]
         open_slots = max(0, self.settings.max_roaming_count - len(self.roaming_pokemon))
         pending_bank = min(open_slots, len(self.pending_eggs))
@@ -759,10 +778,7 @@ class GameStore:
             if not pet.mastery_reward_claimed and pet.level >= 100:
                 self._check_lv100_mastery_reward(pet)
 
-        self.save_now()
-        self._emit_state_changed()
-
-    def _queue_pending_egg(self, overflow_ep: float) -> None:
+    def _queue_pending_egg(self) -> None:
         pe = PendingEgg(
             id=str(uuid.uuid4()).upper(),
             created_at=time.time(),
@@ -773,7 +789,7 @@ class GameStore:
         self.next_egg_shiny_boost = False
         self.next_egg_rare_boost = False
         self.pending_eggs.append(pe)
-        self.egg = EggState(current_ep=overflow_ep)
+        self.egg = EggState()
         self.push_event(L(
             f"🥚 알 부화 준비 완료! 대시보드에서 직접 부화시켜 보세요! (대기 {len(self.pending_eggs)}개)",
             f"🥚 An Egg is ready to hatch! Click to watch it hatch! ({len(self.pending_eggs)} ready)",
@@ -879,7 +895,7 @@ class GameStore:
         self._perform_evolution(pet, old_sp, new_sp, evo.method, show_ceremony=True)
         return True
 
-    def _hatch_egg(self, overflow_ep: float) -> None:
+    def _hatch_egg(self) -> None:
         shiny_odds = self.current_shiny_odds_denominator
         rare_boost = self.next_egg_rare_boost
         self.next_egg_shiny_boost = False
@@ -913,7 +929,7 @@ class GameStore:
         dup_bonus = DUPLICATE_HATCH_COIN_BONUS.get(sp.rarity, 20) if is_dup else 0
         bonus = base_bonus + dup_bonus
         self._earn_coins(float(bonus))
-        self.egg = EggState(current_ep=overflow_ep)
+        self.egg = EggState()
 
         shiny_tag = L(" ✨이로치", " ✨Shiny") if is_shiny else ""
         rarity_tag = (
@@ -1027,6 +1043,47 @@ class GameStore:
         self.save_now()
         self._emit_state_changed()
         return True
+
+    def sell_evo_item(self, item_id: str) -> Optional[int]:
+        item = EVO_ITEM_BY_ID.get(item_id)
+        if item is None or self.inventory.count(item_id) <= 0:
+            return None
+        refund = max(1, item.price // 2)
+        self.inventory.evo_items[item_id] = max(0, self.inventory.count(item_id) - 1)
+        self._earn_coins(float(refund))
+        self.push_event(L(f"🪙 {item.name_ko} 판매! (+{refund})", f"🪙 Sold {item.name_en}! (+{refund})"))
+        self.save_now()
+        self._emit_state_changed()
+        return refund
+
+    def sell_shop_item(self, item_id: str) -> Optional[int]:
+        item = next((x for x in SHOP_ITEMS if x.item_id == item_id), None)
+        if item is None:
+            return None
+        if item_id == "megaStone":
+            if self.inventory.mega_stones <= 0:
+                return None
+            self.inventory.mega_stones -= 1
+        elif item_id == "maxSoup":
+            if self.inventory.max_soups <= 0:
+                return None
+            self.inventory.max_soups -= 1
+        elif item_id == "rareCandy":
+            if self.inventory.rare_candies <= 0:
+                return None
+            self.inventory.rare_candies -= 1
+        elif item_id == "everstone":
+            if self.inventory.everstones <= 0:
+                return None
+            self.inventory.everstones -= 1
+        else:
+            return None
+        refund = max(1, item.price // 2)
+        self._earn_coins(float(refund))
+        self.push_event(L(f"🪙 {item.name_ko} 판매! (+{refund})", f"🪙 Sold {item.name_en}! (+{refund})"))
+        self.save_now()
+        self._emit_state_changed()
+        return refund
 
     def use_evo_item(self, pet_id: str, evolution: PokemonEvolution) -> bool:
         if evolution.kind != "item" or not evolution.item_id:
@@ -1412,6 +1469,11 @@ class GameStore:
         self.save_now()
         self._emit_state_changed()
 
+    def expedition_type_matches(self, dest, pet_ids) -> int:
+        """How many of these Pokémon share a type with the destination."""
+        cat = PokemonCatalog.shared()
+        return sum(1 for p in self.owned if p.id in pet_ids and dest.matches(cat.species(p.species_id)))
+
     def claim_expedition_reward(self) -> Optional[ExpeditionClaimResult]:
         import random as _rnd
 
@@ -1425,35 +1487,29 @@ class GameStore:
         cat = PokemonCatalog.shared()
         participants = [p for p in self.owned if p.id in exp.pokemon_ids]
         count = max(len(participants), 1)
-        count_mult = 1.75 if count >= 3 else (1.35 if count == 2 else 1.0)
-        rarity_mult = 1.0
-        lvl_sum = 0.0
-        for p in participants:
-            lvl_sum += float(p.level)
-            sp = cat.species(p.species_id)
-            if sp:
-                if sp.rarity == "rare":
-                    rarity_mult += 0.08
-                elif sp.rarity == "epic":
-                    rarity_mult += 0.16
-                elif sp.rarity == "legendary":
-                    rarity_mult += 0.25
-        total_mult = count_mult * rarity_mult * (1.0 + (lvl_sum / float(count)) * 0.002)
+        species = [cat.species(p.species_id) for p in participants]
+        type_matches = self.expedition_type_matches(dest, exp.pokemon_ids)
+        total_mult = expedition_coin_multiplier(
+            [sp.rarity if sp else "common" for sp in species],
+            sum(p.level for p in participants) / float(count),
+            type_matches,
+        )
 
         coins_earned = max(10, int(round(_rnd.randint(dest.min_coins, dest.max_coins) * total_mult)))
         self._earn_coins(float(coins_earned))
 
-        egg_bonus = round(dest.egg_ep_bonus * min(count_mult, 1.5))
+        egg_bonus = round(dest.egg_ep_bonus * (1.5 if count >= 3 else (1.35 if count == 2 else 1.0)))
         if egg_bonus > 0:
-            self._add_progress_ep(time_ep=float(egg_bonus), egg_token_ep=0.0, party_token_ep=0.0)
+            self._add_progress_ep(float(egg_bonus))
 
         evo_item_earned: Optional[str] = None
-        if _rnd.random() < min(0.95, dest.item_drop_chance * count_mult) and dest.possible_evo_items:
+        item_chance = dest.item_drop_chance + EXPEDITION_TYPE_ITEM_BONUS * type_matches
+        if _rnd.random() < item_chance and dest.possible_evo_items:
             picked = _rnd.choice(dest.possible_evo_items)
             self.inventory.evo_items[picked] = self.inventory.count(picked) + 1
             evo_item_earned = picked
 
-        rare_candy_earned = _rnd.random() < min(0.85, dest.rare_candy_chance * count_mult)
+        rare_candy_earned = _rnd.random() < dest.rare_candy_chance
         if rare_candy_earned:
             self.inventory.rare_candies += 1
 
@@ -1491,6 +1547,7 @@ class GameStore:
             rare_candy_earned=rare_candy_earned,
             evo_item_id_earned=evo_item_earned,
             participant_names=names_disp,
+            type_matches=type_matches,
         )
         self.last_expedition_reward = res
         self.save_now()
@@ -1522,11 +1579,10 @@ class GameStore:
             "nextEggRareBoost": self.next_egg_rare_boost,
             "friendShare": self.friend_share.to_dict(),
             "friends": [f.to_dict() for f in self.friends],
-            "eggTokenDayKey": self.egg_token_day_key,
-            "eggTokensAppliedToday": self.egg_tokens_applied_today,
             "diary": [e.to_dict() for e in self.diary],
             "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
             "pendingEggs": [pe.to_dict() for pe in self.pending_eggs],
+            "miniGameStats": self.mini_game_stats,
         }
         tmp = self.save_path.with_suffix(".json.tmp")
         try:
@@ -1844,11 +1900,10 @@ class GameStore:
             "nextEggRareBoost": self.next_egg_rare_boost,
             "friendShare": self.friend_share.to_dict(),
             "friends": [f.to_dict() for f in self.friends],
-            "eggTokenDayKey": self.egg_token_day_key,
-            "eggTokensAppliedToday": self.egg_tokens_applied_today,
             "diary": [e.to_dict() for e in self.diary],
             "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
             "pendingEggs": [pe.to_dict() for pe in self.pending_eggs],
+            "miniGameStats": self.mini_game_stats,
         }
 
     def push_cloud_save(self) -> None:
@@ -1930,12 +1985,11 @@ class GameStore:
                     self.friend_share.cloud_save_gist_id = gid
                     self.friend_share.last_cloud_sync_at = time.time()
                     self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
-                    self.egg_token_day_key = str(d.get("eggTokenDayKey", ""))
-                    self.egg_tokens_applied_today = int(d.get("eggTokensAppliedToday", 0))
                     self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
                     raw_exp = d.get("activeExpedition")
                     self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
                     self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
+                    self.mini_game_stats = load_stats(d.get("miniGameStats"))
                     self.is_cloud_syncing = False
                     self.cloud_sync_message = L(f"불러오기 완료! ({len(self.owned)}마리 · {self.coins}코인)", f"Pulled save! ({len(self.owned)} Pokémon · {self.coins} coins)")
                     self.push_event(L(f"☁️ 클라우드 세이브 동기화 완료 ({len(self.owned)}마리)", f"☁️ Cloud save synced ({len(self.owned)} Pokémon)"))

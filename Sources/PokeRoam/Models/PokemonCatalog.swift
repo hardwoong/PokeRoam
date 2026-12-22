@@ -116,8 +116,13 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     let spritePath: String?
     let shinyPath: String?
     let hasCustomSprite: Bool
+    /// PokéAPI id of the battle picture: all Gigantamax forms, and the Mega forms without a walking sprite.
+    var frontSpriteId: Int?
 
     var id: String { formId }
+    var usesFrontArt: Bool { frontSpriteId != nil }
+    /// False when only the ordinary sprite of the species is available.
+    var hasOwnArt: Bool { hasCustomSprite || usesFrontArt }
 
     func nameEn(for species: PokemonSpecies) -> String {
         if kind == .gmax { return "Gigantamax \(species.nameEn)" }
@@ -202,6 +207,57 @@ struct EvoShopItemDef: Identifiable, Hashable {
     var displayDescription: String { L(descriptionKo, descriptionEn) }
 }
 
+enum PokemonType: String, Codable, CaseIterable, Hashable {
+    case normal, fire, water, grass, electric, ice, fighting, poison, ground, flying
+    case psychic, bug, rock, ghost, dragon, dark, steel, fairy
+
+    var label: String {
+        switch self {
+        case .normal: return L("노말", "Normal")
+        case .fire: return L("불꽃", "Fire")
+        case .water: return L("물", "Water")
+        case .grass: return L("풀", "Grass")
+        case .electric: return L("전기", "Electric")
+        case .ice: return L("얼음", "Ice")
+        case .fighting: return L("격투", "Fighting")
+        case .poison: return L("독", "Poison")
+        case .ground: return L("땅", "Ground")
+        case .flying: return L("비행", "Flying")
+        case .psychic: return L("에스퍼", "Psychic")
+        case .bug: return L("벌레", "Bug")
+        case .rock: return L("바위", "Rock")
+        case .ghost: return L("고스트", "Ghost")
+        case .dragon: return L("드래곤", "Dragon")
+        case .dark: return L("악", "Dark")
+        case .steel: return L("강철", "Steel")
+        case .fairy: return L("페어리", "Fairy")
+        }
+    }
+
+    var colorHex: UInt32 {
+        switch self {
+        case .normal: return 0x9FA19F
+        case .fire: return 0xE8663C
+        case .water: return 0x3F8CE8
+        case .grass: return 0x4FA83D
+        case .electric: return 0xD9A400
+        case .ice: return 0x35AFC4
+        case .fighting: return 0xE08327
+        case .poison: return 0xA05BD0
+        case .ground: return 0xB0763C
+        case .flying: return 0x6FA3DC
+        case .psychic: return 0xEC5C86
+        case .bug: return 0x8E9C1E
+        case .rock: return 0xA5986A
+        case .ghost: return 0x8C5A8C
+        case .dragon: return 0x6B78E6
+        case .dark: return 0x84716B
+        case .steel: return 0x6A9DB5
+        case .fairy: return 0xE07BE0
+        }
+    }
+}
+
 struct PokemonSpecies: Codable, Identifiable, Hashable {
     let id: Int
     let dex: String
@@ -218,6 +274,7 @@ struct PokemonSpecies: Codable, Identifiable, Hashable {
     let evolutions: [PokemonEvolution]
     let shinyPath: String?
     let specialForms: [PokemonSpecialForm]
+    let types: [PokemonType]
 
     var displayName: String { L(nameKo, nameEn) }
     var hasEvolution: Bool { !evolutions.isEmpty }
@@ -363,7 +420,7 @@ final class PokemonCatalog {
                 id: 25, dex: "0025", nameKo: "피카츄", nameEn: "Pikachu",
                 generation: 1, captureRate: 190, genderRate: 4, isLegendary: false, isMythical: false,
                 rarity: .common, evolvesFrom: nil, evolvesTo: [], evolutions: [],
-                shinyPath: "0025/0000/0001", specialForms: []
+                shinyPath: "0025/0000/0001", specialForms: [], types: [.electric]
             )
             return (fallback, false, false)
         }

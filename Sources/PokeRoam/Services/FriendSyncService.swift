@@ -312,11 +312,19 @@ final class FriendSyncService {
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw FriendSyncError.networkFailed("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
         }
-        struct BatchResp: Decodable {
-            let profiles: [String: FriendProfile]
+        return try Self.decodeBatch(data)
+    }
+
+    /// One malformed profile is skipped, so it cannot stop the other friends from refreshing.
+    static func decodeBatch(_ data: Data) throws -> [String: FriendProfile] {
+        struct Entry: Decodable {
+            let profile: FriendProfile?
+            init(from decoder: Decoder) throws { profile = try? FriendProfile(from: decoder) }
         }
-        let decoded = try JSONDecoder().decode(BatchResp.self, from: data)
-        return decoded.profiles
+        struct BatchResp: Decodable {
+            let profiles: [String: Entry]
+        }
+        return try JSONDecoder().decode(BatchResp.self, from: data).profiles.compactMapValues(\.profile)
     }
 
     // MARK: - Publish My Profile (Secret Gist)

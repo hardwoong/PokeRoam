@@ -5,7 +5,7 @@ import datetime
 import webbrowser
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import Qt, QSize, QTimer
+from PySide6.QtCore import QRectF, Qt, QSize, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,8 +21,10 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
+    QStackedWidget,
     QSystemTrayIcon,
     QTabWidget,
     QVBoxLayout,
@@ -100,6 +102,31 @@ def build_pokeball_pixmap(size: int = 12, grayscale: bool = False) -> QPixmap:
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.FastTransformation,
     )
+
+
+SPARKLE_GRID = (
+    "...k...",
+    "..kyk..",
+    ".kywyk.",
+    "kywwwyk",
+    ".kywyk.",
+    "..kyk..",
+    "...k...",
+)
+
+
+def build_event_icon(size: int = 64) -> QIcon:
+    """The tray icon with a sparkle in the corner, shown while a desktop event can be clicked."""
+    pm = build_pokeball_icon(size).pixmap(size, size)
+    colors = {"k": QColor(30, 32, 42), "y": QColor(255, 206, 46), "w": QColor(255, 255, 255)}
+    cell = size * 10 // 16 / 7
+    p = QPainter(pm)
+    for gy, row in enumerate(SPARKLE_GRID):
+        for gx, ch in enumerate(row):
+            if ch in colors:
+                p.fillRect(QRectF(size - (7 - gx) * cell, gy * cell, cell, cell), colors[ch])
+    p.end()
+    return QIcon(pm)
 
 
 def build_pokeball_icon(size: int = 64) -> QIcon:
@@ -256,14 +283,7 @@ class PokemonThumbLabel(QLabel):
         frames, delays = data
         if not frames:
             return
-        self._anim_frames = [
-            pm.scaled(
-                QSize(self._size - 4, self._size - 4),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.FastTransformation,
-            )
-            for pm in frames
-        ]
+        self._anim_frames = [self._fitted(pm) for pm in frames]
         self._anim_delays = delays
         self._anim_idx = 0
         self.setText("")
@@ -282,13 +302,18 @@ class PokemonThumbLabel(QLabel):
         self._anim_timer.start(self._anim_delays[self._anim_idx])
 
     def _apply_pixmap(self, pm: QPixmap) -> None:
-        scaled = pm.scaled(
-            QSize(self._size - 4, self._size - 4),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.FastTransformation,
-        )
         self.setText("")
-        self.setPixmap(scaled)
+        self.setPixmap(self._fitted(pm))
+
+    def _fitted(self, pm: QPixmap) -> QPixmap:
+        """Enlarged pixels stay sharp. Pictures larger than the label are shrunk smoothly, or they lose whole rows."""
+        room = self._size - 4
+        shrinks = pm.width() > room or pm.height() > room
+        return pm.scaled(
+            QSize(room, room),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation if shrinks else Qt.TransformationMode.FastTransformation,
+        )
 
 
 class EvoItemIconLabel(QLabel):
@@ -323,11 +348,13 @@ class DashboardWindow(QWidget):
         store: GameStore,
         sprites: QtSpriteManager,
         on_refresh_tokens,
+        games,
         on_quit,
     ) -> None:
         super().__init__(None)
         self.store = store
         self.sprites = sprites
+        self.games = games
         self.on_refresh_tokens = on_refresh_tokens
         self.on_quit = on_quit
         self._selected_gen = 0
@@ -344,6 +371,8 @@ class DashboardWindow(QWidget):
         self.setStyleSheet(
             """
             QWidget { background-color: #1C1F26; color: #ECEFF4; font-family: "Malgun Gothic", "Segoe UI"; }
+            QLabel { background: transparent; }
+            QCheckBox, QSlider { background-color: #252932; }
             QFrame#card { background-color: #252932; border-radius: 10px; }
             QFrame#petRow { background-color: #2D323E; border-radius: 8px; }
             QPushButton { background-color: #343A46; border: none; border-radius: 6px; padding: 5px 10px; color: #ECEFF4; }
@@ -370,6 +399,14 @@ class DashboardWindow(QWidget):
         t_lbl = QLabel("PokeRoam")
         t_lbl.setStyleSheet("font-size: 15px; font-weight: bold;")
         title_row.addWidget(t_lbl)
+        self._guide_btn = QPushButton("📖")
+        self._guide_btn.setStyleSheet("background: transparent; font-size: 12px; padding: 0px;")
+        self._guide_btn.setFixedSize(22, 20)
+        self._guide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._guide_btn.setToolTip(L("가이드 보기", "Open the guide"))
+        self._guide_btn.setAccessibleName(L("가이드", "Guide"))
+        self._guide_btn.clicked.connect(lambda: self._guide.toggle())
+        title_row.addWidget(self._guide_btn)
         self._update_btn = QPushButton("")
         self._update_btn.setStyleSheet(
             "background-color: rgba(34,197,94,0.22); color: #4ADE80; font-size: 10px; font-weight: bold; padding: 2px 7px; border-radius: 8px;"
@@ -426,7 +463,17 @@ class DashboardWindow(QWidget):
         self._tabs.addTab(self._dex_tab, L("도감", "Dex"))
         self._tabs.addTab(self._settings_tab, L("설정", "Config"))
         self._tabs.currentChanged.connect(lambda _idx: self.refresh_ui())
-        root.addWidget(self._tabs)
+
+        # A detail page takes the place of the tabs while it is open
+        from .detail_view import PokemonDetailPage
+        from .guide_view import GuidePage
+        self._detail = PokemonDetailPage(self.store, self.sprites, self.refresh_ui)
+        self._guide = GuidePage(self.sprites, self.refresh_ui)
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self._tabs)
+        self._pages.addWidget(self._detail)
+        self._pages.addWidget(self._guide)
+        root.addWidget(self._pages)
 
         self._build_home_skeleton()
         self._build_box_skeleton()
@@ -452,8 +499,9 @@ class DashboardWindow(QWidget):
         lay.addWidget(title)
 
         stage = QFrame()
+        stage.setObjectName("stage")
         stage.setFixedSize(120, 120)
-        stage.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 60px;")
+        stage.setStyleSheet("QFrame#stage { background: rgba(255,255,255,0.06); border-radius: 60px; }")
         sl = QVBoxLayout(stage)
         sl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(stage, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -496,10 +544,10 @@ class DashboardWindow(QWidget):
                     sl.setContentsMargins(max(0, pad), 0, max(0, -pad), 0)
                 elif step["n"] == 14:
                     sl.setContentsMargins(0, 0, 0, 0)
-                    stage.setStyleSheet("background: rgba(255,255,255,0.92); border-radius: 60px;")
+                    stage.setStyleSheet("QFrame#stage { background: rgba(255,255,255,0.92); border-radius: 60px; }")
                 else:
                     timer.stop()
-                    stage.setStyleSheet("background: rgba(76,154,255,0.18); border: 2px solid #F59E0B; border-radius: 60px;")
+                    stage.setStyleSheet("QFrame#stage { background: rgba(76,154,255,0.18); border: 2px solid #F59E0B; border-radius: 60px; }")
                     _set_stage_widget(PokemonThumbLabel(sp, pet.is_shiny, self.sprites, size=88, animated=True))
                     title.setText(L("✨ 이로치 탄생!" if pet.is_shiny else "🎉 알에서 부화했어요!", "✨ Shiny Hatched!" if pet.is_shiny else "🎉 It Hatched!"))
                     info.setText(
@@ -522,12 +570,12 @@ class DashboardWindow(QWidget):
                 if step["n"] < 16:
                     show_new = step["n"] % 2 == 1
                     _set_stage_widget(PokemonThumbLabel(new_sp if show_new else old_sp, pet.is_shiny, self.sprites, size=82, animated=False))
-                    stage.setStyleSheet("background: rgba(56,189,248,0.32); border-radius: 60px;")
+                    stage.setStyleSheet("QFrame#stage { background: rgba(56,189,248,0.32); border-radius: 60px; }")
                 elif step["n"] == 16:
-                    stage.setStyleSheet("background: rgba(255,255,255,0.95); border-radius: 60px;")
+                    stage.setStyleSheet("QFrame#stage { background: rgba(255,255,255,0.95); border-radius: 60px; }")
                 else:
                     timer.stop()
-                    stage.setStyleSheet("background: rgba(245,158,11,0.20); border: 2px solid #F59E0B; border-radius: 60px;")
+                    stage.setStyleSheet("QFrame#stage { background: rgba(245,158,11,0.20); border: 2px solid #F59E0B; border-radius: 60px; }")
                     _set_stage_widget(PokemonThumbLabel(new_sp, pet.is_shiny, self.sprites, size=88, animated=True))
                     title.setText(L("✨ 진화 완료!", "✨ Evolution Complete!"))
                     info.setText(
@@ -597,7 +645,7 @@ class DashboardWindow(QWidget):
         sl = QVBoxLayout(share_card)
         sl.setSpacing(6)
         hdr = QHBoxLayout()
-        self._share_hdr_lbl = QLabel(L("<b>🤝 내 친구 코드 (macOS ↔ Windows)</b>", "<b>🤝 My Friend Code (macOS ↔ Windows)</b>"))
+        self._share_hdr_lbl = QLabel(L("<b>🤝 내 친구 코드</b>", "<b>🤝 My Friend Code</b>"))
         hdr.addWidget(self._share_hdr_lbl)
         hdr.addStretch()
         self._tok_btn = QPushButton(L("클라우드 PAT", "Cloud PAT"))
@@ -912,6 +960,14 @@ class DashboardWindow(QWidget):
             self._boss_btn.setText(L("보스 키", "Boss Key"))
             self._boss_btn.setStyleSheet("")
 
+        if self._guide.is_open:
+            self._pages.setCurrentWidget(self._guide)
+            self._guide.refresh()
+            return
+        self._pages.setCurrentWidget(self._detail if self._detail.is_open else self._tabs)
+        if self._detail.is_open:
+            self._detail.refresh()
+            return
         idx = self._tabs.currentIndex()
         if idx == 0:
             self._render_home()
@@ -935,7 +991,9 @@ class DashboardWindow(QWidget):
                 w.deleteLater()
 
     def _render_home(self) -> None:
+        from .game_window import game_card
         self._clear_layout(self._home_layout)
+        self._home_layout.addWidget(game_card(self, self.games))
         egg = self.store.egg
         pct = int(egg.progress * 100.0)
         contrib = max(egg.time_contributed_ep + egg.token_contributed_ep, 1.0)
@@ -949,18 +1007,6 @@ class DashboardWindow(QWidget):
         top.setSpacing(6)
         top.addWidget(ItemIconLabel("pokemon-egg", self.sprites, size=17))
         top.addWidget(QLabel(L("부화 중인 알", "Incubating Egg")))
-        eff_pct = self.store.current_egg_token_efficiency_percent
-        if eff_pct < 100:
-            eff_lbl = QLabel(L(f"효율 {eff_pct}%", f"Rate {eff_pct}%"))
-            eff_lbl.setStyleSheet(
-                "font-size: 9px; font-weight: bold; padding: 1px 6px; border-radius: 6px; "
-                "background: rgba(245,158,11,0.18); color: #F59E0B;"
-            )
-            eff_lbl.setToolTip(L(
-                "오늘 누적 토큰 구간에 따라 알 부화 효율이 완만히 조절됩니다 (~5천만 100% / ~1억 70% / ~3억 30% / 3억+ 10%). 레벨업과 코인은 항상 100% 유지됩니다.",
-                "Daily egg hatching token efficiency scales smoothly (~50M 100% / ~100M 70% / ~300M 30% / 300M+ 10%). Leveling & coins always stay 100%.",
-            ))
-            top.addWidget(eff_lbl)
         top.addStretch()
         p_lbl = QLabel(f"{pct}%")
         p_lbl.setStyleSheet("color: #4C9AFF; font-weight: bold;")
@@ -1198,6 +1244,8 @@ class DashboardWindow(QWidget):
             rl = QHBoxLayout(rf)
             rl.setContentsMargins(8, 5, 8, 5)
             parts = [f"🪙+{rew.coins_earned}"]
+            if rew.type_matches:
+                parts.append(L(f"타입 보너스 코인 +{rew.type_matches * 10}%", f"Type bonus +{rew.type_matches * 10}% coins"))
             if rew.egg_ep_bonus > 0:
                 parts.append(L(f"알 +{int(rew.egg_ep_bonus)}EP", f"Egg +{int(rew.egg_ep_bonus)}EP"))
             if rew.evo_item_id_earned and rew.evo_item_id_earned in EVO_ITEM_BY_ID:
@@ -1256,28 +1304,35 @@ class DashboardWindow(QWidget):
             return card
 
         # Destination selector buttons with pixel item icons
-        drow = QHBoxLayout()
+        drow = QGridLayout()
         drow.setSpacing(4)
-        for dest in EXPEDITION_DESTINATIONS:
+        for n, dest in enumerate(EXPEDITION_DESTINATIONS):
             sel = self._selected_exp_dest == dest.id
-            dbtn = QPushButton(f"{dest.display_name}\n{dest.duration_label}")
+            dbtn = QPushButton(f"{dest.display_name}\n{dest.duration_label}\n{dest.types_label}")
             dbtn.setStyleSheet(
-                "font-size: 10px; padding: 4px 5px; background: rgba(76,154,255,0.28); color: #FFFFFF; font-weight: bold;"
+                "font-size: 10px; padding: 4px 1px; background: rgba(76,154,255,0.28); color: #FFFFFF; font-weight: bold;"
                 if sel
-                else "font-size: 10px; padding: 4px 5px;"
+                else "font-size: 10px; padding: 4px 1px;"
             )
+            # Four equal columns that never push the card wider than the window
+            dbtn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            drow.setColumnStretch(n % 4, 1)
             did = dest.id
             def _pick_dest(_c=False, d_id=did) -> None:
                 self._selected_exp_dest = d_id
                 self.refresh_ui()
             dbtn.clicked.connect(_pick_dest)
-            drow.addWidget(dbtn)
+            drow.addWidget(dbtn, n // 4, n % 4)
         lay.addLayout(drow)
 
         cur_dest = EXPEDITION_BY_ID.get(self._selected_exp_dest)
         if cur_dest:
-            dlbl = QLabel(cur_dest.display_desc)
+            dlbl = QLabel(cur_dest.display_desc + "\n" + L(
+                "타입이 맞으면 1마리당 코인 +10%, 진화 도구 확률 +5%p",
+                "Each type match: +10% coins, +5%p Evo Item chance",
+            ))
             dlbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+            dlbl.setWordWrap(True)
             lay.addWidget(dlbl)
 
         eligible = self.store.expedition_eligible_pokemon
@@ -1291,11 +1346,17 @@ class DashboardWindow(QWidget):
             lay.addWidget(elbl)
             return card
 
-        prow = QHBoxLayout()
+        prow = QGridLayout()
         prow.setSpacing(4)
-        for pet in eligible[:6]:
+        # Pokémon that suit the destination come first; picked ones always stay visible
+        catalog = PokemonCatalog.shared()
+        suits = {p.id for p in eligible if cur_dest and cur_dest.matches(catalog.species(p.species_id))}
+        ordered = sorted(eligible, key=lambda p: p.id not in suits)
+        shown = ordered[:6] + [p for p in ordered[6:] if p.id in self._selected_exp_pets]
+        for n, pet in enumerate(shown):
             picked = pet.id in self._selected_exp_pets
-            pbtn = QPushButton(f"{pet.display_name} Lv.{pet.level}")
+            tag = L(" (타입 +10%)", " (Type +10%)") if pet.id in suits else ""
+            pbtn = QPushButton(f"{pet.display_name} Lv.{pet.level}{tag}")
             pbtn.setStyleSheet(
                 "font-size: 10px; padding: 3px 6px; background: rgba(20,184,166,0.28); color: #5EEAD4; font-weight: bold;"
                 if picked
@@ -1309,17 +1370,18 @@ class DashboardWindow(QWidget):
                     self._selected_exp_pets.append(p_id)
                 self.refresh_ui()
             pbtn.clicked.connect(_toggle_pick)
-            prow.addWidget(pbtn)
-        prow.addStretch()
+            prow.addWidget(pbtn, n // 2, n % 2)
         lay.addLayout(prow)
 
         elig_ids = {p.id for p in eligible}
         valid_sel = [pid for pid in self._selected_exp_pets if pid in elig_ids]
         foot = QHBoxLayout()
-        flbl = QLabel(L(f"선택됨 {len(valid_sel)}/3 (인원↑ 보상 보너스)", f"Selected {len(valid_sel)}/3 (more = bigger bonus)"))
+        hits = sum(1 for pid in valid_sel if pid in suits)
+        bonus = L(f", 타입 보너스 코인 +{hits * 10}%", f", type bonus +{hits * 10}% coins") if hits else ""
+        flbl = QLabel(L(f"선택됨 {len(valid_sel)}/3 (인원↑ 보상 보너스)", f"Selected {len(valid_sel)}/3 (more = bigger bonus)") + bonus)
         flbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-        foot.addWidget(flbl)
-        foot.addStretch()
+        flbl.setWordWrap(True)
+        foot.addWidget(flbl, 1)
         go_btn = QPushButton(L("탐험 출발", "Depart"))
         go_btn.setEnabled(bool(valid_sel))
         go_btn.setStyleSheet("background: rgba(20,184,166,0.28); color: #5EEAD4; font-weight: bold; font-size: 11px;")
@@ -1333,11 +1395,12 @@ class DashboardWindow(QWidget):
         return card
 
     def _make_pet_row(self, pet: OwnedPokemon, sp: PokemonSpecies, show_release: bool = False) -> QFrame:
+        from .detail_view import on_click
         active_form = pet.active_special_form
         row = QFrame()
         row.setObjectName("petRow")
         outer = QVBoxLayout(row)
-        outer.setContentsMargins(8, 6, 8, 6)
+        outer.setContentsMargins(6, 6, 6, 6)
         outer.setSpacing(5)
 
         roaming_list = self.store.roaming_pokemon
@@ -1345,7 +1408,7 @@ class DashboardWindow(QWidget):
         pid_lead = pet.id
 
         hl = QHBoxLayout()
-        hl.setSpacing(8)
+        hl.setSpacing(6)
         thumb = PokemonThumbLabel(
             sp, pet.is_shiny, self.sprites, size=44, special_form=active_form, animated=True
         )
@@ -1362,6 +1425,7 @@ class DashboardWindow(QWidget):
         mid = QVBoxLayout()
         mid.setSpacing(3)
         top = QHBoxLayout()
+        top.setSpacing(2)
         shiny = " ✨" if pet.is_shiny else ""
         f_icon = ("💎 " if active_form.kind == "mega" else "🌋 ") if active_form else ""
         lead_txt = L("👑 대표", "👑 Lead")
@@ -1376,11 +1440,13 @@ class DashboardWindow(QWidget):
         elif pet.gender == "female":
             g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
         name_lbl = QLabel(
-            f"<b>{f_icon}{pet.display_name}</b>{lead_html}{g_html}{shiny}  "
+            f"<b>{f_icon}{pet.display_name}</b> <span style='color:#7C8596;'>›</span>{lead_html}{g_html}{shiny}  "
             f"<span style='color:#9AA4B2;'>Lv.{pet.level}</span> "
             f"<span style='background:rgba(255,255,255,0.08);color:#9AA4B2;font-size:9px;padding:1px 4px;border-radius:4px;'>{pet.nature_display}</span>"
         )
         name_lbl.setStyleSheet("font-size: 12px;")
+        name_lbl.setToolTip(L("클릭해서 상세페이지 보기", "Click to open its page"))
+        on_click(name_lbl, lambda p=pet: self._detail.open(p.species_id, p.id))
         rarity_lbl = QLabel(sp.rarity_label)
         rarity_lbl.setStyleSheet(
             f"font-size: 10px; padding: 1px 6px; border-radius: 6px; background: rgba(255,255,255,0.08); color: {sp.rarity_color_hex};"
@@ -1429,7 +1495,8 @@ class DashboardWindow(QWidget):
         mid.addLayout(prog_row)
         hl.addLayout(mid, 1)
 
-        if self.store.is_on_expedition(pet.id):
+        pid = pet.id
+        if self.store.is_on_expedition(pid):
             away_lbl = QLabel(L("탐험 중", "Away"))
             away_lbl.setStyleSheet(
                 "font-size: 10px; font-weight: bold; padding: 3px 7px; border-radius: 6px; "
@@ -1441,7 +1508,6 @@ class DashboardWindow(QWidget):
             btn.setFixedWidth(48)
             if not pet.is_roaming:
                 btn.setStyleSheet("background-color: #2E64B5; font-weight: bold;")
-            pid = pet.id
             btn.clicked.connect(lambda: self.store.toggle_roaming(pid))
             hl.addWidget(btn)
         outer.addLayout(hl)
@@ -1758,8 +1824,13 @@ class DashboardWindow(QWidget):
             owned_cnt = self.store.inventory.mega_stones
         elif item.item_id == "maxSoup":
             owned_cnt = self.store.inventory.max_soups
+        elif item.item_id == "rareCandy":
+            owned_cnt = self.store.inventory.rare_candies
+        elif item.item_id == "everstone":
+            owned_cnt = self.store.inventory.everstones
         elif item.item_id == "shinyCharm":
             owned_cnt = self.store.inventory.shiny_charms
+        can_sell = item.item_id in ("megaStone", "maxSoup", "rareCandy", "everstone") and owned_cnt > 0
 
         card = QFrame()
         card.setObjectName("petRow" if highlight else "card")
@@ -1796,6 +1867,8 @@ class DashboardWindow(QWidget):
         info.addWidget(dl)
         hl.addLayout(info, 1)
 
+        btn_col = QVBoxLayout()
+        btn_col.setSpacing(4)
         bbtn = QPushButton("MAX ★" if shiny_maxed else (L("적용중", "Active") if already else L(f"{item.price} 코인", f"{item.price}")))
         bbtn.setEnabled(can_buy)
         bbtn.setFixedWidth(74)
@@ -1803,7 +1876,15 @@ class DashboardWindow(QWidget):
             bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
         iid = item.item_id
         bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_item(k))
-        hl.addWidget(bbtn)
+        btn_col.addWidget(bbtn)
+        if can_sell:
+            refund = max(1, item.price // 2)
+            sbtn = QPushButton(L(f"판매 +{refund}", f"Sell +{refund}"))
+            sbtn.setFixedWidth(74)
+            sbtn.setStyleSheet("font-size: 9px; padding: 2px 4px; color: #9AA4B2;")
+            sbtn.clicked.connect(lambda _c=False, k=iid: self.store.sell_shop_item(k))
+            btn_col.addWidget(sbtn)
+        hl.addLayout(btn_col)
         return card
 
     def _set_shop_sub_tab(self, sub_key: str) -> None:
@@ -1878,6 +1959,8 @@ class DashboardWindow(QWidget):
         info.addWidget(dl)
         hl.addLayout(info, 1)
 
+        btn_col = QVBoxLayout()
+        btn_col.setSpacing(4)
         bbtn = QPushButton(L(f"{item.price} 코인", f"{item.price}"))
         bbtn.setEnabled(can_buy)
         bbtn.setFixedWidth(74)
@@ -1885,7 +1968,15 @@ class DashboardWindow(QWidget):
             bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
         iid = item.item_id
         bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_evo_item(k))
-        hl.addWidget(bbtn)
+        btn_col.addWidget(bbtn)
+        if owned_cnt > 0:
+            refund = max(1, item.price // 2)
+            sbtn = QPushButton(L(f"판매 +{refund}", f"Sell +{refund}"))
+            sbtn.setFixedWidth(74)
+            sbtn.setStyleSheet("font-size: 9px; padding: 2px 4px; color: #9AA4B2;")
+            sbtn.clicked.connect(lambda _c=False, k=iid: self.store.sell_evo_item(k))
+            btn_col.addWidget(sbtn)
+        hl.addLayout(btn_col)
         return card
 
     def _render_evolution_shop(self) -> None:
@@ -2140,6 +2231,7 @@ class DashboardWindow(QWidget):
         return card
 
     def _render_dex(self) -> None:
+        from .detail_view import on_click
         self._clear_layout(self._dex_grid)
         q = self._dex_query.strip().lower()
         all_sp = PokemonCatalog.shared().all_species
@@ -2215,6 +2307,7 @@ class DashboardWindow(QWidget):
             nm.setStyleSheet(nm_style)
             nm.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cl.addWidget(nm)
+            on_click(cell, lambda s=sp.id: self._detail.open(s))
             self._dex_grid.addWidget(cell, r, c)
 
     def _on_dex_search_changed(self, text: str) -> None:
@@ -2256,6 +2349,10 @@ class DashboardWindow(QWidget):
                 self._pace_combo.setCurrentIndex(i)
                 break
         self._pace_combo.blockSignals(False)
+        self._pace_combo.setToolTip(L(
+            "기본 1배에서 시간당 1,200 EP, 토큰 100만 개당 450 EP를 얻어요. 선택한 배율은 부화와 레벨업에 모두 적용돼요.",
+            "At 1x, earn 1,200 EP per hour and 450 EP per million tokens. Pace applies to both hatching and leveling.",
+        ))
 
         for chk, val in [
             (self._chk_mouse, s.mouse_reaction_enabled),
@@ -2278,12 +2375,14 @@ class DashboardWindow(QWidget):
         self._cloud_status_lbl.setVisible(bool(cmsg))
 
     def _apply_language_texts(self) -> None:
+        self._guide_btn.setToolTip(L("가이드 보기", "Open the guide"))
+        self._guide_btn.setAccessibleName(L("가이드", "Guide"))
         self._coin_box.setToolTip(L("모으령의 코인 (토큰 1M당 +0.35코인)", "Gimmighoul Coins (+0.35 per 1M tokens)"))
         self._refresh_btn.setToolTip(L("토큰 로그 지금 새로고침", "Refresh token logs now"))
         self._boss_btn.setToolTip(L("화면 공유용 전체 숨기기/보이기 (Ctrl+Alt+Shift+P)", "Hide/show all desktop Pokémon (Ctrl+Alt+Shift+P)"))
         for i, (ko, en) in enumerate([("홈", "Home"), ("보유", "Party"), ("상점", "Shop"), ("친구", "Friends"), ("도감", "Dex"), ("설정", "Config")]):
             self._tabs.setTabText(i, L(ko, en))
-        self._share_hdr_lbl.setText(L("<b>🤝 내 친구 코드 (macOS ↔ Windows)</b>", "<b>🤝 My Friend Code (macOS ↔ Windows)</b>"))
+        self._share_hdr_lbl.setText(L("<b>🤝 내 친구 코드</b>", "<b>🤝 My Friend Code</b>"))
         self._tok_btn.setText(L("클라우드 PAT", "Cloud PAT"))
         self._nick_lbl.setText(L("닉네임", "Name"))
         self._friend_nick_edit.setPlaceholderText(L("트레이너", "Trainer"))
@@ -2377,7 +2476,12 @@ class TrayController:
     ) -> None:
         self.store = store
         self.dashboard = dashboard
-        self.tray = QSystemTrayIcon(build_pokeball_icon(64))
+        self._icons = (build_pokeball_icon(64), build_event_icon(64))
+        self._mark_shown = False
+        self._mark_timer = QTimer()
+        self._mark_timer.setInterval(400)
+        self._mark_timer.timeout.connect(self._blink)
+        self.tray = QSystemTrayIcon(self._icons[0])
         self.tray.setToolTip("PokeRoam")
 
         menu = QMenu()
@@ -2409,6 +2513,16 @@ class TrayController:
                 f"PokeRoam · Egg {pct}% · Roaming {len(self.store.roaming_pokemon)}",
             ))
 
+    def show_event_mark(self, visible: bool) -> None:
+        """The icon blinks while a desktop event can be clicked."""
+        self._mark_timer.start() if visible else self._mark_timer.stop()
+        self._mark_shown = not visible
+        self._blink()
+
+    def _blink(self) -> None:
+        self._mark_shown = not self._mark_shown
+        self.tray.setIcon(self._icons[self._mark_shown])
+
     def _on_activated(self, reason) -> None:
         if reason in (
             QSystemTrayIcon.ActivationReason.Trigger,
@@ -2420,6 +2534,8 @@ class TrayController:
         if self.dashboard.isVisible():
             self.dashboard.hide()
         else:
+            from .win_desktop import previous_work_window
+            self.dashboard.previous_work_window = previous_work_window()
             self.dashboard.refresh_ui()
             # Position near bottom-right tray area
             screen = QApplication.primaryScreen()
