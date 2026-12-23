@@ -95,7 +95,7 @@ struct PokemonSpriteSet {
     let speciesId: Int
     let isShiny: Bool
     let clips: [SpriteAction: ParsedAnimClip]
-    /// Made from a single battle picture, already at its final size.
+    /// Put together by `FrontArt`, already at its final size.
     var isFrontArt = false
     /// 0, 1 or 2 for a small, medium or large ground shadow, as set in AnimData.xml.
     var shadowSize = 1
@@ -660,6 +660,9 @@ actor SpriteManager {
         customForm: PokemonSpecialForm?
     ) async -> PokemonSpriteSet? {
         if let customForm, customForm.usesFrontArt, let artId = customForm.frontSpriteId {
+            if let clips = FrontArt.bundledClips(speciesId: species.id, form: customForm, shiny: useShiny) {
+                return PokemonSpriteSet(speciesId: species.id, isShiny: useShiny, clips: clips, isFrontArt: true)
+            }
             if let picture = await loadFrontPicture(id: artId, shiny: useShiny) {
                 return PokemonSpriteSet(
                     speciesId: species.id, isShiny: useShiny, clips: FrontArt.clips(from: picture, kind: customForm.kind),

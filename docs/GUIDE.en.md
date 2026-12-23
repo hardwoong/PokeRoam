@@ -55,7 +55,7 @@ Settings open from the gear in the top right on macOS, and from the `Config` tab
 
 ## Eggs and growth
 
-- Eggs grow with the time your computer is on and with the tokens your AI coding tools use. At 1x, every million tokens adds 450 EP regardless of daily usage. A new Egg hatches in about 4.2 days on time alone.
+- Eggs grow with the time your computer is on and with the tokens your AI coding tools use. Every million tokens adds 450 EP regardless of daily usage. A new Egg hatches in about 4.2 days on time alone.
 - Pokémon out on your desktop level up the same way. If several are out, they share the experience.
 - Hatching a species you already have gives extra coins, and its Shiny chance is doubled.
 - When a Pokémon is ready to evolve, an `Evolve!` button appears. Experience keeps adding up until you press it. You can switch to automatic evolution in the settings.
@@ -115,9 +115,9 @@ You can also get Rare Candies and Egg experience. Longer expeditions give more.
 
 ## Desktop events
 
-One shows up every 5 to 10 minutes while your desktop is visible. **Missing one costs nothing.** They stay away while you use a full-screen app or are away from the computer.
+One comes up about once an hour. On macOS, ❗ appears next to the Egg in the menu bar. On Windows, a yellow exclamation mark appears on the Poké Ball in the system tray.
 
-When an event appears, ❗ and ✨ blink next to the Egg in the macOS menu bar. On Windows, a yellow star blinks on the Poké Ball in the system tray.
+**Click the mark, and the event shows up above your windows.** It waits for you, so you can leave it while you are busy. Failing one costs nothing.
 
 | | Event | What to do | Coins |
 | :---: | :--- | :--- | :---: |
@@ -126,7 +126,7 @@ When an event appears, ❗ and ✨ blink next to the Egg in the macOS menu bar. 
 | <img src="images/event-snorlax.png" width="150" alt="Wake Up Snorlax"> | **Wake Up Snorlax** | Click it several times within 5 seconds to fill the gauge. | 4 |
 | <img src="images/event-balloon.png" width="150" alt="Rocket Balloon"> | **Rocket Balloon** | Click the claw coming down for your Pokémon. If you miss, your Pokémon still comes back. | 5 |
 
-In the settings you can turn off each event and change how often they appear and how hard they are. Hard gives less time but 25% more coins.
+In the settings you can turn off each event and change how often they come up (Rare: about 2 hours, Normal: about 1 hour, Often: about 30 minutes) and how hard they are. Hard gives less time but 25% more coins.
 
 ---
 
@@ -235,7 +235,7 @@ When a new version is out, `⬆️ v… pull` appears at the top of the window. 
 No. Time keeps passing while it is off. If the time is up when you come back, you can collect the reward right away.
 
 **Will it get in the way of my work?**
-Pokémon stay on the desktop, behind your windows. Sound is off by default, and you can turn off desktop events in the settings.
+Pokémon stay on the desktop, behind your windows. Desktop events come above them for a moment, but only when you click the mark. Sound is off by default, and you can turn off desktop events in the settings.
 
 **Why is today's number larger than the tokens counted for growth?**
 That is expected. Today's number counts from midnight, while growth only counts tokens used after you first opened the app. If you used 1M before installing and 200K after, today shows 1.2M and growth shows 200K.

@@ -353,7 +353,8 @@ class AppSettings:
     walk_speed: float = 1.0
     max_roaming_count: int = 6
     mouse_reaction_enabled: bool = True
-    pace_multiplier: float = 1.0
+    # Saved as "paceMultiplier" up to 2.0.0, when everyone could change it. The old value is not read, so all start at 1x.
+    growth_pace: float = 1.0
     is_hidden_by_boss_key: bool = False
     show_across_all_screens: bool = False
     show_name_labels_on_hover: bool = True
@@ -369,7 +370,7 @@ class AppSettings:
             "walkSpeed": self.walk_speed,
             "maxRoamingCount": self.max_roaming_count,
             "mouseReactionEnabled": self.mouse_reaction_enabled,
-            "paceMultiplier": self.pace_multiplier,
+            "growthPace": self.growth_pace,
             "isHiddenByBossKey": self.is_hidden_by_boss_key,
             "showAcrossAllScreens": self.show_across_all_screens,
             "showNameLabelsOnHover": self.show_name_labels_on_hover,
@@ -386,7 +387,7 @@ class AppSettings:
             walk_speed=float(d.get("walkSpeed", 1.0)),
             max_roaming_count=int(d.get("maxRoamingCount", 6)),
             mouse_reaction_enabled=bool(d.get("mouseReactionEnabled", True)),
-            pace_multiplier=float(d.get("paceMultiplier", 1.0)),
+            growth_pace=float(d.get("growthPace", 1.0)),
             is_hidden_by_boss_key=bool(d.get("isHiddenByBossKey", False)),
             show_across_all_screens=bool(d.get("showAcrossAllScreens", False)),
             show_name_labels_on_hover=bool(d.get("showNameLabelsOnHover", True)),
@@ -603,11 +604,11 @@ class GameStore:
         capped = min(elapsed, ProgressionConfig.MAX_OFFLINE_CATCHUP_HOURS * 3600.0)
         self.total_time_seconds += capped
         hours = capped / 3600.0
-        ep = hours * ProgressionConfig.EP_PER_HOUR * self.settings.pace_multiplier
-        self._earn_coins(hours * ProgressionConfig.COINS_PER_HOUR * self.settings.pace_multiplier)
+        ep = hours * ProgressionConfig.EP_PER_HOUR * self.settings.growth_pace
+        self._earn_coins(hours * ProgressionConfig.COINS_PER_HOUR * self.settings.growth_pace)
 
         # Roaming Pokémon passively build friendship over time (+2/hr)
-        fr_gain = hours * ProgressionConfig.FRIENDSHIP_PER_HOUR * self.settings.pace_multiplier
+        fr_gain = hours * ProgressionConfig.FRIENDSHIP_PER_HOUR * self.settings.growth_pace
         if fr_gain > 0:
             for pet in self.owned:
                 if pet.is_roaming and pet.friendship < 100.0:
@@ -696,7 +697,7 @@ class GameStore:
             return
 
         self.total_tokens_tracked += total_delta
-        token_ep = (total_delta / 1_000_000.0) * ProgressionConfig.EP_PER_MILLION_TOKENS * self.settings.pace_multiplier
+        token_ep = (total_delta / 1_000_000.0) * ProgressionConfig.EP_PER_MILLION_TOKENS * self.settings.growth_pace
         self._earn_coins((float(total_delta) / 1_000_000.0) * ProgressionConfig.COINS_PER_MILLION_TOKENS)
         self._add_progress_ep(token_ep, from_tokens=True)
         if self.on_tokens_gained:

@@ -604,10 +604,15 @@ class QtSpriteManager:
         self._executor.submit(worker)
 
     def _fetch(self, species: PokemonSpecies, use_shiny: bool, form: Optional[PokemonSpecialForm]):
-        """(battle picture, walking sprites). A special form without its picture falls back to the plain sprites."""
+        """((picture, its style), walking sprites). A special form without its picture falls back to the plain sprites."""
         if form is not None and form.front_sprite_id:
+            from .front_art import bundled_form
+
+            art = bundled_form(species.id, form.form_id, use_shiny)
+            if art:
+                return art, None
             picture = self._disk.fetch_front_picture(form.front_sprite_id, use_shiny)
-            return picture, None if picture else self._disk.fetch_species_raw(species, use_shiny, None)
+            return (picture, "battle") if picture else None, None if picture else self._disk.fetch_species_raw(species, use_shiny, None)
         return None, self._disk.fetch_species_raw(species, use_shiny, form)
 
     @staticmethod
@@ -616,14 +621,14 @@ class QtSpriteManager:
         return sprite_set.is_front_art == bool(form is not None and form.front_sprite_id)
 
     def _build(self, species: PokemonSpecies, form: Optional[PokemonSpecialForm], use_shiny: bool, fetched):
-        picture_bytes, raw_res = fetched
-        if picture_bytes and form is not None:
+        art, raw_res = fetched
+        if art and form is not None:
             from PySide6.QtGui import QImage, QPixmap
             from .front_art import build_clips, trimmed
 
             picture = QImage()
-            if picture.loadFromData(picture_bytes, "PNG"):
-                clips = build_clips(picture, form.kind)
+            if picture.loadFromData(art[0], "PNG"):
+                clips = build_clips(picture, form.kind, art[1])
                 idle = [pm.toImage() for pm in clips["Idle"].frames[0]]
                 return PokemonSpriteSet(
                     species.id, use_shiny, clips, is_front_art=True,

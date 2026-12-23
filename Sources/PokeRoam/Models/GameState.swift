@@ -282,7 +282,8 @@ struct AppSettings: Codable, Equatable {
     var walkSpeed: Double = 1.0
     var maxRoamingCount: Int = 6
     var mouseReactionEnabled: Bool = true
-    var paceMultiplier: Double = 1.0
+    /// Saved as `paceMultiplier` up to 2.0.0, when everyone could change it. The old value is not read, so all start at 1x.
+    var growthPace: Double = 1.0
     var isHiddenByBossKey: Bool = false
     var showAcrossAllScreens: Bool = false
     var showNameLabelsOnHover: Bool = true
@@ -299,7 +300,7 @@ struct AppSettings: Codable, Equatable {
         walkSpeed = try c.decodeIfPresent(Double.self, forKey: .walkSpeed) ?? 1.0
         maxRoamingCount = try c.decodeIfPresent(Int.self, forKey: .maxRoamingCount) ?? 6
         mouseReactionEnabled = try c.decodeIfPresent(Bool.self, forKey: .mouseReactionEnabled) ?? true
-        paceMultiplier = try c.decodeIfPresent(Double.self, forKey: .paceMultiplier) ?? 1.0
+        growthPace = try c.decodeIfPresent(Double.self, forKey: .growthPace) ?? 1.0
         isHiddenByBossKey = try c.decodeIfPresent(Bool.self, forKey: .isHiddenByBossKey) ?? false
         showAcrossAllScreens = try c.decodeIfPresent(Bool.self, forKey: .showAcrossAllScreens) ?? false
         showNameLabelsOnHover = try c.decodeIfPresent(Bool.self, forKey: .showNameLabelsOnHover) ?? true
@@ -563,11 +564,11 @@ final class GameStore: ObservableObject {
         state.totalTimeSeconds += cappedSeconds
 
         let hours = cappedSeconds / 3600.0
-        let ep = hours * ProgressionConfig.epPerHour * state.settings.paceMultiplier
-        earnCoins(hours * ProgressionConfig.coinsPerHour * state.settings.paceMultiplier)
+        let ep = hours * ProgressionConfig.epPerHour * state.settings.growthPace
+        earnCoins(hours * ProgressionConfig.coinsPerHour * state.settings.growthPace)
 
         // Roaming Pokémon slowly build friendship over time (~2/hr -> ~2 days to 100)
-        let friendGain = hours * ProgressionConfig.friendshipPerHour * state.settings.paceMultiplier
+        let friendGain = hours * ProgressionConfig.friendshipPerHour * state.settings.growthPace
         if friendGain > 0 {
             for idx in state.owned.indices where state.owned[idx].isRoaming {
                 if state.owned[idx].friendship < 100.0 {
@@ -650,7 +651,7 @@ final class GameStore: ObservableObject {
         }
         state.totalTokensTracked += totalDelta
 
-        let tokenEP = Double(totalDelta) / 1_000_000 * ProgressionConfig.epPerMillionTokens * state.settings.paceMultiplier
+        let tokenEP = Double(totalDelta) / 1_000_000 * ProgressionConfig.epPerMillionTokens * state.settings.growthPace
         let tokenCoins = (Double(totalDelta) / 1_000_000.0) * ProgressionConfig.coinsPerMillionTokens
         earnCoins(tokenCoins)
         addProgressEP(tokenEP, fromTokens: true)

@@ -195,17 +195,17 @@
   "summaryEn": "Missing one costs nothing",
   "items": [
    {
-    "ko": "바탕화면이 보일 때 **5~10분에 한 번**쯤 나타나요. 전체 화면이거나 자리를 비우면 쉬어요.",
-    "en": "One shows up **every 5 to 10 minutes** while your desktop is visible. They pause for full-screen apps and while you are away."
+    "ko": "**1시간에 한 번**쯤 생겨요. 누를 때까지 기다리니까 바쁠 때는 그냥 두어도 돼요.",
+    "en": "One comes up **about once an hour**. It waits for you, so you can leave it while you are busy."
    },
    {
-    "ko": "나타나면 메뉴바의 알 옆에서 **❗와 ✨가 번갈아 깜빡여요**.",
-    "en": "When one appears, **❗ and ✨ blink next to the Egg** in the menu bar.",
+    "ko": "메뉴바의 알 옆에 **❗**가 뜨면 눌러 보세요. 이벤트가 앱 창 위에 나타나요.",
+    "en": "When **❗** appears next to the Egg in the menu bar, click it. The event shows up above your windows.",
     "os": "mac"
    },
    {
-    "ko": "나타나면 작업표시줄 트레이의 몬스터볼에 **노란 별이 깜빡여요**.",
-    "en": "When one appears, **a yellow star blinks** on the Poké Ball in the system tray.",
+    "ko": "작업표시줄 트레이의 몬스터볼에 **느낌표**가 뜨면 눌러 보세요. 이벤트가 앱 창 위에 나타나요.",
+    "en": "When **an exclamation mark** appears on the Poké Ball in the system tray, click it. The event shows up above your windows.",
     "os": "windows"
    },
    {

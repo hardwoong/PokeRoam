@@ -3,7 +3,7 @@ import QuartzCore
 
 /// A huge sleeping Snorlax blocks the desktop. A few relaxed clicks within five seconds wake it up.
 @MainActor
-final class SnorlaxEvent: OverlaySession {
+final class SnorlaxEvent: DesktopEvent {
     static let speciesId = 143
 
     private enum Phase {
@@ -62,6 +62,8 @@ final class SnorlaxEvent: OverlaySession {
     }
 
     var position: CGPoint { actor.position }
+
+    var target: CGPoint? { isAsleep ? position : nil }
 
     var isFinished: Bool {
         if case .done = phase { return true }

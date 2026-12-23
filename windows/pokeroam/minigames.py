@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 
 EVENTS = {"visitor": 45, "ditto": 25, "snorlax": 15, "balloon": 15}
-INTERVAL = {"low": (600, 1200), "normal": (300, 600), "high": (180, 360)}
+INTERVAL = {"low": (6000, 8400), "normal": (3000, 4200), "high": (1500, 2100)}
 # weight, duration, normal reward before rounding
 VISITORS = {"common": (70, 1.8, 3), "rare": (20, 1.2, 7.5),
             "shiny": (9, .9, 15), "legendary": (1, .7, 45)}

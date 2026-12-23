@@ -207,10 +207,10 @@ class OverlayPane(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
-            | (Qt.WindowType.WindowStaysOnTopHint if on_top else Qt.WindowType.WindowStaysOnBottomHint)
-        )
+        # No WindowStaysOnBottomHint: Qt would push the window back down when an event raises it.
+        # nativeEvent and configure keep it at the bottom.
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        self.setWindowFlags(flags | Qt.WindowType.WindowStaysOnTopHint if on_top else flags)
         self.setScreen(screen)
         self.setGeometry(monitor.area)
 
@@ -278,6 +278,7 @@ class RoamingOverlay(QObject):
         self.actor_order: List[str] = []
         self.dragged_id: Optional[str] = None
         self.drag_offset: Tuple[float, float] = (0.0, 0.0)
+        self.raised = False  # True while an event is shown above the other windows
         self.games = DesktopGames(self)
         self._looks: Dict[str, Look] = {}
         self._parts: dict = {}
@@ -323,6 +324,20 @@ class RoamingOverlay(QObject):
             screens += [s for s in QApplication.screens() if s is not primary]
         return [(Monitor(s.availableGeometry(), s.geometry(), s.devicePixelRatio()), s) for s in screens]
 
+    @property
+    def on_top(self) -> bool:
+        return self.store.settings.always_on_top or self.raised
+
+    def _raise(self, raised: bool) -> None:
+        """Puts the windows above all others or back on the desktop. The keyboard stays with the app in use."""
+        if raised == self.raised:
+            return
+        self.raised = raised
+        for pane in self.panes:
+            pane.on_top = self.on_top
+            pane.configure()
+        self._check_covered()
+
     def _drop_panes(self) -> None:
         panes, self.panes = self.panes, []
         for pane in panes:
@@ -332,7 +347,7 @@ class RoamingOverlay(QObject):
     def rebuild_geometry(self, force: bool = False) -> None:
         found = self._find_monitors()
         monitors = [m for m, _ in found]
-        on_top = self.store.settings.always_on_top
+        on_top = self.on_top
         moved = monitors != self.monitors
         if not found or not (force or moved or not self.panes or self.panes[0].on_top != on_top):
             return
@@ -717,8 +732,10 @@ class RoamingOverlay(QObject):
 
         # Dynamic click-through: accept mouse ONLY when dragging or hovering directly over a Pokémon
         self.games.step(now, dt)
+        # The reward is still shown for a moment after an event
+        self._raise(self.games.event is not None or (self.raised and self.games.notice is not None))
         should_accept = (self.dragged_id is not None or self._hit_test(mx, my) is not None
-                         or self.games.hit(cursor) is not None or bool(
+                         or self.games.hit(cursor) is not None or self.games.shields(cursor) or bool(
                              self.games.fisher and self.games.pond.contains(cursor)))
         for pane in self.panes:
             here = self.dragged_id is not None or pane.geometry().contains(cursor)

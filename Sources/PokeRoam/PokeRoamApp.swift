@@ -125,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var previousApp: NSRunningApplication?
     private var coinFlashTimer: Timer?
     private var eventMarkTimer: Timer?
-    private var eventMark = "❗"
+    private var eventMark: String?
     private var eventHandlerRef: EventHandlerRef?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -231,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let frame = self?.statusItem?.button?.window?.frame else { return nil }
             return CGPoint(x: frame.midX, y: frame.midY)
         }
-        games.events?.onVisibleChange = { [weak self] in self?.showEventMark($0) }
+        games.events?.onWaitingChange = { [weak self] in self?.showEventMark($0) }
         games.effects?.onCoinsLanded = { [weak self] amount in
             self?.flashCoins(amount)
         }
@@ -250,16 +250,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ❗ and ✨ take turns next to the egg while a desktop event can be clicked.
-    private func showEventMark(_ isVisible: Bool) {
+    /// ❗ stands next to the egg while an event waits for a click. It takes turns with ✨ at first to catch the eye.
+    private func showEventMark(_ isWaiting: Bool) {
         eventMarkTimer?.invalidate()
         eventMarkTimer = nil
-        if isVisible {
-            eventMark = "❗"
-            eventMarkTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+        eventMark = isWaiting ? "❗" : nil
+        statusItem?.button?.toolTip = isWaiting ? L("무언가 나타났어요. 눌러서 확인해 보세요", "Something showed up. Click to take a look") : nil
+        if isWaiting {
+            var blinksLeft = 12
+            eventMarkTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] timer in
+                blinksLeft -= 1
+                let isLast = blinksLeft == 0
+                if isLast { timer.invalidate() }
                 Task { @MainActor in
-                    guard let self, self.eventMarkTimer != nil else { return }
-                    self.eventMark = self.eventMark == "❗" ? "✨" : "❗"
+                    guard let self, self.eventMark != nil else { return }
+                    self.eventMark = isLast || self.eventMark == "✨" ? "❗" : "✨"
                     self.updateStatusItemTitle()
                 }
             }
@@ -312,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
         if store.state.settings.isHiddenByBossKey {
             button.title = "🙈"
-        } else if eventMarkTimer != nil {
+        } else if let eventMark {
             button.title = "🥚\(eventMark) \(pct)%"
         } else if !store.state.pendingEggs.isEmpty {
             button.title = "🥚✨ \(store.state.pendingEggs.count)"
@@ -325,7 +330,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func togglePopover(_ sender: AnyObject?) {
         guard let popover, let button = statusItem?.button else { return }
-        if popover.isShown {
+        if MiniGameManager.shared.events?.startWaiting() == true {
+            popover.performClose(sender)
+        } else if popover.isShown {
             popover.performClose(sender)
         } else {
             if let front = NSWorkspace.shared.frontmostApplication,

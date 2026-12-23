@@ -34,7 +34,8 @@
 - 탐험 타입 보너스(2026-12-22): 탐험지 8곳(`ExpeditionDestination.all`, Windows는 `EXPEDITION_DESTINATIONS`), 타입이 맞는 포켓몬 1마리당 코인 +10%, 진화 도구 확률 +5%p. 984종 모두 맞는 곳이 하나 이상 있음. 포켓몬 타입은 `pokemon_catalog.json`의 `types`이고 `scripts/build_catalog.py`가 PokéAPI 표에서 채움
 - 포켓몬 상세페이지(2026-12-22): `UI/PokemonDetailView.swift`, 자료는 `Resources/pokedex_text.json`(`Models/PokedexText.swift`가 처음 열 때 읽음). 페이지 이동은 `PopoverUIState.detailStack`. Windows는 `windows/pokeroam/detail_view.py`, 설명 자료는 같은 JSON을 실행 파일에 함께 담음(`build_exe.bat`, `windows.yml`)
 - 연못 그림(2026-12-22): EpicDay의 HGSS 풍 공개 타일을 조립한 `Resources/pond.png`(104x68 4장), Windows는 `windows/pokeroam/pond.png`에 같은 파일
-- 거다이맥스 31종과 메가진화 49종 도트(2026-12-22): `Services/FrontArt.swift`(Windows는 `windows/pokeroam/front_art.py`)가 PokéAPI 그림 1장으로 대기, 걷기, 깡총, 잠 동작을 만들고 테두리를 두름(거다이맥스 붉은색, 메가진화 무지개색). 나머지 메가 44종은 8방향 도트에 테두리만. 그림 번호는 `pokemon_catalog.json`의 `frontSpriteId`, 못 받으면 예전처럼 원래 도트로 보임
+- 거다이맥스 31종 도트(2026-12-22): `Services/FrontArt.swift`(Windows는 `windows/pokeroam/front_art.py`)가 PokéAPI 그림 1장으로 대기, 걷기, 깡총, 잠 동작을 만들고 붉은 테두리를 두름. 그림 번호는 `pokemon_catalog.json`의 `frontSpriteId`, 못 받으면 예전처럼 원래 도트로 보임
+- 메가진화 49종 도트(2026-12-23): 전투 그림이 보통 도트보다 촘촘해 이질적이라 `Resources/forms`의 도트로 바꿈. `{도감 번호}_{폼}_walk.png` 30종은 걸음 4칸 x 방향 4줄(아래, 왼쪽, 오른쪽, 위), `_still.png` 19종은 왼쪽을 보는 작은 그림 1장, 이로치는 `_shiny`. 앱에 들어 있어 인터넷이 없어도 나옴. 나머지 메가 44종은 8방향 도트에 무지개 테두리만. 장크로다일, 한카리아스 Z, 히드런 이로치는 PokéAPI 그림의 색 차이를 옮겨 만든 것
 
 ## 시험 방법
 

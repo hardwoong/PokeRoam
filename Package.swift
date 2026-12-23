@@ -19,6 +19,7 @@ let package = Package(
                 .copy("Resources/gimmighoul_coin.png"),
                 .copy("Resources/pond.png"),
                 .copy("Resources/guide"),
+                .copy("Resources/forms"),
                 .copy("Resources/version.json")
             ],
             linkerSettings: [

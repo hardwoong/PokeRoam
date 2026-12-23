@@ -92,7 +92,6 @@ class Playfield(QWidget):
     def closeEvent(self, event):
         self.manager.play = None
         self.ticket.settle()
-        self.manager.hold()
         self.deleteLater()
         super().closeEvent(event)
 
@@ -312,7 +311,6 @@ class EdgeRace(QWidget):
         self.release_input()
         self.manager.play = None
         self.ticket.settle()
-        self.manager.hold()
         self.deleteLater()
         super().closeEvent(event)
 

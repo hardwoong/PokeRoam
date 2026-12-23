@@ -41,7 +41,8 @@ jobs:
           --add-data "../Sources/PokeRoam/Resources/pokedex_text.json;."
           --add-data "pokeroam/gimmighoul_coin.png;."
           --add-data "pokeroam/pond.png;."
-          --add-data "../Sources/PokeRoam/Resources/guide;guide" main.py
+          --add-data "../Sources/PokeRoam/Resources/guide;guide"
+          --add-data "../Sources/PokeRoam/Resources/forms;forms" main.py
       - if: ${{ !cancelled() }}
         shell: pwsh
         run: |

@@ -47,6 +47,7 @@ final class PopoverUIState: ObservableObject {
             if oldValue != .settings { tabBeforeSettings = oldValue }
             detailStack = []
             showsGuide = false
+            showsPace = false
         }
     }
     @Published var showsGuide = false
@@ -70,9 +71,13 @@ final class PopoverUIState: ObservableObject {
     private(set) var tabBeforeSettings: MainTab = .home
 
     /// The gear button opens the settings and goes back to the previous tab when pressed again.
-    func toggleSettings() {
-        selectedTab = selectedTab == .settings ? tabBeforeSettings : .settings
+    func toggleSettings(showingPace: Bool = false) {
+        selectedTab = selectedTab == .settings && !showingPace ? tabBeforeSettings : .settings
+        showsPace = showingPace
     }
+
+    /// The growth pace is only listed after the gear was pressed with the Option key held down.
+    @Published private(set) var showsPace = false
 
     @Published var shopSubTab: ShopSubTab = .general
     @Published var dexSearch: String = ""
@@ -534,7 +539,7 @@ struct MenuBarPopoverView: View {
             .help(L("토큰 로그 지금 새로고침", "Refresh token logs now"))
 
             Button {
-                uiState.toggleSettings()
+                uiState.toggleSettings(showingPace: NSEvent.modifierFlags.contains(.option))
             } label: {
                 Image(systemName: "gearshape.fill")
                     .foregroundStyle(uiState.selectedTab == .settings ? Color.accentColor : Color.secondary)
@@ -2523,6 +2528,34 @@ struct MenuBarPopoverView: View {
     private var settingsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if uiState.showsPace {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("성장 페이스", "Growth Pacing"))
+                            .font(.subheadline.weight(.semibold))
+
+                        Picker(L("진행 배율", "Pace"), selection: Binding(
+                            get: { store.state.settings.growthPace },
+                            set: { val in store.updateSettings { $0.growthPace = val } }
+                        )) {
+                            Text(L("0.5x (초장기전)", "0.5x (Slow)")).tag(0.5)
+                            Text(L("1.0x (묵직함 · 기본)", "1.0x (Default)")).tag(1.0)
+                            Text(L("1.5x (적당함)", "1.5x (Moderate)")).tag(1.5)
+                            Text(L("2.5x (쾌속)", "2.5x (Fast)")).tag(2.5)
+                        }
+                        .font(.caption)
+
+                        Text(L(
+                            "기본 1배에서 시간당 1,200 EP, 토큰 100만 개당 450 EP를 얻어요. 선택한 배율은 부화와 레벨업에 모두 적용돼요.",
+                            "At 1x, earn 1,200 EP per hour and 450 EP per million tokens. Pace applies to both hatching and leveling."
+                        ))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .background(Color.secondary.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L("언어 / Language", "Language / 언어"))
                         .font(.subheadline.weight(.semibold))
@@ -2622,32 +2655,6 @@ struct MenuBarPopoverView: View {
                 #if DEBUG
                 MiniGameDebugCard(store: store)
                 #endif
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L("성장 페이스", "Growth Pacing"))
-                        .font(.subheadline.weight(.semibold))
-
-                    Picker(L("진행 배율", "Pace"), selection: Binding(
-                        get: { store.state.settings.paceMultiplier },
-                        set: { val in store.updateSettings { $0.paceMultiplier = val } }
-                    )) {
-                        Text(L("0.5x (초장기전)", "0.5x (Slow)")).tag(0.5)
-                        Text(L("1.0x (묵직함 · 기본)", "1.0x (Default)")).tag(1.0)
-                        Text(L("1.5x (적당함)", "1.5x (Moderate)")).tag(1.5)
-                        Text(L("2.5x (쾌속)", "2.5x (Fast)")).tag(2.5)
-                    }
-                    .font(.caption)
-
-                    Text(L(
-                        "기본 1배에서 시간당 1,200 EP, 토큰 100만 개당 450 EP를 얻어요. 선택한 배율은 부화와 레벨업에 모두 적용돼요.",
-                        "At 1x, earn 1,200 EP per hour and 450 EP per million tokens. Pace applies to both hatching and leveling."
-                    ))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .background(Color.secondary.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L("단축키 & 프라이버시", "Shortcuts & Privacy"))

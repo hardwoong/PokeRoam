@@ -49,6 +49,7 @@ class _FileCache:
 class TokenTracker:
     def __init__(self) -> None:
         self._cache: Dict[str, _FileCache] = {}
+        self._claude_files: Dict[str, Tuple[float, int, str, Dict[str, int]]] = {}  # mtime, size, day, requests
 
     def scan_today(self) -> TokenScanResult:
         now = datetime.datetime.now().astimezone()
@@ -79,7 +80,9 @@ class TokenTracker:
             return 0
 
         today_epoch = start_of_today.timestamp()
-        total = 0
+        self._claude_files = {p: f for p, f in self._claude_files.items() if f[2] == day_key}
+        # A resumed session copies its earlier answers into a new file, so each request counts once over all files
+        requests: Dict[str, int] = {}
 
         for dirpath, _dirnames, filenames in os.walk(_win_long_path(root)):
             for fname in filenames:
@@ -93,31 +96,18 @@ class TokenTracker:
                 if st.st_mtime < today_epoch:
                     continue
 
-                cached = self._cache.get(fpath)
-                if (
-                    cached
-                    and cached.mtime == st.st_mtime
-                    and cached.size == st.st_size
-                    and cached.day_key == day_key
-                ):
-                    total += cached.today_tokens
-                    continue
+                cached = self._claude_files.get(fpath)
+                if not cached or cached[:2] != (st.st_mtime, st.st_size):
+                    cached = (st.st_mtime, st.st_size, day_key, self._parse_claude_jsonl_today(fpath, start_of_today))
+                    self._claude_files[fpath] = cached
+                for key, tokens in cached[3].items():
+                    requests[key] = max(tokens, requests.get(key, 0))
 
-                parsed = self._parse_claude_jsonl_today(fpath, start_of_today)
-                self._cache[fpath] = _FileCache(
-                    mtime=st.st_mtime,
-                    size=st.st_size,
-                    wal_mtime=0.0,
-                    wal_size=0,
-                    today_tokens=parsed,
-                    day_key=day_key,
-                )
-                total += parsed
-
-        return total
+        return sum(requests.values())
 
     @staticmethod
-    def _parse_claude_jsonl_today(fpath: str, start_of_today: datetime.datetime) -> int:
+    def _parse_claude_jsonl_today(fpath: str, start_of_today: datetime.datetime) -> Dict[str, int]:
+        """Today's tokens by request."""
         per_req: Dict[str, int] = {}
         fallback = 0
         start_utc = start_of_today.astimezone(datetime.timezone.utc)
@@ -159,15 +149,15 @@ class TokenTracker:
                     key = obj.get("requestId") or msg.get("id") or obj.get("uuid")
                     if not isinstance(key, str) or not key:
                         fallback += 1
-                        key = f"line-{fallback}"
+                        key = f"{fpath}-{fallback}"
 
                     prev = per_req.get(key, 0)
                     if tokens > prev:
                         per_req[key] = tokens
         except OSError:
-            return 0
+            return {}
 
-        return sum(per_req.values())
+        return per_req
 
     # MARK: - Antigravity SQLite + Protobuf
 
@@ -220,7 +210,7 @@ class TokenTracker:
                     total += cached.today_tokens
                     continue
 
-                tokens = self._read_antigravity_db(fpath)
+                tokens = self._read_antigravity_db(fpath, today_epoch)
                 self._cache[fpath] = _FileCache(
                     mtime=st.st_mtime,
                     size=st.st_size,
@@ -234,7 +224,9 @@ class TokenTracker:
         return total
 
     @classmethod
-    def _read_antigravity_db(cls, fpath: str) -> int:
+    def _read_antigravity_db(cls, fpath: str, since: float) -> int:
+        """One database holds a whole conversation, which may go on for weeks. An answer has no time of its own,
+        but it names the steps it wrote, and those have one."""
         # SQLite URI expects normal path without \\?\ prefix on standard paths
         clean = fpath[4:] if fpath.startswith("\\\\?\\") and not fpath.startswith("\\\\?\\UNC\\") else fpath
         uri_path = urllib.parse.quote(clean.replace("\\", "/"), safe="/:")
@@ -245,11 +237,25 @@ class TokenTracker:
             con = None
             try:
                 con = sqlite3.connect(f"file:{uri_path}?{suffix}", uri=True, timeout=0.5)
-                cur = con.execute("SELECT data FROM gen_metadata")
+                first_today = None
+                for index, metadata in con.execute("SELECT idx, metadata FROM steps ORDER BY idx DESC"):
+                    created = _submessage(metadata, 1)
+                    seconds = _first_varint(created, 1) if created else None
+                    if seconds is None:
+                        continue
+                    if seconds < since:
+                        break
+                    first_today = index
+                if first_today is None:
+                    return 0
                 total = 0
-                for (blob,) in cur:
-                    if blob:
-                        total += cls._parse_gen_metadata_usage(blob)
+                for (blob,) in con.execute("SELECT data FROM gen_metadata ORDER BY idx DESC"):
+                    step = _first_varint(blob, 2) if blob else None  # The packed list of the steps
+                    if step is None:
+                        continue
+                    if step < first_today:
+                        break
+                    total += cls._parse_gen_metadata_usage(blob)
                 return total
             except sqlite3.Error:
                 continue
@@ -560,6 +566,24 @@ class TokenTracker:
 
         self._cache[fpath] = _FileCache(st.st_mtime, st.st_size, wal_mtime, wal_size, tokens, day_key)
         return tokens
+
+
+def _submessage(buf: Optional[bytes], field: int) -> Optional[memoryview]:
+    return next((v for f, w, v in _iter_protobuf(buf or b"") if f == field and w == 2), None)
+
+
+def _first_varint(buf: bytes | memoryview, field: int) -> Optional[int]:
+    """The number in a field, or the first one if the field is a packed list."""
+    for f, w, v in _iter_protobuf(buf):
+        if f == field and w == 0:
+            return v
+        if f == field and w == 2 and len(v):
+            number = 0
+            for i, b in enumerate(v[:10]):
+                number |= (b & 0x7F) << (7 * i)
+                if not b & 0x80:
+                    return number
+    return None
 
 
 def _iter_protobuf(buf: bytes | memoryview) -> Iterator[Tuple[int, int, int | memoryview]]:

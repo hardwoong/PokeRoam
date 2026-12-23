@@ -116,7 +116,8 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     let spritePath: String?
     let shinyPath: String?
     let hasCustomSprite: Bool
-    /// PokéAPI id of the battle picture: all Gigantamax forms, and the Mega forms without a walking sprite.
+    /// PokéAPI id of the battle picture: all Gigantamax forms, and the Mega forms without 8-direction sprites.
+    /// Those Mega forms are drawn from `Resources/forms`, and the picture is only a reserve.
     var frontSpriteId: Int?
 
     var id: String { formId }

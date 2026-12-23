@@ -2,7 +2,7 @@ import AppKit
 
 /// Which parts of the overlay are hidden behind app windows right now.
 ///
-/// The overlay normally sits on the desktop layer, so an event behind a window could never be seen. Reading
+/// The overlay normally sits on the desktop layer, so the pond picks the corner that can be seen. Reading
 /// window bounds needs no screen recording permission; titles and contents are never requested.
 struct DesktopCover {
     /// Window rectangles in canvas coordinates (bottom-left origin).
@@ -12,10 +12,6 @@ struct DesktopCover {
 
     func isFree(_ rect: CGRect) -> Bool {
         !isFullScreen && !rects.contains(where: { $0.intersects(rect) })
-    }
-
-    func contains(_ point: CGPoint) -> Bool {
-        rects.contains(where: { $0.contains(point) })
     }
 
     static func current(canvasOrigin: CGPoint, overlayFrame: CGRect, isAboveWindows: Bool) -> DesktopCover {

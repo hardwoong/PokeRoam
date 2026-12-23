@@ -4,7 +4,7 @@ import QuartzCore
 /// A shady balloon lowers a claw to grab a party Pokémon. Click the claw to chase it away.
 /// Nothing is ever lost: if the claw wins, the Pokémon wriggles free and comes back by itself.
 @MainActor
-final class BalloonEvent: OverlaySession {
+final class BalloonEvent: DesktopEvent {
     static let pilotSpeciesId = 52
 
     private enum Phase {
@@ -88,6 +88,8 @@ final class BalloonEvent: OverlaySession {
     }
 
     var clawPosition: CGPoint { CGPoint(x: balloonAt.x, y: clawY) }
+
+    var target: CGPoint? { isClawActive ? clawPosition : nil }
 
     var isFinished: Bool {
         if case .done = phase { return true }

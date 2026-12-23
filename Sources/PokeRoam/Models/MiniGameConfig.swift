@@ -94,7 +94,7 @@ enum EventFrequency: String, Codable, CaseIterable, Identifiable {
 /// Reward basis (measured on a real save, 2026-12-22): 2,711 coins in 191 hours = 14.2 coins/hour from
 /// time, tokens, hatching, evolution and expeditions. Shop prices are 250 to 1,200 coins, a full 1-hour
 /// expedition paid about 60 at that time and pays about 35 since 2.0. Targets derived from that:
-/// - desktop events: about 2.6 coins each, 5 to 13 coins/hour (below the existing income)
+/// - desktop events: about 2.6 coins each, 1 to 5 coins/hour (a small surprise, not an income)
 /// - fishing: about 2.1 coins per catch, 12 to 25 coins/hour while a pond is open
 /// - active games: 5 to 10 coins per 15 to 30 second round, with soft daily diminishing returns
 enum MiniGameConfig {
@@ -102,21 +102,18 @@ enum MiniGameConfig {
 
     static func eventInterval(_ frequency: EventFrequency) -> ClosedRange<Double> {
         switch frequency {
-        case .low: return 600...1_200
-        case .normal: return 300...600
-        case .high: return 180...360
+        case .low: return 6_000...8_400
+        case .normal: return 3_000...4_200
+        case .high: return 1_500...2_100
         }
     }
 
     static let eventWeights: [(kind: DesktopEventKind, weight: Double)] = [
         (.visitor, 45), (.ditto, 25), (.snorlax, 15), (.balloon, 15),
     ]
-    /// Retry delay when an event is due but the desktop is covered or another activity is running.
-    static let blockedRetry: ClosedRange<Double> = 8...16
-    /// Fresh delay after wake, unlock, boss key or a long absence, so nothing fires the moment the user returns.
-    static let returnGrace: ClosedRange<Double> = 60...150
-    /// No input for this long counts as "away": events wait instead of piling up.
-    static let userAwaySeconds: Double = 120
+
+    /// Clicks this close to an event do not reach the app window behind it.
+    static let eventShieldRadius: Double = 150
 
     // MARK: Difficulty
 

@@ -27,14 +27,26 @@ final class TokenTracker {
         let dayKey: String
     }
 
+    private struct ClaudeFile {
+        let mtime: TimeInterval
+        let size: UInt64
+        let dayKey: String
+        let requests: [String: Int64]
+    }
+
+    private let home: URL
     private let queue = DispatchQueue(label: "com.pokeroam.tokentracker", qos: .utility)
     private var cache: [String: FileCacheEntry] = [:]
+    private var claudeFiles: [String: ClaudeFile] = [:]
     private var timer: Timer?
 
     private static let usageNeedle = Data("\"usage\"".utf8)
     private static let tokenCountNeedle = Data("\"token_count\"".utf8)
 
-    private init() {}
+    /// Tests pass a folder of their own.
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.home = home
+    }
 
     func startPolling(interval: TimeInterval = 25.0) {
         stopPolling()
@@ -90,11 +102,13 @@ final class TokenTracker {
 
     private func scanClaudeCodeToday(startOfToday: Date, dayKey: String) -> Int64 {
         let fm = FileManager.default
-        let projectsRoot = fm.homeDirectoryForCurrentUser
+        let projectsRoot = home
             .appendingPathComponent(".claude/projects", isDirectory: true)
         guard fm.fileExists(atPath: projectsRoot.path) else { return 0 }
 
-        var todaySum: Int64 = 0
+        claudeFiles = claudeFiles.filter { $0.value.dayKey == dayKey }
+        // A resumed session copies its earlier answers into a new file, so each request counts once over all files
+        var requests: [String: Int64] = [:]
         let todayEpoch = startOfToday.timeIntervalSince1970
 
         guard let enumerator = fm.enumerator(
@@ -118,32 +132,24 @@ final class TokenTracker {
             let size = UInt64(values.fileSize ?? 0)
             let path = fileURL.path
 
-            if let cached = cache[path],
-               cached.mtime == mtime,
-               cached.size == size,
-               cached.dayKey == dayKey {
-                todaySum += cached.todayTokens
-                continue
+            let file: ClaudeFile
+            if let cached = claudeFiles[path], cached.mtime == mtime, cached.size == size {
+                file = cached
+            } else {
+                file = ClaudeFile(mtime: mtime, size: size, dayKey: dayKey,
+                                  requests: parseClaudeJSONLToday(url: fileURL, startOfToday: startOfToday))
+                claudeFiles[path] = file
             }
-
-            let parsed = parseClaudeJSONLToday(url: fileURL, startOfToday: startOfToday)
-            cache[path] = FileCacheEntry(
-                mtime: mtime,
-                size: size,
-                walMtime: 0,
-                walSize: 0,
-                todayTokens: parsed,
-                dayKey: dayKey
-            )
-            todaySum += parsed
+            requests.merge(file.requests, uniquingKeysWith: max)
         }
 
-        return todaySum
+        return requests.values.reduce(0, +)
     }
 
-    private func parseClaudeJSONLToday(url: URL, startOfToday: Date) -> Int64 {
+    /// Today's tokens by request.
+    private func parseClaudeJSONLToday(url: URL, startOfToday: Date) -> [String: Int64] {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
-            return 0
+            return [:]
         }
 
         var perRequest: [String: Int64] = [:]
@@ -183,7 +189,7 @@ final class TokenTracker {
                             key = uuid
                         } else {
                             fallbackCounter += 1
-                            key = "line-\(fallbackCounter)"
+                            key = "\(url.path)-\(fallbackCounter)"
                         }
                         if let existing = perRequest[key] {
                             if sum > existing { perRequest[key] = sum }
@@ -196,14 +202,13 @@ final class TokenTracker {
             lineStart = (lineEnd < end) ? data.index(after: lineEnd) : end
         }
 
-        return perRequest.values.reduce(0, +)
+        return perRequest
     }
 
     // MARK: - Antigravity SQLite + Protobuf Scanner (Today Only)
 
     private func scanAntigravityToday(startOfToday: Date, dayKey: String) -> Int64 {
         let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser
         let roots = [
             home.appendingPathComponent(".gemini/antigravity/conversations", isDirectory: true),
             home.appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true),
@@ -246,7 +251,7 @@ final class TokenTracker {
                     continue
                 }
 
-                let dbTokens = readAntigravityDBTokens(path: path)
+                let dbTokens = readAntigravityDBTokens(path: path, since: Int64(todayEpoch))
                 cache[path] = FileCacheEntry(
                     mtime: mtime,
                     size: size,
@@ -262,16 +267,18 @@ final class TokenTracker {
         return todaySum
     }
 
-    private func readAntigravityDBTokens(path: String) -> Int64 {
+    private func readAntigravityDBTokens(path: String, since: Int64) -> Int64 {
         let escaped = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
         // First try standard read-only URI (sees live -wal writes); if -shm cannot be opened, fall back to immutable=1
-        if let tokens = queryAntigravityURI("file:\(escaped)?mode=ro") {
+        if let tokens = queryAntigravityURI("file:\(escaped)?mode=ro", since: since) {
             return tokens
         }
-        return queryAntigravityURI("file:\(escaped)?mode=ro&immutable=1") ?? 0
+        return queryAntigravityURI("file:\(escaped)?mode=ro&immutable=1", since: since) ?? 0
     }
 
-    private func queryAntigravityURI(_ uri: String) -> Int64? {
+    /// One database holds a whole conversation, which may go on for weeks. An answer has no time of its own,
+    /// but it names the steps it wrote, and those have one.
+    private func queryAntigravityURI(_ uri: String, since: Int64) -> Int64? {
         var db: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
         guard sqlite3_open_v2(uri, &db, flags, nil) == SQLITE_OK, let db else {
@@ -281,25 +288,62 @@ final class TokenTracker {
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 500)
 
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT data FROM gen_metadata", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else {
-            return nil
+        /// Calls `row` with the number and the blob of each row until it returns false.
+        func read(_ sql: String, row: (Int64, UnsafeBufferPointer<UInt8>) -> Bool) -> Bool {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return false }
+            defer { sqlite3_finalize(stmt) }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let ptr = sqlite3_column_blob(stmt, 1) else { continue }
+                let bytes = UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: UInt8.self),
+                                                count: Int(sqlite3_column_bytes(stmt, 1)))
+                if !row(sqlite3_column_int64(stmt, 0), bytes) { break }
+            }
+            return true
         }
-        defer { sqlite3_finalize(stmt) }
+
+        var firstToday: Int64?
+        guard read("SELECT idx, metadata FROM steps ORDER BY idx DESC", row: { index, metadata in
+            guard let time = Self.stepTime(metadata) else { return true }
+            if time >= since { firstToday = index }
+            return time >= since
+        }) else { return nil }
+        guard let firstToday else { return 0 }
 
         var sum: Int64 = 0
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let ptr = sqlite3_column_blob(stmt, 0) else { continue }
-            let byteCount = Int(sqlite3_column_bytes(stmt, 0))
-            guard byteCount > 0 else { continue }
-            let buffer = UnsafeBufferPointer(
-                start: ptr.assumingMemoryBound(to: UInt8.self),
-                count: byteCount
-            )
-            sum += parseGenMetadataUsage(buffer)
-        }
+        guard read("SELECT idx, data FROM gen_metadata ORDER BY idx DESC", row: { _, data in
+            guard let step = Self.firstStep(data) else { return true }
+            if step >= firstToday { sum += parseGenMetadataUsage(data) }
+            return step >= firstToday
+        }) else { return nil }
         return sum
+    }
+
+    /// steps.metadata: field 1 (created at) -> varint field 1 (seconds since 1970).
+    private static func stepTime(_ metadata: UnsafeBufferPointer<UInt8>) -> Int64? {
+        var time: Int64?
+        iterateProtobuf(metadata) { field, wire, _, created in
+            guard field == 1, wire == 2, time == nil, let created else { return }
+            iterateProtobuf(created) { field, wire, value, _ in
+                if field == 1, wire == 0 { time = Int64(bitPattern: value) }
+            }
+        }
+        return time
+    }
+
+    /// gen_metadata.data: field 2 is the packed list of the steps the answer wrote.
+    private static func firstStep(_ data: UnsafeBufferPointer<UInt8>) -> Int64? {
+        var step: Int64?
+        iterateProtobuf(data) { field, wire, value, list in
+            guard field == 2, step == nil else { return }
+            var index = 0
+            if wire == 0 {
+                step = Int64(bitPattern: value)
+            } else if let list, let first = readVarint(list, index: &index) {
+                step = Int64(bitPattern: first)
+            }
+        }
+        return step
     }
 
     /// Parses Antigravity gen_metadata protobuf blob:
@@ -324,7 +368,7 @@ final class TokenTracker {
 
     private func scanCodexToday(startOfToday: Date, dayKey: String) -> Int64 {
         let fm = FileManager.default
-        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions", isDirectory: true)
+        let root = home.appendingPathComponent(".codex/sessions", isDirectory: true)
         guard fm.fileExists(atPath: root.path) else { return 0 }
 
         var todaySum: Int64 = 0
@@ -413,7 +457,7 @@ final class TokenTracker {
 
     private func scanGeminiCLIToday(startOfToday: Date, dayKey: String) -> Int64 {
         let fm = FileManager.default
-        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/tmp", isDirectory: true)
+        let root = home.appendingPathComponent(".gemini/tmp", isDirectory: true)
         guard fm.fileExists(atPath: root.path) else { return 0 }
 
         var todaySum: Int64 = 0
@@ -473,7 +517,7 @@ final class TokenTracker {
 
     private func scanOpenCodeToday(startOfToday: Date, dayKey: String) -> Int64 {
         let fm = FileManager.default
-        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/opencode/storage/message", isDirectory: true)
+        let root = home.appendingPathComponent(".local/share/opencode/storage/message", isDirectory: true)
         guard fm.fileExists(atPath: root.path) else { return 0 }
 
         var todaySum: Int64 = 0
@@ -528,7 +572,7 @@ final class TokenTracker {
 
     private func scanCursorToday(startOfToday: Date, dayKey: String) -> Int64 {
         let fm = FileManager.default
-        let dbURL = fm.homeDirectoryForCurrentUser
+        let dbURL = home
             .appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
         guard fm.fileExists(atPath: dbURL.path),
               let values = try? dbURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {

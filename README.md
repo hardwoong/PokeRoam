@@ -4,31 +4,24 @@
 
 # PokeRoam
 
-**창을 내리면 바탕화면에서 내 포켓몬이 놀고 있어요.**
+**작업 창 뒤에서 포켓몬이 산책해요. Claude Code나 Cursor를 쓰면 알도 더 빨리 부화해요.**
 
-<img src="assets/demo-roam.gif" width="760" alt="친구 탭에서 놀러오기를 누르면 친구의 다꼬리가 내 바탕화면에 나타납니다.">
+**[Apple Silicon 맥 · ZIP](https://github.com/hardwoong/PokeRoam/releases/download/v2.0.1/PokeRoam-v2.0.1-macOS-arm64.zip)** &nbsp; · &nbsp; **[윈도우 x64 (베타) · EXE](https://github.com/hardwoong/PokeRoam/releases/download/v2.0.1/PokeRoam-v2.0.1-Windows-x64.exe)**
 
-<sub>macOS v2.0 테스트 화면 · 왼쪽은 친구 카드, 오른쪽은 초대받은 포켓몬이 나타나는 바탕화면입니다.</sub>
+<sub>v2.0.1 · macOS 14 이상 / Windows 10·11 · 미서명 앱 · [첫 실행 안내](#빠른-시작)</sub>
 
-**[최신 버전 받기](https://github.com/hardwoong/PokeRoam/releases/latest)** · [맥 첫 실행](#macos-네이티브-swift) · [윈도우 설치](#windows-pyside6--win32)
-
-Apple Silicon 맥 · macOS 14 이상 &nbsp; / &nbsp; Windows 10·11 x64 (실행 파일은 v2.0부터)
-
-[기능 가이드](docs/GUIDE.md) · [화면 둘러보기](#화면-둘러보기) · [친구 초대](#친구-파티--놀러오기--클라우드-세이브) · [개인정보와 통신](#프라이버시--네트워크-투명성)
+<img src="assets/screenshot-home.png" width="300" alt="알 부화 진행도와 토큰 가속, 키우는 포켓몬이 보이는 홈 화면 예시">
 
 </div>
 
-처음 켜면 포켓몬 한 마리가 바로 바탕화면을 걷기 시작합니다. 평소엔 작업 창 뒤에 머물러요. 맥은 메뉴 막대의 알(🥚)을, 윈도우는 시스템 트레이의 몬스터볼을 누르면 파티와 알을 볼 수 있습니다.
+처음 켜면 한 마리가 바탕화면을 걷기 시작해요. AI 도구를 쓰지 않아도 시간이 지나면 알이 부화하고 레벨이 올라요. 맥 메뉴 막대의 알이나 윈도우 트레이의 몬스터볼을 눌러 확인해 보세요.
 
-- **친구를 초대해 보세요.** 친구 탭에 6자리 코드를 입력하고 `놀러오기`를 누르면 친구의 대표 포켓몬이 찾아옵니다. 맥과 윈도우끼리도 되고, 내 프로필을 공유할 필요는 없습니다.
-- **쉬는 날에도 자랍니다.** 컴퓨터를 켜 둔 시간만으로 알이 부화하고 레벨이 오릅니다. Claude Code, Cursor, Codex CLI, Gemini CLI, OpenCode, Antigravity를 쓰면 토큰 사용량만큼 더 빨리 자랍니다.
-- **잠깐 쉴 때는** 낚시나 달리기를 해 보세요. 1~9세대 984종을 모으면서 함께 낮잠을 자거나 술래잡기하는 모습도 볼 수 있습니다.
-
-무료로 쓸 수 있는 비공식 팬 프로젝트입니다. 가입은 필요 없습니다. AI 사용량은 기기에서 집계하고 프롬프트와 코드는 저장하거나 전송하지 않습니다. [프로필 공유 설정](#프라이버시--네트워크-투명성) · [라이선스와 면책](#라이선스--면책)
-
----
+가입 없이 무료로 쓰는 비공식 팬 프로젝트입니다. 토큰 사용량은 기기에서 집계하며 프롬프트와 코드는 저장하거나 전송하지 않습니다. [개인정보 안내](#프라이버시--네트워크-투명성) · [기능 가이드](docs/GUIDE.md)
 
 ## 왜 PokeRoam인가요?
+
+<details>
+<summary>성장과 진화, 미니게임, 친구 초대 자세히 보기</summary>
 
 - **창 뒤 바탕화면에만 있음:** macOS `desktopIconWindow + 1` / Win32 `HWND_BOTTOM` 레이어에 고정되어 브라우저·IDE·메신저가 자연스럽게 포켓몬 위로 쌓입니다. 평소에는 클릭을 그대로 통과시키고, 포켓몬 위에 커서를 올렸을 때만 집어서 드래그할 수 있습니다.
 - **코딩해도, 쉬어도 함께 자라는 하이브리드 성장:** AI 코딩 토큰을 태울수록 부화와 레벨업이 빨라지고, 코딩을 쉬는 날에도 시간 경과로 천천히 자랍니다. 기본 6마리(설정 시 최대 30마리)를 바탕화면에서 동시에 키울 수 있습니다.
@@ -38,23 +31,13 @@ Apple Silicon 맥 · macOS 14 이상 &nbsp; / &nbsp; Windows 10·11 x64 (실행 
 - **본가 진화 고증 & 포케로그 공식 등급:** 진화해도 등급이 튀지 않는 포케로그 4단계 등급(`일반 / 레어 / 에픽 / 전설`)에 더해, 성별 분기·실제 시계 낮/밤·바탕화면 산책 1,000걸음·친밀도·26종 진화 도구·메가진화·거다이맥스까지 전부 즐길 수 있습니다.
 - **맥과 윈도우, 한국어와 영어:** 회사 맥과 집 윈도우에서 클라우드 세이브를 이어할 수 있고, OS가 다른 친구끼리도 서로의 파티를 구경하고 대표 포켓몬을 바탕화면으로 초대할 수 있습니다. OS 언어에 맞춰 **한국어 / English**가 자동 적용되며 설정에서 즉시 전환할 수 있습니다.
 
----
+</details>
 
 ## 화면 둘러보기
 
 <div align="center">
-<table>
-<tr>
-<td align="center" width="50%">
-<img src="assets/screenshot-home.png" width="340" alt="PokeRoam 홈 탭: 알 부화, 오늘의 토큰 가속, 바탕화면 활동 파티"><br>
-<sub><b>홈 탭</b>: 알 부화, AI 코딩 툴 토큰 가속, 👑 대표 포켓몬</sub>
-</td>
-<td align="center" width="50%">
 <img src="assets/screenshot-shop.png" width="340" alt="PokeRoam 진화 상점 탭 — 모으령의 코인, 보유 포켓몬 맞춤 추천, 메가스톤, 다이수프, 연결의 끈"><br>
 <sub><b>진화 상점</b> — 보유 포켓몬 맞춤 추천 · 메가스톤 · 다이수프 · 연결의 끈</sub>
-</td>
-</tr>
-</table>
 </div>
 
 탐험, 상세페이지, 미니게임 화면과 자세한 사용법은 **[기능 가이드](docs/GUIDE.md)** 에 있습니다.
@@ -130,7 +113,7 @@ Apple Silicon 맥 · macOS 14 이상 &nbsp; / &nbsp; Windows 10·11 x64 (실행 
 
 | 분류 | 가격 | 품목 |
 | :--- | ---: | :--- |
-| **특수 진화** | `700 / 800 코인` | **메가스톤** *(93종 모두 전용 도트, 그중 44종은 8방향, X/Y/Z 갈래 선택 + 무지개 테두리)* · **다이수프** *(거다이맥스 31종, 전용 도트 + 붉은 테두리 + 구름 3개)* |
+| **특수 진화** | `700 / 800 코인` | **메가스톤** *(93종 모두 전용 도트, 그중 74종은 방향마다 다른 도트, X/Y/Z 갈래 선택 + 무지개 테두리)* · **다이수프** *(거다이맥스 31종, 전용 도트 + 붉은 테두리 + 구름 3개)* |
 | **진화의 돌 (10종)** | `300 코인` | 불꽃의돌 · 물의돌 · 천둥의돌 · 리프의돌 · 달의돌 · 태양의돌 · 빛의돌 · 어둠의돌 · 각성의돌 · 얼음의돌 |
 | **통신교환 (1종)** | `400 코인` | **연결의 끈** *(고우스트→팬텀, 스라크→핫삼 등 본가 통신교환 24종 통합)* |
 | **전용 진화 도구 (15종)** | `350 코인` | 고운비늘 · 예리한손톱 · 예리한이빨 · 동글동글돌 · 딸기사탕공예 · 새콤한/달콤한/꿀맛사과 · 축복받은/저주받은갑옷 · 검은휘석 · 피트블록 · 깨진포트 · 범작찻잔 · 복합금속 |
@@ -155,7 +138,7 @@ Windows에서는 홈 탭의 미니게임 카드에서 출전 포켓몬을 고르
 
 나무열매는 80포인트 이상 이동해 열매를 받고, 경주는 두 번 이상 점프하고 완주해야 보상을 받습니다. 두 게임의 하루 기본 보상 합계 중 첫 60코인은 100%, 다음 60코인은 50%, 이후는 10%를 지급합니다. 소수점은 자정까지 누적됩니다. 낚시와 돌발 이벤트는 전액 지급합니다.
 
-돌발 이벤트는 바탕화면이 보일 때만 5~10분에 한 번쯤 나타나고, 전체 화면이나 자리 비움 중에는 쉬어 갑니다.
+돌발 이벤트는 1시간에 한 번쯤 생깁니다. 메뉴바의 알 옆(Windows는 트레이 아이콘)에 느낌표가 뜨고, 누르면 그때 앱 창 위에 나타납니다. 누를 때까지 기다리므로 바빠도 놓치지 않습니다.
 
 ---
 
@@ -237,7 +220,7 @@ cd PokeRoam\windows
   - **Gemini CLI:** `~/.gemini/tmp/**/chats/session-*.json`
   - **OpenCode:** `~/.local/share/opencode/storage/message/**/*.json`
   - **Cursor:** `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` *(Windows: `%APPDATA%\Cursor\User\globalStorage\state.vscdb`)*
-- **돌발 이벤트가 확인하는 것 (macOS, 기록이나 전송 없음):** 창에 가려진 자리를 피하려고 다른 창의 위치와 크기만 읽고(제목과 내용은 읽지 않음), 자리 비움과 화면 잠금 여부를 봅니다. 이벤트가 떠 있는 몇 초 동안만 마우스 클릭 위치를 함께 확인합니다.
+- **낚시 연못이 확인하는 것 (macOS, 기록이나 전송 없음):** 연못을 열 때 창에 가려지지 않은 구석을 고르려고 다른 창의 위치와 크기만 읽습니다(제목과 내용은 읽지 않음).
 - **인터넷으로 오가는 것:** 아래가 전부입니다.
 
   | 무엇 | 언제 | 어디로 | 보내는 내용 |
@@ -327,6 +310,9 @@ PokeRoam은 **비공식·비상업 개인 팬 프로젝트**이며 Nintendo, Cre
 - **포켓몬 8방향 도트 스프라이트:** [PMDCollab/SpriteCollab](https://github.com/PMDCollab/SpriteCollab) (CC BY-NC 4.0) — 런타임 온디맨드 캐시
 - **포켓몬 메타데이터 · 진화 정보 · 5세대 움직이는 도트 · 아이템 스프라이트:** [PokéAPI](https://pokeapi.co) & [PokéAPI/sprites](https://github.com/PokeAPI/sprites)
 - **낚시 연못 도트 (HGSS 풍 타일):** [EpicDay, Public Tiles](https://www.deviantart.com/epicday/art/Public-Tiles-159959856) (출처를 적으면 자유 이용)
-- **거다이맥스와 메가진화 49종 도트:** [PokéAPI/sprites](https://github.com/PokeAPI/sprites)의 5세대풍 그림을 받아 움직임과 테두리를 입힘
+- **거다이맥스 31종 도트:** [PokéAPI/sprites](https://github.com/PokeAPI/sprites)의 5세대풍 그림을 받아 움직임과 테두리를 입힘
+- **메가진화 19종 걷는 도트:** [pokeemerald-expansion](https://github.com/rh-hideout/pokeemerald-expansion) (princess-phoenix, larryturbo, kidkatt)
+- **메가진화 11종 걷는 도트:** [Gmax, Mega and Primal OW Sprites Pack + ZA Mega](https://eeveeexpo.com/resources/1475/) (Eevee Expo)
+- **메가진화 19종 작은 도트:** [PokéRogue assets](https://github.com/pagefaultgames/pokerogue-assets) (CC BY-NC-SA 4.0)
 - **4단계 등급 티어 밸런스 참고:** [PokéRogue](https://github.com/pagefaultgames/pokerogue)
 - 본 프로젝트는 개인·비상업 용도로만 무료 제공되며, 권리자의 요청이 있을 경우 즉시 대응합니다.

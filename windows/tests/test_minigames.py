@@ -53,7 +53,7 @@ class GameRules(unittest.TestCase):
         self.assertEqual(len(s.pending_eggs), 1)
         self.assertEqual(s.egg.token_contributed_ep, 60_000)
         self.assertEqual(s.coins, 140)
-        s.settings.pace_multiplier = 2.5
+        s.settings.growth_pace = 2.5
         s.apply_token_snapshot("tomorrow", 400_000_000, 0)
         self.assertEqual(len(s.pending_eggs), 5)
         self.assertEqual(s.egg.current_ep, 30_000)

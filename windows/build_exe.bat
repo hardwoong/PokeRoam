@@ -24,6 +24,7 @@ if errorlevel 1 goto failed
     --add-data "pokeroam\gimmighoul_coin.png;." ^
     --add-data "pokeroam\pond.png;." ^
     --add-data "..\Sources\PokeRoam\Resources\guide;guide" ^
+    --add-data "..\Sources\PokeRoam\Resources\forms;forms" ^
     main.py
 if errorlevel 1 goto failed
 if not exist "dist\PokeRoam.exe" goto failed

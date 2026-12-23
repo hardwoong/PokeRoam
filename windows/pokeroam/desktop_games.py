@@ -17,10 +17,10 @@ from .game_window import EdgeRace, Playfield, sprite, label, GOLD, MINT, WHITE
 from .l10n import L
 from .minigames import (EVENTS, VISITORS, DIFFICULTY, INTERVAL, FISH, STONES,
                         Ticket, enabled, visitor_pool, weighted)
-from .win_desktop import desktop_available
 
 
 Part = namedtuple("Part", "key bounds")  # The key is different whenever the picture is
+SHIELD = 300  # Clicks in a square of this size around an event do not reach the window behind it
 
 
 def box(x, y, w, h):
@@ -42,8 +42,8 @@ def _build_pond_frames():
 
 
 class DesktopGames:
-    _event = None
-    on_event = None  # called with True when a desktop event appears and False when it is over
+    _plan = None
+    on_waiting = None  # called with True when an event waits for a click on the tray icon and False afterwards
 
     def __init__(self, overlay):
         self.overlay, self.store = overlay, overlay.store
@@ -53,15 +53,16 @@ class DesktopGames:
         self.schedule(self.last)
 
     @property
-    def event(self):
-        return self._event
+    def plan(self):
+        """The next event as (kind, sprites, visitor tier). It is loaded already and waits for the user."""
+        return self._plan
 
-    @event.setter
-    def event(self, ticket):
-        changed = (ticket is None) != (self._event is None)
-        self._event = ticket
-        if changed and self.on_event:
-            self.on_event(ticket is not None)
+    @plan.setter
+    def plan(self, plan):
+        changed = (plan is None) != (self._plan is None)
+        self._plan = plan
+        if changed and self.on_waiting:
+            self.on_waiting(plan is not None)
 
     @property
     def settings(self):
@@ -79,23 +80,29 @@ class DesktopGames:
         if self.settings.get("soundEnabled"):
             QApplication.beep()
 
-    def hold(self):
-        self.due = max(self.due, time.monotonic()+random.uniform(60, 150))
-
     def schedule(self, now):
         self.frequency = self.settings.get("frequency", "normal")
         self.due = now+random.uniform(*INTERVAL.get(self.frequency, INTERVAL["normal"]))
 
     def settings_changed(self):
+        now = time.monotonic()
         if self.frequency != self.settings.get("frequency", "normal"):
-            self.schedule(time.monotonic())
+            if now < self.due:  # An event that is ready already stays
+                self.schedule(now)
+            self.frequency = self.settings.get("frequency", "normal")
         if self.loading and not enabled(self.settings, self.loading[0]):
-            self.cancel_event()
+            self.loading = None
+        if self.plan and self.plan[0] not in self.kinds():
+            self.plan = None
         if self.event and not enabled(self.settings, self.kind):
             self.cancel_event()
 
+    def kinds(self):
+        """The events that are switched on. Two of them need a Pokémon on the desktop."""
+        return [k for k in EVENTS if enabled(self.settings, k)
+                and (k in ("visitor", "snorlax") or self.store.roaming_pokemon)]
+
     def cancel_event(self):
-        self.loading = None
         ticket, self.event = self.event, None
         if ticket:
             ticket.settle()
@@ -106,7 +113,6 @@ class DesktopGames:
         if self.play:
             self.play.close()
         self.notice = None
-        self.hold()
 
     def reserved(self, pid):
         return self.fisher == pid or bool(self.play and self.play.actor.pet_id == pid)
@@ -115,15 +121,12 @@ class DesktopGames:
         return self.reserved(pid) or bool(self.event and self.target == pid)
 
     def area(self):
-        monitors, cursor = self.overlay.monitors, QCursor.pos()
-        return QRect(next((m for m in monitors if m.full.contains(cursor)), monitors[0]).area)
+        return self.areas()[0]
 
-    def visible(self, point):
-        monitor = next((m for m in self.overlay.monitors if m.area.contains(point)), None)
-        if not monitor:
-            return False
-        x, y = monitor.to_pixels(point.x(), point.y())
-        return desktop_available(round(x), round(y), self.store.settings.always_on_top)
+    def areas(self):
+        """All monitors, the one with the cursor first."""
+        cursor = QCursor.pos()
+        return [QRect(m.area) for m in sorted(self.overlay.monitors, key=lambda m: not m.full.contains(cursor))]
 
     def launch(self, kind, pid, dashboard):
         if self.store.settings.is_hidden_by_boss_key:
@@ -221,11 +224,7 @@ class DesktopGames:
             elif self.kind == "balloon":
                 self.pos = self.anchor+QPoint(0, int(-130+105*(now-self.started)/(self.deadline-self.started)))
             return
-        if self.loading:
-            if now-self.loading[1] > 7:
-                self.loading = None
-                self.due = now+random.uniform(30, 60)
-            return
+        self.plan_event(now)
         if self.fisher and now >= self.bite_at:
             if not self.bite:
                 self.bite = Ticket(self.store, "fishing.bite")
@@ -234,22 +233,29 @@ class DesktopGames:
                 self.sound()
             elif now >= self.bite_end:
                 self.next_bite(now)
+
+    def plan_event(self, now):
+        """Loads the next event when it is time. It then waits, so nothing is missed behind other windows."""
+        if self.loading and now-self.loading[1] > 7:
+            self.loading = None
+            self.due = now+random.uniform(30, 60)
+        if now < self.due or self.plan or self.loading:
             return
-        if now < self.due or self.overlay.dragged_id or not self.settings.get("eventsEnabled", True):
-            return
-        choices = [k for k in EVENTS if enabled(self.settings, k)]
-        self.due = now+random.uniform(30, 60)
-        area = self.area().adjusted(64, 64, -64, -64)
-        probes = (area.center(), area.topLeft(), area.topRight(), area.bottomLeft(), area.bottomRight())
-        if not choices or not any(self.visible(pt) for pt in probes):
-            return
-        self.prepare(random.choices(choices, [EVENTS[k] for k in choices])[0], now)
+        kinds = self.kinds()
+        if kinds:
+            self.prepare(random.choices(kinds, [EVENTS[k] for k in kinds])[0], now)
 
     def prepare(self, kind, now, tier=None):
         self.loading = token = (kind, now)
+
+        def ready(art, tier=None):
+            if self.loading is token:
+                self.loading = None
+                self.plan = (kind, art, tier)
+
         cat = PokemonCatalog.shared()
         if kind == "balloon":
-            self.begin(token, None)
+            ready(None)
         elif kind == "visitor":
             tier = tier or weighted(VISITORS)
             used = {a.species_id for a in self.overlay.actors.values()}
@@ -266,49 +272,51 @@ class DesktopGames:
                     return
                 if not choices:
                     self.loading = None
+                    self.due = now+random.uniform(30, 60)
                     return
                 sp, key = choices.pop(0)
                 def loaded(art):
                     if self.loading is not token:
                         return
                     if art and (key != "shiny" or self.overlay.sprites.has_shiny_frames(sp)):
-                        self.begin(token, art, key)
+                        ready(art, key)
                     else:
                         attempt()
                 self.overlay.sprites.load_async(sp, key == "shiny", loaded)
             attempt()
         else:
-            self.overlay.sprites.load_async(cat.species(132 if kind == "ditto" else 143), False,
-                                            lambda art: self.begin(token, art))
+            self.overlay.sprites.load_async(cat.species(132 if kind == "ditto" else 143), False, ready)
 
-    def begin(self, token, art, tier=None):
-        if self.loading is not token:
-            return
-        self.loading = None
-        kind = token[0]
+    def start_waiting(self):
+        """A click on the tray icon. Returns False if no event waits or it cannot be shown right now."""
+        if (not self.plan or self.event or self.play or self.bite or self.overlay.dragged_id
+                or self.store.settings.is_hidden_by_boss_key):
+            return False
+        plan, self.plan = self.plan, None
+        return self.begin(*plan)
+
+    def begin(self, kind, art, tier=None):
         o = self.overlay
-        if self.play or o.dragged_id or self.store.settings.is_hidden_by_boss_key or not enabled(self.settings, kind):
-            return
         if not art and kind == "snorlax":
             art = next((a.sprite_set for a in o.actors.values() if a.sprite_set and not a.is_guest), None)
         if not art and kind in ("visitor", "snorlax"):
-            return
-        area = self.area().adjusted(86, 90, -86, -80)
-        if area.isEmpty():
-            return
+            return False
+        areas = [a for a in (a.adjusted(86, 90, -86, -80) for a in self.areas()) if not a.isEmpty()]
+        if not areas:
+            return False
+        area = areas[0]
         self.kind, self.art, self.target = kind, art, None
         scale, bonus = DIFFICULTY[self.difficulty]
         candidates = [a for a in o.actors.values() if not a.is_guest and a.sprite_set and not self.reserved(a.pet_id)]
         random.shuffle(candidates)
         if kind in ("ditto", "balloon"):
-            for a in candidates:
+            for area, a in ((area, a) for area in areas for a in candidates):
                 origin = QPoint(int(a.x), int(a.y))
-                if area.contains(origin) and self.visible(origin) and (kind != "balloon" or
-                        origin.y() >= area.top()+100 and self.visible(origin-QPoint(0, 130))):
+                if area.contains(origin) and (kind != "balloon" or origin.y() >= area.top()+100):
                     self.target, self.anchor = a.pet_id, origin
                     break
             if not self.target:
-                return
+                return False
         mouse = QCursor.pos()
         if kind != "balloon":
             for _ in range(50):
@@ -321,18 +329,17 @@ class DesktopGames:
                     continue
                 if kind == "visitor" and (pos-mouse).manhattanLength() < 180:
                     continue
-                if self.visible(pos):
-                    self.pos = pos
-                    break
+                self.pos = pos
+                break
             else:
-                return
+                return False
         if art or kind == "ditto":
             clip = (self.overlay.actors[self.target].sprite_set if kind == "ditto" else art).clip("Idle")
             self.size = int(max(clip.frame_width, clip.frame_height)*self.store.settings.sprite_scale)
         key = kind
         if kind == "visitor":
             if art.species_id in {a.species_id for a in o.actors.values()}:
-                return
+                return False
             _, limit, reward = VISITORS[tier]
             d = self.pos-mouse
             duration = limit*scale+min(.4, max(0, math.hypot(d.x(), d.y())-420)*.00045)+.05
@@ -356,6 +363,13 @@ class DesktopGames:
         self.deadline = self.started+duration
         self.event = Ticket(self.store, key)
         self.schedule(self.started)
+        return True
+
+    def shields(self, pt):
+        return bool(self.event) and self.shield().contains(pt)
+
+    def shield(self):
+        return box(self.pos.x(), self.pos.y(), SHIELD, SHIELD)
 
     def hit(self, pt):
         if self.event:
@@ -411,6 +425,7 @@ class DesktopGames:
                 self.pond)
         if self.event:
             x, y = self.pos.x(), self.pos.y()
+            add("shield", (x, y), self.shield())
             key, rects = (self.kind, x, y, frame), [box(x, y, 60, 60)]
             if self.kind == "balloon":
                 rects.append(box(x, self.anchor.y()-172, 66, 58))
@@ -452,8 +467,8 @@ class DesktopGames:
         if self.event:
             x, y = self.pos.x(), self.pos.y()
             p.setPen(Qt.PenStyle.NoPen)  # The pond's labels leave theirs behind
-            # A nearly transparent backing keeps pixel-art gaps clickable on layered Win32 windows.
-            p.fillRect(box(x, y, 60, 60), QColor(0, 0, 0, 1))
+            # Windows lets clicks through where a transparent window is empty. This backing catches a near miss.
+            p.fillRect(self.shield(), QColor(0, 0, 0, 1))
             if self.kind == "balloon":
                 top = self.anchor.y()-172
                 p.setPen(Qt.PenStyle.NoPen)

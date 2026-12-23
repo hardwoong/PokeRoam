@@ -330,6 +330,14 @@ final class RoamingOverlayController {
     private var nextSocialAllowedTime: TimeInterval = CACurrentMediaTime() + 14.0
     /// True while an active mini-game keeps the overlay above app windows.
     private var isRaisedForGame = false
+    /// True while an event is shown. It never takes the keyboard, so typing in another app goes on.
+    var isRaisedForEvent = false {
+        didSet {
+            guard isRaisedForEvent != oldValue, let window else { return }
+            applyWindowLevel(to: window)
+            if isRaisedForEvent { showWindow() }
+        }
+    }
 
     #if DEBUG
     /// Headless mode for `--minigame-test`: never shows a window, uses a simulated clock.
@@ -663,7 +671,7 @@ final class RoamingOverlayController {
     }
 
     private func applyWindowLevel(to win: NSWindow) {
-        if GameStore.shared.state.settings.alwaysOnTop || isRaisedForGame {
+        if GameStore.shared.state.settings.alwaysOnTop || isRaisedForGame || isRaisedForEvent {
             win.level = .floating
             win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         } else {
@@ -758,6 +766,7 @@ final class RoamingOverlayController {
         // (keeps the rest of the desktop 100% click-through for Finder icons & menus)
         let shouldAcceptMouse = (draggedPetId != nil)
             || MiniGameManager.shared.wantsMouse(at: localMouse)
+            || MiniGameManager.shared.shieldsMouse(at: localMouse)
             || (hitTestActor(at: localMouse) != nil)
         if window.ignoresMouseEvents == shouldAcceptMouse {
             window.ignoresMouseEvents = !shouldAcceptMouse
@@ -1309,7 +1318,7 @@ extension RoamingOverlayController {
             .map { $0.offsetBy(dx: -window.frame.origin.x, dy: -window.frame.origin.y) }
     }
 
-    /// The monitor an active mini-game plays on: the one with the cursor, or the first one.
+    /// The monitor a mini-game or event plays on: the one with the cursor, or the first one.
     func gameArea() -> CGRect {
         let rects = screenRects()
         let mouse = canvasPoint(fromGlobal: NSEvent.mouseLocation)
@@ -1328,15 +1337,15 @@ extension RoamingOverlayController {
         )
     }
 
-    /// A random spot where the desktop is really visible, away from the user's Pokémon.
-    func randomVisiblePoint(
-        cover: DesktopCover,
+    /// A random spot in one of these areas, away from the user's Pokémon.
+    func randomPoint(
+        in areas: [CGRect],
         size: CGSize,
         distanceFrom origin: CGPoint? = nil,
         range: ClosedRange<Double>? = nil,
         petClearance: CGFloat = 70
     ) -> CGPoint? {
-        let areas = screenRects().map { $0.insetBy(dx: size.width / 2 + 24, dy: size.height / 2 + 24) }
+        let areas = areas.map { $0.insetBy(dx: size.width / 2 + 24, dy: size.height / 2 + 24) }
             .filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
         guard !areas.isEmpty else { return nil }
         let pets = actors.values.map(\.position)
@@ -1347,8 +1356,6 @@ extension RoamingOverlayController {
                 x: CGFloat.random(in: area.minX...area.maxX),
                 y: CGFloat.random(in: area.minY...area.maxY)
             )
-            let rect = CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height)
-            guard cover.isFree(rect) else { continue }
             guard !pets.contains(where: { hypot($0.x - p.x, $0.y - p.y) < petClearance }) else { continue }
             guard let origin, let range else { return p }
             if range.contains(hypot(p.x - origin.x, p.y - origin.y)) { return p }
@@ -1401,6 +1408,7 @@ extension RoamingOverlayController {
 extension RoamingOverlayController {
     var scriptedPetIds: [UUID] { actors.values.filter { $0.isScripted }.map(\.petId) }
     var draggedId: UUID? { draggedPetId }
+    var windowLevel: NSWindow.Level? { window?.level }
 
     func simulateDrop(at point: CGPoint) {
         dragGrabOffset = .zero

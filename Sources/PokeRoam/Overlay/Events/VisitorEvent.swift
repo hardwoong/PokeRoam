@@ -3,7 +3,7 @@ import QuartzCore
 
 /// A wild Pokémon that is not in the party shows up for a moment. No hint is given: spot it and click it.
 @MainActor
-final class VisitorEvent: OverlaySession {
+final class VisitorEvent: DesktopEvent {
     private enum Phase {
         case entering(since: TimeInterval)
         /// `since` is nil until the first fully visible frame has reached the screen.
@@ -45,6 +45,8 @@ final class VisitorEvent: OverlaySession {
     }
 
     var position: CGPoint { actor.position }
+
+    var target: CGPoint? { isCatchable ? position : nil }
 
     var isFinished: Bool {
         if case .done = phase { return true }

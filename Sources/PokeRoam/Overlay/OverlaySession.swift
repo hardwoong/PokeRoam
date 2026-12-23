@@ -23,6 +23,20 @@ extension OverlaySession {
     func keyDown(_ keyCode: UInt16, now: TimeInterval) -> Bool { false }
 }
 
+/// A random event. It is shown above app windows, where a click that just misses it could press something else.
+@MainActor
+protocol DesktopEvent: OverlaySession {
+    /// Where the Pokémon or thing to click is, or nil once it cannot be clicked any more.
+    var target: CGPoint? { get }
+}
+
+extension DesktopEvent {
+    /// The overlay keeps clicks around the target to itself.
+    func shields(_ point: CGPoint) -> Bool {
+        target.map { hypot($0.x - point.x, $0.y - point.y) < CGFloat(MiniGameConfig.eventShieldRadius) } ?? false
+    }
+}
+
 /// Sprites needed by a session, loaded before anything becomes visible.
 @MainActor
 enum EventSprites {

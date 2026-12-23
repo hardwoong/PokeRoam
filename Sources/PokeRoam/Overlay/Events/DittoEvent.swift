@@ -3,7 +3,7 @@ import QuartzCore
 
 /// Ditto sneaks in as a copy of one party Pokémon. Click the fake one before it leaves.
 @MainActor
-final class DittoEvent: OverlaySession {
+final class DittoEvent: DesktopEvent {
     private enum Phase {
         case entering(since: TimeInterval)
         case hiding(until: TimeInterval)
@@ -52,6 +52,8 @@ final class DittoEvent: OverlaySession {
     }
 
     var position: CGPoint { clone.position }
+
+    var target: CGPoint? { isHiding ? position : nil }
 
     var isFinished: Bool {
         if case .done = phase { return true }

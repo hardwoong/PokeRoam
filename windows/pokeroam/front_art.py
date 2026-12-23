@@ -1,11 +1,16 @@
-"""Still battle pictures (PokeAPI, 96x96) turned into desktop loops, and the glow of special forms.
+"""Desktop loops for special forms without 8-direction sprites, and the glow of all special forms.
+
+Gigantamax forms come as one still battle picture (PokeAPI, 96x96). Mega forms are in `Resources/forms`, drawn as
+coarsely as the walking sprites.
 
 Everything here works on QImage, so it may run outside the GUI thread.
 """
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Optional
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QTransform
@@ -17,12 +22,26 @@ CRIMSON = QColor(214, 28, 78)
 # Top to bottom: the rainbow of the Mega Evolution symbol.
 RAINBOW = (QColor(244, 98, 160), QColor(250, 190, 74), QColor(110, 214, 122), QColor(74, 176, 246), QColor(164, 112, 246))
 
-# Ticks per frame, then (pixels off the ground, rows squashed out of the body) for each frame.
+# Ticks per frame, then (pixels off the ground, rows squashed out of the body, step of the walk) for each frame.
 MOTIONS = {
-    "Idle": (16, ((0, 0), (0, 1), (0, 2), (0, 1))),
-    "Walk": (9, ((0, 2), (2, 0), (4, 0), (2, 0))),
-    "Hop": (7, ((0, 4), (5, 0), (9, 0), (5, 0))),
-    "Sleep": (34, ((0, 4), (0, 5), (0, 6), (0, 5))),
+    "battle": {
+        "Idle": (16, ((0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 1, 0))),
+        "Walk": (9, ((0, 2, 0), (2, 0, 0), (4, 0, 0), (2, 0, 0))),
+        "Hop": (7, ((0, 4, 0), (5, 0, 0), (9, 0, 0), (5, 0, 0))),
+        "Sleep": (34, ((0, 4, 0), (0, 5, 0), (0, 6, 0), (0, 5, 0))),
+    },
+    "still": {
+        "Idle": (32, ((0, 0, 0), (0, 1, 0))),
+        "Walk": (9, ((0, 1, 0), (1, 0, 0), (2, 0, 0), (1, 0, 0))),
+        "Hop": (7, ((0, 2, 0), (3, 0, 0), (5, 0, 0), (3, 0, 0))),
+        "Sleep": (68, ((0, 2, 0), (0, 3, 0))),
+    },
+    "walk": {
+        "Idle": (32, ((0, 0, 0), (0, 1, 0))),
+        "Walk": (9, ((0, 0, 0), (0, 0, 1), (0, 0, 2), (0, 0, 3))),
+        "Hop": (7, ((0, 2, 0), (3, 0, 1), (5, 0, 1), (3, 0, 1))),
+        "Sleep": (68, ((0, 2, 0), (0, 3, 0))),
+    },
 }
 
 MIRROR = QTransform().scale(-1, 1)
@@ -113,35 +132,60 @@ def _round_up(value: float) -> int:
     return math.ceil(value / 4) * 4
 
 
-def build_clips(picture: QImage, kind: str) -> Dict[str, object]:
-    """Idle, walk, hop and sleep loops for a picture that looks to the left."""
+def bundled_form(species_id: int, form_id: str, shiny: bool) -> Optional[Tuple[bytes, str]]:
+    """The PNG of a form in `Resources/forms` and its style, "walk" or "still"."""
+    here = Path(__file__).resolve().parent
+    for folder in (Path(getattr(sys, "_MEIPASS", here)), here.parent.parent / "Sources" / "PokeRoam" / "Resources"):
+        for style in ("walk", "still"):
+            path = folder / "forms" / f"{species_id}_{form_id}_{style}{'_shiny' if shiny else ''}.png"
+            if path.is_file():
+                return path.read_bytes(), style
+    return None
+
+
+def build_clips(picture: QImage, kind: str, style: str = "battle") -> Dict[str, object]:
+    """Idle, walk, hop and sleep loops for a picture that looks to the left, or for a sheet of the "walk" style:
+    four steps (columns) facing down, left, right and up (rows)."""
     from PySide6.QtGui import QPixmap
 
     from .sprite_manager import ParsedAnimClip
 
-    art = outlined(trimmed([picture])[0], kind, pad=2)
+    if style == "walk":
+        w, h = picture.width() // 4, picture.height() // 4
+        down, left, right, up = (
+            [outlined(picture.copy(x * w, y * h, w, h), kind, pad=2) for x in range(4)] for y in range(4))
+        poses = [down, right, right, right, up, left, left, left]
+    else:
+        left = [outlined(trimmed([picture])[0], kind, pad=2)]
+        right = [art.transformed(MIRROR) for art in left]
+        poses = [right if d in (1, 2, 3) else left for d in range(8)]  # Directions 1 to 3 face right
+    density = DENSITY[kind] if style == "battle" else 1
+
+    art = poses[0][0]
     # The overlay puts the ground shadow a third of the frame below the middle.
     height = _round_up((art.height() + 10) / 0.83)
     width = _round_up(art.width() + 2)
     ground = height - round(height * 0.17)
 
     clips: Dict[str, object] = {}
-    for action, (ticks, steps) in MOTIONS.items():
-        left, right = [], []
-        for lift, squash in steps:
-            frame = _canvas(width, height)
-            body = art.height() - squash
-            p = QPainter(frame)
-            p.drawImage(QRect((width - art.width()) // 2, ground - lift - body, art.width(), body), art)
-            p.end()
-            left.append(QPixmap.fromImage(frame))
-            right.append(QPixmap.fromImage(frame.transformed(MIRROR)))
+    for action, (ticks, steps) in MOTIONS[style].items():
+        loops: Dict[int, List[object]] = {}
+        for row in poses:
+            if id(row) in loops:
+                continue
+            loops[id(row)] = frames = []
+            for lift, squash, pose in steps:
+                frame = _canvas(width, height)
+                body = art.height() - squash
+                p = QPainter(frame)
+                p.drawImage(QRect((width - art.width()) // 2, ground - lift - body, art.width(), body), row[pose])
+                p.end()
+                frames.append(QPixmap.fromImage(frame))
         clips[action] = ParsedAnimClip(
             name=action,
-            frame_width=int(width * DENSITY[kind]),
-            frame_height=int(height * DENSITY[kind]),
+            frame_width=int(width * density),
+            frame_height=int(height * density),
             durations=[ticks] * len(steps),
-            # Directions 1 to 3 face right
-            frames=[right if d in (1, 2, 3) else left for d in range(8)],
+            frames=[loops[id(row)] for row in poses],
         )
     return clips

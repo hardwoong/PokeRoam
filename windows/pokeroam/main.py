@@ -153,8 +153,7 @@ def run_gui() -> int:
         on_refresh_tokens=scan_tokens_async,
         on_quit=quit_app,
     )
-    tray = TrayController(store=store, dashboard=dashboard, on_quit=quit_app)
-    overlay.games.on_event = tray.show_event_mark
+    tray = TrayController(store=store, dashboard=dashboard, on_quit=quit_app, games=overlay.games)
 
     def on_state_changed() -> None:
         tray.update_tooltip()

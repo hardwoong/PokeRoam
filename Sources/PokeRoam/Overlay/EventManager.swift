@@ -1,22 +1,41 @@
 import AppKit
 import QuartzCore
 
-/// Runs the random desktop events: waits for the scheduler, checks that the user could actually see and enjoy an
-/// event, loads the sprites and then lets exactly one event session live at a time.
+/// Runs the random desktop events. When one is ready the menu bar shows a mark, and a click there starts it above
+/// the other windows. Exactly one event session lives at a time.
 @MainActor
 final class EventManager {
+    /// The next event, loaded before the mark goes up so that it appears right after the click.
+    private struct Plan {
+        let kind: DesktopEventKind
+        var visitor: Visitor?
+    }
+
+    private struct Visitor {
+        let species: PokemonSpecies
+        let rule: MiniGameConfig.VisitorTierRule
+        let sprites: PokemonSpriteSet
+    }
+
     private unowned let stage: RoamingOverlayController
     private let effects: OverlayEffects
     /// Supplied by MiniGameManager: true while a game, fishing bite and so on must not be disturbed.
     var isBusy: () -> Bool = { false }
-    /// Called with true when an event appears on the desktop and with false when it is over.
-    var onVisibleChange: ((Bool) -> Void)?
+    /// Called when an event starts or stops waiting for the user.
+    var onWaitingChange: ((Bool) -> Void)?
+
+    private(set) var isWaiting = false {
+        didSet { if isWaiting != oldValue { onWaitingChange?(isWaiting) } }
+    }
 
     private var scheduler: EventScheduler
-    private(set) var current: OverlaySession?
+    private var plan: Plan?
+    private var planning: Task<Void, Never>?
+    private(set) var current: DesktopEvent?
     private var preparation: Task<Void, Never>?
     private var kindInFlight: DesktopEventKind?
-    private var globalClickMonitor: Any?
+    /// Where the running event may appear, in canvas coordinates.
+    private var areas: [CGRect] = []
 
     init(stage: RoamingOverlayController, effects: OverlayEffects) {
         self.stage = stage
@@ -25,7 +44,9 @@ final class EventManager {
     }
 
     var isActive: Bool { current != nil || preparation != nil }
-    var nextFireAt: TimeInterval { scheduler.nextFireAt }
+    #if DEBUG
+    var isPlanning: Bool { planning != nil }
+    #endif
 
     // MARK: Loop
 
@@ -37,21 +58,14 @@ final class EventManager {
         }
         guard preparation == nil else { return }
         let settings = GameStore.shared.state.settings.miniGames
-        guard settings.eventsEnabled else { return }
-        if scheduler.poll(now: now, frequency: settings.frequency, readiness: readiness) {
-            startRandomEvent(mouse: mouse)
-        }
-    }
-
-    func holdOff() {
-        scheduler.holdOff(now: stage.clock())
+        let kinds = settings.eventsEnabled && scheduler.isDue(now: now, frequency: settings.frequency) ? enabledKinds : []
+        if let plan, !kinds.contains(plan.kind) { drop(plan) }
+        isWaiting = plan != nil
+        if plan == nil, !kinds.isEmpty { makePlan(kinds) }
     }
 
     func settingsChanged() {
-        if let kindInFlight, !GameStore.shared.state.settings.miniGames.isEnabled(kindInFlight) {
-            cancel()
-            holdOff()
-        }
+        if let kindInFlight, !GameStore.shared.state.settings.miniGames.isEnabled(kindInFlight) { cancel() }
     }
 
     func cancel() {
@@ -65,63 +79,67 @@ final class EventManager {
         kindInFlight = nil
         current?.tearDown()
         current = nil
-        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
-        globalClickMonitor = nil
-        onVisibleChange?(false)
     }
 
-    private func begin(_ session: OverlaySession) {
+    private func begin(_ session: DesktopEvent) {
         preparation = nil
         current = session
-        onVisibleChange?(true)
-        #if DEBUG
-        if stage.isHeadless { return }
-        #endif
-        // Clicks pass through the overlay until the 30 fps loop notices the cursor. A quick flick and click can be
-        // faster than that, so desktop clicks are also observed while an event is running (mouse only, no permission).
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            let location = NSEvent.mouseLocation
-            Task { @MainActor in
-                guard let self, let session = self.current else { return }
-                let point = self.stage.canvasPoint(fromGlobal: location)
-                guard session.wantsMouse(at: point), !self.stage.desktopCover().contains(point) else { return }
-                _ = session.mouseDown(at: point, now: self.stage.clock())
+        scheduler.scheduleNext(now: stage.clock())
+    }
+
+    // MARK: Waiting for the user
+
+    /// Events that are switched on. Two of them need a Pokémon on the desktop.
+    private var enabledKinds: [DesktopEventKind] {
+        let store = GameStore.shared
+        return DesktopEventKind.allCases.filter { kind in
+            store.state.settings.miniGames.isEnabled(kind)
+                && (kind == .visitor || kind == .snorlax || !store.roamingPokemon.isEmpty)
+        }
+    }
+
+    private func makePlan(_ kinds: [DesktopEventKind]) {
+        let table = MiniGameConfig.eventWeights.filter { kinds.contains($0.kind) }.map { ($0.kind, $0.weight) }
+        guard planning == nil, let kind = MiniGameConfig.pick(table) else { return }
+        planning = Task { [weak self] in
+            guard let self else { return }
+            let visitor = kind == .visitor ? await self.pickVisitor(tier: nil) : nil
+            self.planning = nil
+            if kind == .visitor && visitor == nil {
+                self.scheduler.retry(now: self.stage.clock())
+            } else {
+                self.plan = Plan(kind: kind, visitor: visitor)
             }
         }
     }
 
-    // MARK: Readiness
-
-    private func readiness() -> EventScheduler.Readiness {
-        if isUserAway { return .away }
-        if isBusy() || stage.isDraggingPet || GameStore.shared.activeCeremony != nil { return .blocked }
-        return feasibleKinds(cover: stage.desktopCover()).isEmpty ? .blocked : .ready
+    private func drop(_ plan: Plan) {
+        self.plan = nil
+        if let visitor = plan.visitor { EventSprites.unload([visitor.sprites], stage: stage) }
     }
 
-    private var isUserAway: Bool {
-        #if DEBUG
-        if stage.isHeadless { return false }
-        #endif
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        if session?["CGSSessionScreenIsLocked"] as? Bool == true { return true }
-        guard let anyInput = CGEventType(rawValue: ~0) else { return false }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
-        return idle > MiniGameConfig.userAwaySeconds
+    /// The user clicked the menu bar. Returns false when no event is waiting or none can be shown right now.
+    func startWaiting() -> Bool {
+        guard isWaiting, let plan, !isActive, canShowNow else { return false }
+        // Prefer the monitor whose menu bar was clicked
+        areas = [stage.gameArea()]
+        if feasibleKinds.isEmpty { areas = stage.screenRects() }
+        let kinds = feasibleKinds
+        guard !kinds.isEmpty else { return false }
+        self.plan = nil
+        isWaiting = false
+        let others = kinds.filter { $0 != plan.kind }.shuffled()
+        run((kinds.contains(plan.kind) ? [plan.kind] : []) + others, visitor: plan.visitor)
+        return true
     }
 
-    /// Enabled events that have a visible place on the desktop right now.
-    private func feasibleKinds(cover: DesktopCover) -> [DesktopEventKind] {
-        guard !cover.isFullScreen else { return [] }
-        let settings = GameStore.shared.state.settings.miniGames
-        return DesktopEventKind.allCases.filter { kind in
-            guard settings.isEnabled(kind) else { return false }
+    /// Enabled events that have a place in the chosen areas right now.
+    private var feasibleKinds: [DesktopEventKind] {
+        enabledKinds.filter { kind in
             switch kind {
-            case .visitor, .snorlax:
-                return stage.randomVisiblePoint(cover: cover, size: spotSize(for: kind)) != nil
-            case .ditto:
-                return dittoTarget(cover: cover) != nil
-            case .balloon:
-                return balloonTarget(cover: cover) != nil
+            case .visitor, .snorlax: return stage.randomPoint(in: areas, size: spotSize(for: kind)) != nil
+            case .ditto: return dittoTarget() != nil
+            case .balloon: return balloonTarget() != nil
             }
         }
     }
@@ -132,16 +150,15 @@ final class EventManager {
         return CGSize(width: side * scale, height: side * scale)
     }
 
-    private func isVisible(_ actor: RoamingActor, cover: DesktopCover, above: CGFloat = 0) -> Bool {
+    private func isInside(_ actor: RoamingActor, above: CGFloat = 0) -> Bool {
         let p = actor.position
-        let rect = CGRect(x: p.x - 36, y: p.y - 36, width: 72, height: 72 + above)
-        return stage.screenRects().contains(where: { $0.contains(CGPoint(x: p.x, y: rect.maxY)) }) && cover.isFree(rect)
+        return areas.contains { $0.contains(p) && $0.contains(CGPoint(x: p.x, y: p.y + 36 + above)) }
     }
 
-    private func dittoTarget(cover: DesktopCover) -> (RoamingActor, CGPoint)? {
-        for actor in stage.availablePartyActors.shuffled() where isVisible(actor, cover: cover) {
-            if let spot = stage.randomVisiblePoint(
-                cover: cover, size: spotSize(for: .ditto), distanceFrom: actor.position, range: 90...320
+    private func dittoTarget() -> (RoamingActor, CGPoint)? {
+        for actor in stage.availablePartyActors.shuffled() where isInside(actor) {
+            if let spot = stage.randomPoint(
+                in: areas, size: spotSize(for: .ditto), distanceFrom: actor.position, range: 90...320
             ) {
                 return (actor, spot)
             }
@@ -149,56 +166,57 @@ final class EventManager {
         return nil
     }
 
-    private func balloonTarget(cover: DesktopCover) -> RoamingActor? {
-        stage.availablePartyActors.shuffled().first {
-            isVisible($0, cover: cover, above: BalloonEvent.clearance - 60)
-        }
+    private func balloonTarget() -> RoamingActor? {
+        stage.availablePartyActors.shuffled().first { isInside($0, above: BalloonEvent.clearance - 60) }
     }
 
     // MARK: Starting
 
-    private func startRandomEvent(mouse: CGPoint) {
-        let kinds = feasibleKinds(cover: stage.desktopCover())
-        let table = MiniGameConfig.eventWeights.filter { kinds.contains($0.kind) }.map { ($0.kind, $0.weight) }
-        guard let kind = MiniGameConfig.pick(table) else { return }
-        start(kind)
-    }
-
-    /// Also used by the debug panel to force a specific event and rarity.
+    /// Used by the debug panel to force a specific event and rarity.
     func start(_ kind: DesktopEventKind, tier: VisitorTier? = nil, tell: DittoTell? = nil) {
         guard !isActive, GameStore.shared.state.settings.miniGames.isEnabled(kind) else { return }
-        kindInFlight = kind
+        areas = stage.screenRects()
+        run([kind], tier: tier, tell: tell)
+    }
+
+    /// Shows the first of these events that works out.
+    private func run(
+        _ kinds: [DesktopEventKind], visitor: Visitor? = nil, tier: VisitorTier? = nil, tell: DittoTell? = nil
+    ) {
+        kindInFlight = kinds.first
         preparation = Task { [weak self] in
+            for kind in kinds {
+                guard let self, !Task.isCancelled else { return }
+                self.kindInFlight = kind
+                let session: DesktopEvent?
+                switch kind {
+                case .visitor: session = await self.makeVisitor(visitor, tier: tier)
+                case .ditto: session = await self.makeDitto(tell: tell)
+                case .snorlax: session = await self.makeSnorlax()
+                case .balloon: session = await self.makeBalloon()
+                }
+                guard !Task.isCancelled else {
+                    session?.tearDown()
+                    return
+                }
+                if let session { return self.begin(session) }
+            }
             guard let self else { return }
-            let session: OverlaySession?
-            switch kind {
-            case .visitor: session = await self.makeVisitor(tier: tier)
-            case .ditto: session = await self.makeDitto(tell: tell)
-            case .snorlax: session = await self.makeSnorlax()
-            case .balloon: session = await self.makeBalloon()
-            }
-            guard !Task.isCancelled else {
-                session?.tearDown()
-                return
-            }
-            if let session {
-                self.begin(session)
-            } else {
-                self.preparation = nil
-                self.kindInFlight = nil
-                self.scheduler.retry(now: self.stage.clock())
-            }
+            self.preparation = nil
+            self.kindInFlight = nil
+            self.scheduler.retry(now: self.stage.clock())
         }
     }
 
     /// Conditions can change while sprites load, so they are checked again right before showing anything.
     private var canShowNow: Bool {
-        guard let kindInFlight, GameStore.shared.state.settings.miniGames.isEnabled(kindInFlight) else { return false }
-        return !Task.isCancelled && !isBusy() && !stage.isDraggingPet
-            && !GameStore.shared.state.settings.isHiddenByBossKey
+        let store = GameStore.shared
+        if let kindInFlight, !store.state.settings.miniGames.isEnabled(kindInFlight) { return false }
+        return !Task.isCancelled && !isBusy() && !stage.isDraggingPet && store.activeCeremony == nil
+            && !store.state.settings.isHiddenByBossKey
     }
 
-    private func makeVisitor(tier: VisitorTier?) async -> OverlaySession? {
+    private func pickVisitor(tier: VisitorTier?) async -> Visitor? {
         let selected = tier.flatMap { t in MiniGameConfig.visitorTiers.first { $0.tier == t } }
             ?? MiniGameConfig.rollVisitorTier()
         let pool = Self.visitorCandidates(tier: selected.tier, excluding: stage.roamingSpeciesIds)
@@ -212,25 +230,34 @@ final class EventManager {
                 .filter { cached.contains($0.id) }.shuffled().prefix(4).map { ($0, common) }
         }
         for (species, rule) in choices {
-            guard canShowNow else { return nil }
-            guard let (_, sprites) = await EventSprites.load(species.id, isShiny: rule.tier == .shiny),
-                  !stage.roamingSpeciesIds.contains(species.id) else { continue }
+            guard !Task.isCancelled else { return nil }
+            guard let (_, sprites) = await EventSprites.load(species.id, isShiny: rule.tier == .shiny) else { continue }
             if rule.tier == .shiny, !(await SpriteManager.shared.hasShinyFrames(species)) {
                 EventSprites.unload([sprites], stage: stage)
                 continue
             }
-            guard canShowNow else { return nil }
-            let mouse = stage.canvasPoint(fromGlobal: NSEvent.mouseLocation)
-            guard let spot = stage.randomVisiblePoint(
-                cover: stage.desktopCover(), size: spotSize(for: .visitor),
-                distanceFrom: mouse, range: MiniGameConfig.visitorCursorDistance
-            ) else { return nil }
-            return VisitorEvent(
-                stage: stage, effects: effects, species: species, isShiny: rule.tier == .shiny, sprites: sprites,
-                rule: rule, position: spot, cursorDistance: hypot(spot.x - mouse.x, spot.y - mouse.y), now: stage.clock()
-            )
+            return Visitor(species: species, rule: rule, sprites: sprites)
         }
         return nil
+    }
+
+    private func makeVisitor(_ planned: Visitor?, tier: VisitorTier?) async -> DesktopEvent? {
+        var visitor = planned
+        // The same species may have joined the party in the meantime
+        if visitor.map({ stage.roamingSpeciesIds.contains($0.species.id) }) ?? true {
+            visitor = await pickVisitor(tier: tier)
+        }
+        let mouse = stage.canvasPoint(fromGlobal: NSEvent.mouseLocation)
+        guard let visitor, canShowNow, !stage.roamingSpeciesIds.contains(visitor.species.id),
+              let spot = stage.randomPoint(
+                in: areas, size: spotSize(for: .visitor),
+                distanceFrom: mouse, range: MiniGameConfig.visitorCursorDistance
+              ) else { return nil }
+        return VisitorEvent(
+            stage: stage, effects: effects, species: visitor.species, isShiny: visitor.rule.tier == .shiny,
+            sprites: visitor.sprites, rule: visitor.rule, position: spot,
+            cursorDistance: hypot(spot.x - mouse.x, spot.y - mouse.y), now: stage.clock()
+        )
     }
 
     /// Uses the existing catalog rarity: common / rare + epic / any with a shiny sprite / legendary.
@@ -246,9 +273,9 @@ final class EventManager {
         }
     }
 
-    private func makeDitto(tell: DittoTell?) async -> OverlaySession? {
+    private func makeDitto(tell: DittoTell?) async -> DesktopEvent? {
         let reveal = await EventSprites.load(132)?.1
-        guard let (original, _) = dittoTarget(cover: stage.desktopCover()),
+        guard let (original, _) = dittoTarget(),
               let sprites = original.spriteSet else { return nil }
         let difficulty = GameStore.shared.state.settings.miniGames.difficulty
         let chosen = tell
@@ -262,8 +289,8 @@ final class EventManager {
             }
         }.value
         guard canShowNow, !original.isScripted, stage.actor(original.petId) != nil,
-              let spot = stage.randomVisiblePoint(
-                cover: stage.desktopCover(), size: spotSize(for: .ditto),
+              let spot = stage.randomPoint(
+                in: areas, size: spotSize(for: .ditto),
                 distanceFrom: original.position, range: 90...320
               ) else { return nil }
         return DittoEvent(
@@ -272,25 +299,24 @@ final class EventManager {
         )
     }
 
-    private func makeSnorlax() async -> OverlaySession? {
+    private func makeSnorlax() async -> DesktopEvent? {
         var sleeper = await EventSprites.load(SnorlaxEvent.speciesId)
         // Keep the wake-up challenge available offline using a real local sleeper.
         if sleeper == nil, let actor = stage.availablePartyActors.randomElement(), let art = actor.spriteSet {
             sleeper = (actor.species, art)
         }
         guard let (species, sprites) = sleeper, canShowNow,
-              let spot = stage.randomVisiblePoint(
-                cover: stage.desktopCover(), size: spotSize(for: .snorlax), petClearance: 90
+              let spot = stage.randomPoint(
+                in: areas, size: spotSize(for: .snorlax), petClearance: 90
               ) else { return nil }
         return SnorlaxEvent(
             stage: stage, effects: effects, species: species, sprites: sprites, position: spot, now: stage.clock()
         )
     }
 
-    private func makeBalloon() async -> OverlaySession? {
+    private func makeBalloon() async -> DesktopEvent? {
         let sprites = await EventSprites.load(BalloonEvent.pilotSpeciesId)?.1
-        guard canShowNow,
-              let target = balloonTarget(cover: stage.desktopCover()) else { return nil }
+        guard canShowNow, let target = balloonTarget() else { return nil }
         return BalloonEvent(stage: stage, effects: effects, target: target, pilotSprites: sprites, now: stage.clock())
     }
 }

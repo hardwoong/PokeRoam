@@ -104,27 +104,28 @@ def build_pokeball_pixmap(size: int = 12, grayscale: bool = False) -> QPixmap:
     )
 
 
-SPARKLE_GRID = (
-    "...k...",
-    "..kyk..",
-    ".kywyk.",
-    "kywwwyk",
-    ".kywyk.",
-    "..kyk..",
-    "...k...",
+MARK_GRID = (
+    "kkkkk",
+    "kyyyk",
+    "kyyyk",
+    "kyyyk",
+    "kyyyk",
+    "kkkkk",
+    "kyyyk",
+    "kyyyk",
+    "kkkkk",
 )
 
 
 def build_event_icon(size: int = 64) -> QIcon:
-    """The tray icon with a sparkle in the corner, shown while a desktop event can be clicked."""
+    """The tray icon with an exclamation mark, shown while an event waits for a click."""
     pm = build_pokeball_icon(size).pixmap(size, size)
-    colors = {"k": QColor(30, 32, 42), "y": QColor(255, 206, 46), "w": QColor(255, 255, 255)}
-    cell = size * 10 // 16 / 7
+    colors = {"k": QColor(30, 32, 42), "y": QColor(255, 206, 46)}
+    cell = size * 13 / 16 / len(MARK_GRID)
     p = QPainter(pm)
-    for gy, row in enumerate(SPARKLE_GRID):
+    for gy, row in enumerate(MARK_GRID):
         for gx, ch in enumerate(row):
-            if ch in colors:
-                p.fillRect(QRectF(size - (7 - gx) * cell, gy * cell, cell, cell), colors[ch])
+            p.fillRect(QRectF(size - (len(row) - gx) * cell, gy * cell, cell, cell), colors[ch])
     p.end()
     return QIcon(pm)
 
@@ -462,7 +463,8 @@ class DashboardWindow(QWidget):
         self._tabs.addTab(self._friends_tab, L("친구", "Friends"))
         self._tabs.addTab(self._dex_tab, L("도감", "Dex"))
         self._tabs.addTab(self._settings_tab, L("설정", "Config"))
-        self._tabs.currentChanged.connect(lambda _idx: self.refresh_ui())
+        self._tabs.tabBarClicked.connect(self._on_tab_clicked)
+        self._tabs.currentChanged.connect(self._on_tab_changed)
 
         # A detail page takes the place of the tabs while it is open
         from .detail_view import PokemonDetailPage
@@ -869,8 +871,13 @@ class DashboardWindow(QWidget):
         r3.addWidget(self._max_spin)
         cl.addLayout(r3)
 
-        # Pace multiplier
-        r4 = QHBoxLayout()
+        # Growth pace, only listed after the settings tab was clicked with the Alt key held down
+        self._pace_row = QWidget()
+        self._pace_row.setObjectName("paceRow")
+        self._pace_row.setStyleSheet("#paceRow { background: transparent; }")
+        self._pace_row.hide()
+        r4 = QHBoxLayout(self._pace_row)
+        r4.setContentsMargins(0, 0, 0, 0)
         self._pace_lbl = QLabel(L("성장 페이스", "Growth Pacing"))
         r4.addWidget(self._pace_lbl)
         self._pace_combo = QComboBox()
@@ -884,7 +891,7 @@ class DashboardWindow(QWidget):
         self._pace_combo.currentIndexChanged.connect(self._on_pace_changed)
         r4.addStretch()
         r4.addWidget(self._pace_combo)
-        cl.addLayout(r4)
+        cl.addWidget(self._pace_row)
 
         self._chk_mouse = QCheckBox(L("마우스 근처에 오면 반응 (♥ + 깡총)", "React to cursor nearby (♥ + Hop)"))
         self._chk_mouse.toggled.connect(lambda v: self._set_setting("mouse_reaction_enabled", v))
@@ -2429,7 +2436,7 @@ class DashboardWindow(QWidget):
 
         self._pace_combo.blockSignals(True)
         for i in range(self._pace_combo.count()):
-            if abs(float(self._pace_combo.itemData(i)) - s.pace_multiplier) < 0.05:
+            if abs(float(self._pace_combo.itemData(i)) - s.growth_pace) < 0.05:
                 self._pace_combo.setCurrentIndex(i)
                 break
         self._pace_combo.blockSignals(False)
@@ -2540,10 +2547,19 @@ class DashboardWindow(QWidget):
         self.store.settings.max_roaming_count = val
         self.store.notify_settings_updated()
 
+    def _on_tab_clicked(self, idx: int) -> None:
+        alt = QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier
+        self._pace_row.setVisible(bool(alt) and self._tabs.widget(idx) is self._settings_tab)
+
+    def _on_tab_changed(self, _idx: int) -> None:
+        if self._tabs.currentWidget() is not self._settings_tab:
+            self._pace_row.hide()
+        self.refresh_ui()
+
     def _on_pace_changed(self, _idx: int) -> None:
         val = self._pace_combo.currentData()
         if val is not None:
-            self.store.settings.pace_multiplier = float(val)
+            self.store.settings.growth_pace = float(val)
             self.store.notify_settings_updated()
 
     def _set_setting(self, attr: str, value: bool) -> None:
@@ -2557,9 +2573,13 @@ class TrayController:
         store: GameStore,
         dashboard: DashboardWindow,
         on_quit,
+        games,
     ) -> None:
         self.store = store
         self.dashboard = dashboard
+        self.games = games
+        games.on_waiting = self.show_event_mark
+        self._blinks_left = 0
         self._icons = (build_pokeball_icon(64), build_event_icon(64))
         self._mark_shown = False
         self._mark_timer = QTimer()
@@ -2591,27 +2611,34 @@ class TrayController:
         pct = int(self.store.egg.progress * 100.0)
         if self.store.settings.is_hidden_by_boss_key:
             self.tray.setToolTip(L(f"PokeRoam (숨김 중 · 알 {pct}%)", f"PokeRoam (Hidden · Egg {pct}%)"))
+        elif self.games.plan:
+            self.tray.setToolTip(L("무언가 나타났어요. 눌러서 확인해 보세요", "Something showed up. Click to take a look"))
         else:
             self.tray.setToolTip(L(
                 f"PokeRoam · 알 {pct}% · 바탕화면 {len(self.store.roaming_pokemon)}마리",
                 f"PokeRoam · Egg {pct}% · Roaming {len(self.store.roaming_pokemon)}",
             ))
 
-    def show_event_mark(self, visible: bool) -> None:
-        """The icon blinks while a desktop event can be clicked."""
-        self._mark_timer.start() if visible else self._mark_timer.stop()
-        self._mark_shown = not visible
-        self._blink()
+    def show_event_mark(self, waiting: bool) -> None:
+        """The icon has an exclamation mark while an event waits. It blinks at first to catch the eye."""
+        self._mark_timer.start() if waiting else self._mark_timer.stop()
+        self._blinks_left = 12
+        self._mark_shown = waiting
+        self.tray.setIcon(self._icons[waiting])
+        self.update_tooltip()
 
     def _blink(self) -> None:
-        self._mark_shown = not self._mark_shown
+        self._blinks_left -= 1
+        if self._blinks_left <= 0:
+            self._mark_timer.stop()
+        self._mark_shown = not self._mark_shown or self._blinks_left <= 0
         self.tray.setIcon(self._icons[self._mark_shown])
 
     def _on_activated(self, reason) -> None:
-        if reason in (
-            QSystemTrayIcon.ActivationReason.Trigger,
-            QSystemTrayIcon.ActivationReason.DoubleClick,
-        ):
+        single = reason == QSystemTrayIcon.ActivationReason.Trigger
+        if single and self.games.start_waiting():
+            self.dashboard.hide()
+        elif single or (reason == QSystemTrayIcon.ActivationReason.DoubleClick and not self.games.event):
             self.toggle_dashboard()
 
     def toggle_dashboard(self) -> None:

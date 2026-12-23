@@ -1,6 +1,7 @@
 """Qt integration tests run on Windows CI with temporary saves and in-memory test art."""
 import copy
 import itertools
+import json
 import os
 import random
 import sys
@@ -23,7 +24,7 @@ except ModuleNotFoundError as exc:
 
 from pokeroam import desktop_games, game_window, overlay as overlay_module, sprite_manager
 from pokeroam.catalog import PokemonCatalog
-from pokeroam.front_art import build_clips, opaque_rect
+from pokeroam.front_art import build_clips, bundled_form, opaque_rect
 from pokeroam.game_state import GameStore
 from pokeroam.game_window import game_card
 from pokeroam.overlay import Monitor, OverlayPane, RoamingOverlay, merged
@@ -55,7 +56,6 @@ class DesktopTest(unittest.TestCase):
         self.overlay = RoamingOverlay(self.store, Sprites())
         self.overlay.sync_actors()
         self.games = self.overlay.games
-        self.games.visible = lambda point: True
         self.actor = next(iter(self.overlay.actors.values()))
         self.actor.x, self.actor.y = 320, 340
         self.host = QWidget()
@@ -70,6 +70,8 @@ class DesktopTest(unittest.TestCase):
     def test_events(self):
         for kind, coins in [("visitor",3), ("ditto",4), ("snorlax",4), ("balloon",5)]:
             self.games.prepare(kind,time.monotonic(),"common")
+            self.assertIsNone(self.games.event)
+            self.assertTrue(self.games.start_waiting())
             self.assertIsNotNone(self.games.event)
             self.assertFalse(self.overlay.panes[0].grab().isNull())
             before = self.store.coins
@@ -78,21 +80,100 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(self.store.coins-before, coins)
             self.assertIsNone(self.games.event)
 
-    def test_event_mark(self):
+    def test_waiting_event(self):
+        """Nothing appears by itself. The tray icon shows a mark, and a click there starts the event."""
+        from PySide6.QtWidgets import QSystemTrayIcon
         from pokeroam.tray_ui import TrayController
-        tray = TrayController(self.store, None, lambda: None)
-        self.games.on_event = tray.show_event_mark
+        opened, g = [], self.games
+        tray = TrayController(self.store, self.host, lambda: None, g)
+        tray.toggle_dashboard = lambda: opened.append(1)
+        self.addCleanup(tray.tray.hide)
+        click = lambda: tray._on_activated(QSystemTrayIcon.ActivationReason.Trigger)
         plain, marked = (icon.cacheKey() for icon in tray._icons)
         self.assertNotEqual(tray._icons[0].pixmap(64).toImage(), tray._icons[1].pixmap(64).toImage())
-        self.games.prepare("snorlax", time.monotonic())
-        self.assertTrue(tray._mark_timer.isActive() and tray._mark_shown)
+        now = time.monotonic()
+        self.assertTrue(3000 <= g.due-now <= 4201)
+        g.step(now, .033)
+        self.assertIsNone(g.plan)
+        click()
+        self.assertEqual((len(opened), g.event), (1, None))
+
+        g.due = now-1
+        g.step(now, .033)
+        self.assertTrue(g.plan and tray._mark_timer.isActive())
         self.assertEqual(tray.tray.icon().cacheKey(), marked)
         tray._blink()
         self.assertEqual(tray.tray.icon().cacheKey(), plain)
-        self.games.cancel_event()
-        self.assertFalse(tray._mark_timer.isActive() or tray._mark_shown)
+        for _ in range(11):
+            tray._blink()
+        self.assertFalse(tray._mark_timer.isActive())
+        self.assertEqual(tray.tray.icon().cacheKey(), marked)
+        plan = g.plan
+        g.step(now+5, .033)
+        self.assertIs(g.plan, plan)
+        self.assertIsNone(g.event)
+        # A new frequency or the boss key does not take it away
+        self.store.settings.mini_games["frequency"] = "low"
+        g.settings_changed()
+        self.store.settings.is_hidden_by_boss_key = True
+        self.overlay.sync_actors()
+        click()
+        self.assertEqual((len(opened), g.event, g.plan), (2, None, plan))
+        self.store.settings.is_hidden_by_boss_key = False
+        self.overlay.sync_actors()
+
+        click()
+        self.assertEqual(len(opened), 2)
+        self.assertIsNotNone(g.event)
+        self.assertIsNone(g.plan)
         self.assertEqual(tray.tray.icon().cacheKey(), plain)
-        tray.tray.hide()
+        self.assertGreater(g.due, now+5900)
+        tray._on_activated(QSystemTrayIcon.ActivationReason.DoubleClick)
+        self.assertEqual(len(opened), 2)
+        g.cancel_event()
+        click()
+        self.assertEqual(len(opened), 3)
+
+    def test_waiting_kind_switched_off(self):
+        g, settings = self.games, self.store.settings.mini_games
+        settings["disabledEvents"] = ["visitor", "ditto", "snorlax"]
+        g.due = 0
+        g.step(time.monotonic(), .033)
+        self.assertEqual(g.plan[0], "balloon")
+        settings["disabledEvents"] = ["visitor", "ditto", "balloon"]
+        g.step(time.monotonic(), .033)
+        self.assertEqual(g.plan[0], "snorlax")
+        settings["eventsEnabled"] = False
+        g.step(time.monotonic(), .033)
+        self.assertIsNone(g.plan)
+        self.assertIsNone(g.loading)
+
+    def test_event_above_other_windows(self):
+        o, g = self.overlay, self.games
+        placed = []
+        with patch.object(OverlayPane, "configure", lambda pane: placed.append(pane.on_top)):
+            o._step_frame()
+            g.prepare("snorlax", time.monotonic())
+            o._step_frame()
+            self.assertEqual((o.raised, placed), (False, []))
+            self.assertTrue(g.start_waiting())
+            panes = o.panes
+            o._step_frame()
+            self.assertEqual((o.raised, placed), (True, [True]*len(panes)))
+            o.rebuild_geometry()
+            self.assertEqual(o.panes, panes)
+            # A click that just misses stays here, one further away goes to the window below
+            self.assertTrue(g.shields(g.pos+QPoint(120, 0)))
+            self.assertIsNone(g.hit(g.pos+QPoint(120, 0)))
+            self.assertFalse(g.shields(g.pos+QPoint(170, 0)))
+            for _ in range(12):
+                g.click(g.pos)
+            o._step_frame()
+            self.assertTrue(o.raised and g.notice)  # The reward can still be seen
+            g.notice = None
+            o._step_frame()
+            self.assertEqual((o.raised, placed[len(panes):]), (False, [False]*len(panes)))
+            self.assertFalse(g.shields(g.pos))
 
     def test_disabled_while_loading(self):
         callbacks = []
@@ -298,6 +379,7 @@ class PaneTest(unittest.TestCase):
         def each(i):
             if i % 90 == 10 and not g.event:
                 g.prepare(next(plan), self.clock.now, "common")
+                g.start_waiting()
             if g.event:
                 seen.add(g.kind)
                 if i % 90 == 50:
@@ -330,6 +412,28 @@ class PaneTest(unittest.TestCase):
         self.assertEqual(seen, {"snorlax", "balloon", "ditto", "visitor"})
         every = 1100*sum(p.width()*p.height() for p in o.panes)
         self.assertLess(sum(sent)/every, .25)
+
+    def test_near_miss_stays_in_the_event(self):
+        """A click just beside an event must not press something in the app behind it."""
+        o = self.open((0, 0, 1400, 900, 1.0, 0))
+        passes = []
+        self.swap(OverlayPane, "set_click_through", lambda pane, through: passes.append(through))
+        g = o.games
+
+        def through(offset):
+            self.cursor = g.pos+offset
+            o._step_frame()
+            return passes[-1]
+
+        g.prepare("snorlax", self.clock.now)
+        self.assertTrue(g.start_waiting())
+        for actor in o.actors.values():  # Out of the way, they catch clicks as well
+            actor.x, actor.y = (60 if g.pos.x() > 700 else 1340), 860
+        side = -1 if g.pos.x() > 700 else 1
+        self.assertFalse(through(QPoint(120*side, 0)))
+        self.assertTrue(through(QPoint(220*side, 0)))
+        g.cancel_event()
+        self.assertTrue(through(QPoint(120*side, 0)))
 
     def test_monitors_with_different_scales(self):
         o = self.open(*self.MIXED)
@@ -434,6 +538,29 @@ class PaneTest(unittest.TestCase):
         self.assertEqual(sorted(r.getRect() for r in merged(rects)), [(0, 0, 60, 10), (200, 0, 10, 10)])
 
     @unittest.skipUnless(sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") == "windows", "needs real windows")
+    def test_raised_above_a_real_window(self):
+        from pokeroam.win_desktop import windows_in_front
+        o = RoamingOverlay(self.store, MovingSprites())
+        self.addCleanup(o.close)
+        o.sync_actors()
+        cover = QWidget(None, Qt.WindowType.FramelessWindowHint)
+        cover.setGeometry(o.panes[0].geometry())
+        cover.show()
+        self.addCleanup(cover.close)
+
+        def hidden():
+            self.app.processEvents()
+            return bool(windows_in_front([int(o.panes[0].winId())])[int(o.panes[0].winId())][1])
+
+        self.assertTrue(hidden())
+        o._raise(True)
+        self.assertFalse(hidden())
+        cover.raise_()
+        self.assertFalse(hidden())
+        o._raise(False)
+        self.assertTrue(hidden())
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") == "windows", "needs real windows")
     def test_windows_in_front(self):
         from pokeroam.win_desktop import windows_in_front
         o = RoamingOverlay(self.store, MovingSprites())
@@ -521,6 +648,33 @@ class SpecialFormTest(unittest.TestCase):
             self.assertGreater(ring.red(), 180)
             self.assertGreater(ring.alpha(), 200)
 
+    def test_bundled_mega_forms(self):
+        """Every Mega form without 8-direction sprites is part of the app, drawn as coarsely as the other sprites."""
+        forms = [(s, f) for s in PokemonCatalog.shared().all_species for f in s.special_forms
+                 if f.kind == "mega" and f.front_sprite_id]
+        self.assertEqual(len(forms), 49)
+        styles = []
+        for species, form in forms:
+            for shiny in (False, True):
+                data, style = bundled_form(species.id, form.form_id, shiny)
+                styles.append(style)
+                clips = build_clips(QImage.fromData(data, "PNG"), "mega", style)
+                self.assertTrue(all(clip.frame(0, 0).width() == clip.frame_width for clip in clips.values()))
+                walk, views = clips["Walk"], []
+                self.assertEqual(walk.frame_count, 4)
+                feet = max(opaque_rect(walk.frame(2, i).toImage()).bottom() + 1 for i in range(4))
+                self.assertAlmostEqual(feet / walk.frame_height, .83, delta=.05, msg=form.name_ko)
+                for direction in (0, 2, 4, 6):
+                    views.append(bytes(walk.frame(direction, 0).toImage().constBits()))
+                self.assertEqual(len(set(views)), 4 if style == "walk" else 2, form.name_ko)
+        self.assertEqual(styles.count("walk"), 60)
+        got = []
+        species, form = next((s, f) for s, f in forms if s.id == 687)
+        self.sprites.load_async(species, False, got.append, special_form=form)
+        self.drain(lambda: got)
+        self.assertTrue(got[0].is_front_art)
+        self.assertIs(self.sprites.get_cached(species, False, form), got[0])
+
     def test_form_picture_and_fallback(self):
         species = PokemonCatalog.shared().species(6)
         form = next(f for f in species.special_forms if f.kind == "gmax")
@@ -598,6 +752,38 @@ class SpecialFormTest(unittest.TestCase):
             QTest.mouseClick(guide.back_btn, Qt.MouseButton.LeftButton)
             self.assertIs(window._pages.currentWidget(), window._tabs)
             window.close()
+
+    def test_growth_pace_is_hidden(self):
+        path = self.folder/"state.json"
+        path.write_text(json.dumps({"settings": {"paceMultiplier": 2.5, "walkSpeed": 1.5}}), encoding="utf-8")
+        store = GameStore(path)
+        self.assertEqual((store.settings.growth_pace, store.settings.walk_speed), (1.0, 1.5))  # 2.0.0 or older
+        with patch.object(GameStore, "publish_my_profile"):
+            overlay = RoamingOverlay(store, Sprites())
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            window.show()
+            row, tabs, bar = window._pace_row, window._tabs, window._tabs.tabBar()
+            tabs.setUsesScrollButtons(False)  # With wide fonts the arrows would cover the last tab
+            self.app.processEvents()
+
+            def click(tab, keys=Qt.KeyboardModifier.NoModifier):
+                spot = bar.mapTo(window, bar.tabRect(tabs.indexOf(tab)).center())
+                QTest.mouseClick(window.windowHandle(), Qt.MouseButton.LeftButton, keys, spot)
+                self.assertIs(tabs.currentWidget(), tab)
+                return row.isVisible()
+
+            alt = Qt.KeyboardModifier.AltModifier
+            self.assertFalse(click(window._settings_tab))
+            self.assertTrue(click(window._settings_tab, alt))
+            window._pace_combo.setCurrentIndex(3)
+            self.assertFalse(click(window._home_tab, alt))
+            self.assertFalse(click(window._settings_tab))
+            self.assertFalse(click(window._home_tab))
+            self.assertTrue(click(window._settings_tab, alt))
+            window.grab().save(os.environ["POKEROAM_SHOT"]) if "POKEROAM_SHOT" in os.environ else None
+            window.close()
+        store.save_now()
+        self.assertEqual(GameStore(path).settings.growth_pace, 2.5)
 
     def test_detail_page(self):
         store = GameStore(self.folder/"state.json")

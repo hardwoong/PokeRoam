@@ -47,14 +47,7 @@ final class MiniGameManager: ObservableObject {
             }
         }
 
-        // Coming back from sleep or another user session never starts with an event
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
-                     NSWorkspace.sessionDidBecomeActiveNotification] {
-            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.events?.holdOff() }
-            })
-        }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
@@ -79,12 +72,14 @@ final class MiniGameManager: ObservableObject {
             if fishing.isFinished { closePond() }
         }
         events?.step(now: now, dt: dt, mouse: mouse)
+        // Coins still fly to the menu bar for a moment after an event is over
+        let isShowing = events?.current != nil || (stage?.isRaisedForEvent == true && effects?.isIdle == false)
+        if stage?.isRaisedForEvent != isShowing { stage?.isRaisedForEvent = isShowing }
     }
 
     /// Boss key, monitor change or quitting: everything goes back to normal without paying or charging anything.
     func cancelAll() {
         events?.cancel()
-        events?.holdOff()
         endGame()
         closePond()
         effects?.clear()
@@ -139,7 +134,6 @@ final class MiniGameManager: ObservableObject {
         game.tearDown()
         let hadFocus = activeGame == .berry
         activeGame = nil
-        events?.holdOff()
         if hadFocus {
             stage?.endGameFocus()
             restorePreviousApp?()
@@ -183,6 +177,11 @@ final class MiniGameManager: ObservableObject {
 
     func wantsMouse(at point: CGPoint) -> Bool {
         sessions.contains { $0.wantsMouse(at: point) }
+    }
+
+    /// Around an event the overlay takes the mouse too, although nothing happens there.
+    func shieldsMouse(at point: CGPoint) -> Bool {
+        events?.current?.shields(point) == true
     }
 
     func mouseDown(at point: CGPoint) -> CanvasMouseResult {

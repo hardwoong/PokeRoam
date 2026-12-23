@@ -4,38 +4,31 @@
 
 # PokeRoam
 
-**Minimize your windows and see what your Pokémon are up to.**
+**Your Pokémon roam behind your windows. Using Claude Code or Cursor helps their Eggs hatch faster.**
 
-<img src="assets/demo-roam-en.gif" width="760" alt="Selecting Invite on a friend's card brings their Furret to the desktop.">
+**[Apple Silicon Mac · ZIP](https://github.com/hardwoong/PokeRoam/releases/download/v2.0.1/PokeRoam-v2.0.1-macOS-arm64.zip)** &nbsp; · &nbsp; **[Windows x64 (Beta) · EXE](https://github.com/hardwoong/PokeRoam/releases/download/v2.0.1/PokeRoam-v2.0.1-Windows-x64.exe)**
 
-<sub>Mac v2.0 demo with a test friend. The Friends card and desktop view are shown side by side.</sub>
+<sub>v2.0.1 · macOS 14+ / Windows 10–11 · Unsigned builds · [First launch](#quick-start)</sub>
 
-**[Download the latest release](https://github.com/hardwoong/PokeRoam/releases/latest)** · [First launch on Mac](#macos-native-swift--zero-external-dependencies) · [Windows setup](#windows-pyside6--win32)
-
-Apple Silicon · macOS 14+ &nbsp; / &nbsp; Windows 10 or 11 · x64 (.exe from v2.0)
-
-[Guide](docs/GUIDE.en.md) · [Screenshots](#tour) · [Mini-games](#desktop-events--mini-games-macos-and-windows) · [Privacy](#privacy--network-transparency)
+<img src="docs/images/en/home.png" width="300" alt="Home showing Egg progress, token boosts and an example party">
 
 </div>
 
-Your first Pokémon starts exploring your desktop as soon as you open PokeRoam. It stays behind your work windows. Click the Egg (🥚) in the Mac menu bar or the Poké Ball in the Windows system tray to check your party and your Egg.
+You start with one Pokémon. Eggs hatch and your party levels up over time, even if you never use an AI tool. Open the menu bar Egg or the system tray Poké Ball to check on them.
 
-- **Invite a visitor.** Enter a friend's six-character code in the Friends tab and select `Invite`. Their lead Pokémon can visit across Mac and Windows, even if you keep your own profile private.
-- **Grow at your own pace.** Eggs hatch and Pokémon level up while your computer is on. Token usage in Claude Code, Cursor, Codex CLI, Gemini CLI, OpenCode, and Antigravity gives them an extra boost.
-- **Take a short break.** Go fishing or race along the edge of your screen. As you collect 984 species from generations 1–9, watch your Pokémon play tag and nap together.
-
-PokeRoam is a free, unofficial fan project. No account required. The app counts tokens locally and never saves or sends your prompts or code. [Profile sharing](#privacy--network-transparency) · [License and disclaimer](#license--disclaimer)
-
----
+Free, unofficial fan project. No account required. Token usage is calculated locally. PokeRoam never stores or sends your prompts or code. [Privacy](#privacy--network-transparency) · [Guide](docs/GUIDE.en.md)
 
 ## Highlights
+
+<details>
+<summary>Explore growth, evolution, mini-games and friend visits</summary>
 
 - **8-Directional Desktop Roaming:** PMDCollab/SpriteCollab `Walk`, `Idle`, `Sleep` (`zZz`), and `Hop` animations across **984 species** (522 base lines, 975 shinies). Drag any Pokémon across the screen, pet them with your cursor (`♥`), or hide everything instantly with the global **Boss Key** (`⌘⌥⇧P` / `Ctrl+Alt+Shift+P`).
 - **Living Desktop — 25 Natures, Social Interactions, Diary & Box Expeditions (`v1.9.0`):**
   - Every Pokémon rolls one of the **25 canonical Pokémon Natures** mapped to 8 behavior archetypes (Timid scurries from the cursor, Lonely seeks friends & co-naps, Playful initiates tag chases, Relaxed takes long naps, Hasty darts quickly).
   - Calm, concurrency-controlled **Pokémon-to-Pokémon interactions** (Co-Napping, Playful Chase, Friendly Greet) and a persistent **📖 Adventure Diary** recording hatches, evolutions, naps, chases, and expeditions.
   - **🎒 Box Expeditions:** Send up to 3 rested Box Pokémon to 8 iconic destinations (Viridian Forest, Poni Plains, Mt. Moon, Shoal Cave, Power Plant, Mt. Chimney, Cerulean Cave, Distortion World) for Gimmighoul Coins, Evolution Items, Rare Candies, Egg EP, and Friendship. Each destination favors certain types (Fire at Mt. Chimney, Water and Ice at Shoal Cave, and so on): every matching Pokémon adds `+10%` coins and `+5%p` Evolution Item chance.
-  - **Growth pace** — Hatching and leveling earn a flat 450 EP per million tokens at 1x. Your party defaults to 6 Pokémon (adjustable from 1 to 30). Existing eggs keep their original target. Overflow carries over to subsequent eggs.
+  - **Growth pace** — Hatching and leveling earn a flat 450 EP per million tokens. Your party defaults to 6 Pokémon (adjustable from 1 to 30). Existing eggs keep their original target. Overflow carries over to subsequent eggs.
 - **Pokémon Detail Pages:** Click a Pokédex cell or the name of an owned Pokémon for its types, category, size, Pokédex entry, evolution conditions, and good expeditions. Owned Pokémon also show nature, bond, steps, and days together. Pokémon you have not met show only a silhouette, types, and rarity.
 - **Desktop Events and Mini-games:** A mystery visitor, a disguised Ditto, a sleeping Snorlax, or Team Rocket may show up on your desktop, and Berry Catch, a 1v1 Race, and Fishing earn extra coins. Missing one costs nothing.
 - **Animated Popover Sprites:** Official **Gen 5 (BW) animated battle pixel GIFs** for `#001–#649` (including shiny), with seamless **PMDCollab multi-frame fallback** for Gen 6–9 and Mega/Gigantamax forms.
@@ -51,23 +44,13 @@ PokeRoam is a free, unofficial fan project. No account required. The app counts 
   - Press `Start Sharing My Profile` to get a **6-character Friend Code**, with no sign-up or GitHub token. Friends with your code can see your party, and you can enter a friend's code without sharing your own profile. The small server behind it is open source in `server/`. Invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**. Legacy GitHub Gist URLs/IDs remain supported.
   - Optionally sync your full save across devices via a **private GitHub Gist** (`pokeroam_save.json`) while keeping each PC's local token baseline and display settings intact.
 
----
+</details>
 
 ## Tour
 
 <div align="center">
-<table>
-<tr>
-<td align="center" width="50%">
-<img src="docs/images/en/home.png" width="340" alt="PokeRoam Home tab: Egg progress, today's AI token boost, and roaming party"><br>
-<sub><b>Home</b>: Egg progress, AI coding tools token boost, 👑 Lead Pokémon</sub>
-</td>
-<td align="center" width="50%">
 <img src="docs/images/en/shop.png" width="340" alt="PokeRoam Evolution Shop tab — Gimmighoul Coins, owned-Pokémon recommendations, Mega Stone, Max Soup, Linking Cord"><br>
 <sub><b>Evolution Shop</b> — Owned-Pokémon recommendations · Mega Stone · Max Soup · Linking Cord</sub>
-</td>
-</tr>
-</table>
 </div>
 
 See the **[Feature Guide](docs/GUIDE.en.md)** for expeditions, Pokémon pages, mini-games, and how everything works.
@@ -86,7 +69,7 @@ Every evolution line uses a fixed official [PokéRogue](https://github.com/pagef
 | **Legendary** | 8–10 (Box-art Legendaries) | `1.2%` | `5.0%` | `900,000 EP` | **+500 coins** |
 
 - **Today's tokens and tokens counted for growth:** today's number on the Home tab counts from midnight, while `Counted for growth since tracking began` only counts tokens used after you first opened the app. Tokens used before that do not add growth. If you used 1M before installing and 200K after, today shows 1.2M and growth shows 200K.
-- **Egg Hatching (`120,000 EP` at `1.0x`):** ~4.17 days pure time (`1,200 EP/hr`), ~2.34 days at 50M tokens/day (`+450 EP/1M`), ~1.63 days at 100M tokens/day.
+- **Egg Hatching (`120,000 EP`):** ~4.17 days pure time (`1,200 EP/hr`), ~2.34 days at 50M tokens/day (`+450 EP/1M`), ~1.63 days at 100M tokens/day.
 
 ---
 
@@ -94,7 +77,7 @@ Every evolution line uses a fixed official [PokéRogue](https://github.com/pagef
 
 On Windows, choose a player or open game settings from the Home card. Ignoring or failing an event costs nothing. Turn them off or tune frequency, difficulty, sound and effects in `[Settings]`.
 
-- **Desktop events** (every 5 to 10 minutes while the desktop is visible): click a mystery visitor before it flees, spot the Ditto among your party, wake a sleeping Snorlax, stop Team Rocket's claw.
+- **Desktop events** (about once an hour): an exclamation mark appears next to the Egg in the menu bar, or on the tray icon on Windows. Click it whenever you like, and the event shows up above your windows. Click a mystery visitor before it flees, spot the Ditto among your party, wake a sleeping Snorlax, stop Team Rocket's claw.
 - **Mini-games** (Games tab): Berry Catch (drag your Pokémon) and a 1v1 race just below the macOS menu bar or above the Windows taskbar. Press `Space` to jump and `Esc` to quit. Well-timed jumps boost your speed.
 - **Rewards**: drag at least 80 points and catch fruit, or finish a race with at least two jumps. Berry Catch and Race share a daily rate of 100% for the first 60 base coins, 50% for the next 60 and 10% thereafter. Fractions accrue until midnight.
 - **Fishing**: open the pond, drop a Pokémon on it and click when `!` appears.
@@ -170,4 +153,4 @@ cd PokeRoam\windows
 
 **MIT License** — covers original source code only (see [LICENSE](LICENSE)).
 
-PokeRoam is an **unofficial, non-commercial fan project** not affiliated with Nintendo, Creatures Inc., GAME FREAK inc., or The Pokémon Company. All Pokémon trademarks and sprite assets belong to their respective owners and are fetched on demand from [PMDCollab/SpriteCollab](https://github.com/PMDCollab/SpriteCollab) (CC BY-NC 4.0) and [PokéAPI](https://pokeapi.co). The fishing pond is built from the HGSS-style [Public Tiles by EpicDay](https://www.deviantart.com/epicday/art/Public-Tiles-159959856), free to use with credit.
+PokeRoam is an **unofficial, non-commercial fan project** not affiliated with Nintendo, Creatures Inc., GAME FREAK inc., or The Pokémon Company. All Pokémon trademarks and sprite assets belong to their respective owners and are fetched on demand from [PMDCollab/SpriteCollab](https://github.com/PMDCollab/SpriteCollab) (CC BY-NC 4.0) and [PokéAPI](https://pokeapi.co). The fishing pond is built from the HGSS-style [Public Tiles by EpicDay](https://www.deviantart.com/epicday/art/Public-Tiles-159959856), free to use with credit. 49 Mega forms are bundled with the app: 19 walking sprites from [pokeemerald-expansion](https://github.com/rh-hideout/pokeemerald-expansion) (princess-phoenix, larryturbo, kidkatt), 11 from the [Gmax, Mega and Primal OW Sprites Pack + ZA Mega](https://eeveeexpo.com/resources/1475/) on Eevee Expo, and 19 small sprites from [PokéRogue assets](https://github.com/pagefaultgames/pokerogue-assets) (CC BY-NC-SA 4.0).

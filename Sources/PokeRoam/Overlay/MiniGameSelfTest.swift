@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import QuartzCore
+import SQLite3
 import SwiftUI
 
 /// Headless check of events and mini-games: `PokeRoam --minigame-test [snapshot folder]`.
@@ -157,9 +158,10 @@ enum MiniGameSelfTest {
             await testSnorlax()
             await testBalloon()
             await testFishing()
-            await testAutomaticEvents()
+            await testWaitingEvents()
             testPersistence()
             testLevelPacing()
+            testTokenCounts()
             testExpeditionTypes()
             testDetailPages()
         }
@@ -226,6 +228,15 @@ enum MiniGameSelfTest {
             guard await waitFor("\(name) sprites", { stage.actor(pet.id)?.spriteSet != nil }),
                   let actor = stage.actor(pet.id), let set = actor.spriteSet else { continue }
             check(set.isFrontArt == form.usesFrontArt, "\(name) uses its own look")
+            if form.usesFrontArt, form.kind == .mega {
+                for shiny in [false, true] {
+                    let clips = FrontArt.bundledClips(speciesId: species.id, form: form, shiny: shiny)
+                    check(clips?.count == 4 && clips?[.walk]?.frames.allSatisfy { $0.count == 4 } == true,
+                          "\(name) is part of the app, shiny \(shiny)")
+                    // As coarse as the other sprites: one art pixel is one sprite pixel
+                    check(clips?[.idle].map { $0.frame(direction: 0, index: 0)?.width == $0.frameWidth } == true, "\(name) pixel size")
+                }
+            }
             check(SpriteAction.allCases.allSatisfy { set.clip(for: $0)?.frame(direction: 2, index: 1) != nil }, "\(name) can move")
             actor.position = CGPoint(x: stage.stageBounds.midX, y: stage.stageBounds.midY)
             actor.behavior = .scripted
@@ -242,6 +253,57 @@ enum MiniGameSelfTest {
         _ = await waitFor("party sprites") { stage.availablePartyActors.count == store.roamingPokemon.count }
     }
 
+    /// Only what was used today counts: not the older part of a long conversation, nor an answer copied by a resumed session.
+    private static func testTokenCounts() {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("token-test-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: home) }
+        let claude = home.appendingPathComponent(".claude/projects/demo"), agy = home.appendingPathComponent(".gemini/antigravity/conversations")
+        for folder in [claude, agy] { try? fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let today = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)
+
+        func answer(_ request: String, _ tokens: Int, at time: Int64) -> String {
+            let stamp = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(time)))
+            return #"{"timestamp":"\#(stamp)","requestId":"\#(request)","message":{"usage":{"input_tokens":\#(tokens)}}}"# + "\n"
+        }
+        func write(_ name: String, _ lines: [String]) {
+            try? lines.joined().write(to: claude.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        func varint(_ value: Int64) -> [UInt8] {
+            value < 128 ? [UInt8(value)] : [UInt8(value & 127) | 128] + varint(value >> 7)
+        }
+        func message(_ field: Int64, _ body: [UInt8]) -> [UInt8] { varint(field << 3 | 2) + varint(Int64(body.count)) + body }
+        func number(_ field: Int64, _ value: Int64) -> [UInt8] { varint(field << 3) + varint(value) }
+        func hex(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
+        func conversation(_ name: String, steps: [Int64], answers: [(steps: [Int64], tokens: Int64)]) {
+            var db: OpaquePointer?
+            sqlite3_open(agy.appendingPathComponent(name).path, &db)
+            defer { sqlite3_close(db) }
+            var sql = "CREATE TABLE steps(idx integer primary key, metadata blob); CREATE TABLE gen_metadata(idx integer primary key, data blob);"
+            for (i, time) in steps.enumerated() { sql += "INSERT INTO steps VALUES(\(i), x'\(hex(message(1, number(1, time) + number(2, 5))))');" }
+            for (i, answer) in answers.enumerated() {
+                let usage = message(1, message(4, number(2, answer.tokens) + number(3, 10) + number(5, 1_000)))
+                let list = answer.steps.isEmpty ? [] : message(2, answer.steps.flatMap(varint))
+                sql += "INSERT INTO gen_metadata VALUES(\(i), x'\(hex(usage + list))');"
+            }
+            check(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK, "\(name) written")
+        }
+
+        let first = answer("a", 100, at: today + 60), second = answer("b", 20, at: today + 120)
+        write("one.jsonl", [answer("old", 9_000, at: today - 60), first, answer("a", 150, at: today + 61), second])
+        write("resumed.jsonl", [first, second, answer("c", 3, at: today + 180)])
+        let old = [Int64](repeating: today - 86_400, count: 200)
+        conversation("long.db", steps: old + [today - 1, today, today + 50, today + 90],
+                     answers: [([1, 2], 50_000_000), ([198, 199], 70_000_000), ([200], 400), ([201, 202], 500), ([203], 600)])
+        conversation("untouched.db", steps: old, answers: [([5], 30_000_000)])
+        let tracker = TokenTracker(home: home)
+        let result = tracker.scanSyncForSelfTest()
+        check(result.claudeToday == 173, "a request copied by a resumed session counts once (got \(result.claudeToday))")
+        check(result.antigravityToday == 3_120, "only today's part of a long conversation counts (got \(result.antigravityToday))")
+        write("resumed.jsonl", [first, second, answer("c", 3, at: today + 180), answer("d", 1_000, at: today + 200)])
+        check(tracker.scanSyncForSelfTest().claudeToday == 1_173, "new answers are added, unchanged files stay")
+    }
+
     /// Hatching and leveling stay linear across large token snapshots.
     private static func testLevelPacing() {
         let saved = store.state
@@ -254,7 +316,7 @@ enum MiniGameSelfTest {
         store.state.pendingEggs = []
         store.state.egg = .fresh()
         store.state.settings.manualHatchAndEvo = true
-        store.state.settings.paceMultiplier = 1
+        store.state.settings.growthPace = 1
         for i in store.state.owned.indices { store.state.owned[i].growthEP = 0 }
         let sharers = store.state.owned.filter(\.isRoaming).count
         guard let id = store.state.owned.first(where: \.isRoaming)?.id else { return check(false, "level pacing needs a roaming pet") }
@@ -269,7 +331,14 @@ enum MiniGameSelfTest {
         let expected = 400.0 * ProgressionConfig.epPerMillionTokens / Double(sharers).squareRoot()
         check(abs(grown - expected) < 1, "400M tokens give \(Int(expected)) EP per pet (got \(Int(grown)))")
         check(store.state.totalCoinsEarned - coins >= 139, "coins keep the full token rate")
-        store.state.settings.paceMultiplier = 2.5
+        let before = store.state
+        store.applyTokenSnapshot(scan(10_000_000))
+        check(store.state.egg.currentEP == before.egg.currentEP && store.state.totalTokensTracked == before.totalTokensTracked,
+              "a corrected, lower count takes nothing away")
+        store.applyTokenSnapshot(scan(12_000_000))
+        check(store.state.egg.currentEP == before.egg.currentEP + 900, "the egg goes on from the corrected count")
+        store.state = before
+        store.state.settings.growthPace = 2.5
         store.applyTokenSnapshot(scan(400_000_000, day: "next-day"))
         check(store.state.pendingEggs.count == 5 && store.state.egg.currentEP == 30_000, "2.5x multi-egg carry")
     }
@@ -328,6 +397,17 @@ enum MiniGameSelfTest {
         check(ui.detailStack.isEmpty && ui.selectedTab == .settings, "changing tabs closes the pages")
         ui.toggleSettings()
         check(ui.selectedTab == .dex, "the gear still returns to the Pokédex")
+        check(!ui.showsPace, "the growth pace stays hidden")
+        ui.toggleSettings()
+        ui.toggleSettings(showingPace: true)
+        check(ui.selectedTab == .settings && ui.showsPace, "the Option key lists the growth pace")
+        ui.toggleSettings()
+        check(ui.selectedTab == .dex && !ui.showsPace, "leaving the settings hides the growth pace again")
+
+        func settings(_ json: String) -> AppSettings? { try? JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)) }
+        check(settings(#"{"paceMultiplier":2.5,"walkSpeed":1.5}"#).map { $0.growthPace == 1 && $0.walkSpeed == 1.5 } == true,
+              "a pace from 2.0.0 or older goes back to 1x")
+        check(settings(#"{"growthPace":2.5}"#)?.growthPace == 2.5, "the new pace is kept")
 
         check(GuideBook.sections.count == 11 && GuideBook.sections.allSatisfy { !$0.macItems.isEmpty }, "the guide loads")
         let pictures = GuideBook.sections.flatMap(\.macItems).compactMap(\.image)
@@ -366,6 +446,8 @@ enum MiniGameSelfTest {
         check(ui.selectedTab == .games, "gear button returns to the previous tab")
         ui.toggleSettings()
         check(ui.selectedTab == .settings, "gear button opens the settings")
+        ui.toggleSettings(showingPace: true)
+        await draw("ui_tab_settings_pace", MenuBarPopoverView(store: store, uiState: ui))
         ui.selectedTab = .box
         ui.selectedExpeditionDestId = "shoal_cave"
         store.state.activeExpedition = nil
@@ -791,38 +873,28 @@ enum MiniGameSelfTest {
     }
 
     private static func testScheduler() {
-        // Ten simulated hours in one-second polls
+        // A hundred simulated hours in one-second polls
         var t = 0.0
         var scheduler = EventScheduler(now: t, frequency: .normal)
         var fired: [Double] = []
-        while t < 36_000 {
+        while t < 360_000 {
             t += 1
-            if scheduler.poll(now: t, frequency: .normal, readiness: { .ready }) { fired.append(t) }
+            if scheduler.isDue(now: t, frequency: .normal) {
+                fired.append(t)
+                scheduler.scheduleNext(now: t)
+            }
         }
         let gaps = zip(fired.dropFirst(), fired).map(-)
-        check(gaps.allSatisfy { $0 >= 299 && $0 <= 602 }, "event gaps within 5 to 10 minutes")
-        check((60...120).contains(fired.count), "events in 10 hours: \(fired.count)")
+        check(gaps.allSatisfy { $0 >= 3_000 && $0 <= 4_202 }, "event gaps within 50 to 70 minutes")
+        check((85...120).contains(fired.count), "events in 100 hours: \(fired.count)")
 
-        // Eight hours away: nothing fires, and nothing fires in a burst afterwards
+        // Eight hours away: exactly one event is ready, and a new frequency does not take it away
         var away = EventScheduler(now: 0, frequency: .normal)
-        t = 0
-        while t < 28_800 {
-            t += 1
-            if away.poll(now: t, frequency: .normal, readiness: { .away }) { check(false, "event fired while away") }
-        }
-        let back = t
-        var after: [Double] = []
-        while t < back + 1_200 {
-            t += 1
-            if away.poll(now: t, frequency: .normal, readiness: { .ready }) { after.append(t - back) }
-        }
-        check((after.first ?? 0) >= 60, "grace period after returning: \(after.first ?? 0)")
-        check(after.count <= 4, "no backlog after returning: \(after.count)")
-
-        var held = EventScheduler(now: 0, frequency: .high)
-        held.holdOff(now: 10_000)
-        check(held.nextFireAt >= 10_060, "hold-off after wake")
-        check(!held.poll(now: 10_030, frequency: .high, readiness: { .ready }), "nothing right after wake")
+        check(away.isDue(now: 28_800, frequency: .normal) && away.isDue(now: 28_801, frequency: .low), "one event waits")
+        away.scheduleNext(now: 28_801)
+        check(!away.isDue(now: 28_801 + 5_990, frequency: .low), "no backlog after returning")
+        var faster = EventScheduler(now: 0, frequency: .low)
+        check(!faster.isDue(now: 1, frequency: .high) && faster.dueAt <= 2_101, "a higher frequency works at once")
     }
 
     private static func testSaveCompatibility() {
@@ -948,13 +1020,9 @@ enum MiniGameSelfTest {
         }
 
         // Ignored
-        var marks: [Bool] = []
-        games.events?.onVisibleChange = { marks.append($0) }
         if await start(.ditto, tell: .movement) != nil {
             let coins = store.state.coins
-            check(marks == [true], "the menu bar mark appears with the event")
             pump(12)
-            check(marks == [true, false], "the menu bar mark goes away with the event")
             check(games.events?.isActive == false && store.state.coins == coins, "ignored ditto leaves without penalty")
         }
     }
@@ -1017,31 +1085,88 @@ enum MiniGameSelfTest {
         }
     }
 
-    /// Two simulated hours in which events may only start by themselves.
-    private static func testAutomaticEvents() async {
+    /// Nothing appears by itself: the menu bar mark goes up about once an hour and a click there starts the event.
+    private static func testWaitingEvents() async {
+        guard let events = games.events else { return }
         games.cancelAll()
-        var starts: [TimeInterval] = []
+        var marks: [Bool] = []
+        events.onWaitingChange = { marks.append($0) }
         var kinds: Set<String> = []
-        var last: OverlaySession?
-        let begin = now
-        while now < begin + 7_200 {
-            pump(1.0 / 30.0)
-            if games.events?.isActive == true, games.events?.current == nil {
-                _ = await waitFor("automatic event to load") { games.events?.current != nil || games.events?.isActive == false }
-            }
-            if let current = games.events?.current, current !== last {
-                starts.append(now)
-                kinds.insert(String(describing: type(of: current)))
-                last = current
+        var waits: [Double] = []
+        /// Lets an hour pass. The clock stands still while the next visitor is loading.
+        func passTime() async {
+            for _ in 0..<4_000 where !events.isWaiting {
+                if events.isPlanning {
+                    try? await Task.sleep(nanoseconds: 5_000_000)
+                    pump(0.01)
+                } else {
+                    pump(4_300) { events.isWaiting || events.isPlanning }
+                }
             }
         }
-        let gaps = zip(starts.dropFirst(), starts).map { ($0 - $1) / 60 }
-        print("[INFO] automatic events in 2 hours: \(starts.count), kinds \(kinds.sorted()), gaps "
-            + gaps.map { String(format: "%.1f", $0) }.joined(separator: " "))
-        check((10...25).contains(starts.count), "automatic events in 2 hours: \(starts.count)")
-        check(gaps.allSatisfy { $0 > 4.9 }, "at least 5 minutes between automatic events")
-        pump(20)
-        check(stage.scriptedPetIds.isEmpty, "Pokémon free after automatic events")
+        for round in 0..<5 {
+            let begin = now
+            check(!events.startWaiting(), "nothing to start before the mark")
+            await passTime()
+            check(events.isWaiting && !events.isActive, "round \(round): an event waits")
+            waits.append((now - begin) / 60)
+            if round == 0 {
+                pump(1_800)
+                check(events.isWaiting && !events.isActive && marks == [true], "it waits as long as the user likes")
+                // Hidden or in a game the click opens the app as usual, and the event is still there afterwards
+                store.toggleBossKey()
+                check(!events.startWaiting(), "no event while hidden")
+                store.toggleBossKey()
+                pump(0.1)
+                if let pet = stage.availablePartyActors.first {
+                    games.startGame(.berry, petId: pet.petId)
+                    _ = await waitFor("game over a waiting event") { games.game != nil }
+                    check(!events.startWaiting(), "no event during a game")
+                    games.endGame()
+                }
+                check(events.isWaiting && marks == [true], "the event is still waiting")
+            }
+            check(!stage.isRaisedForEvent, "the overlay stays on the desktop until the click")
+            check(events.startWaiting(), "round \(round): the click starts it")
+            check(!events.isWaiting && marks.last == false, "the mark goes away with the click")
+            guard await waitFor("event after the click", { events.current != nil }), let event = events.current else { return }
+            kinds.insert(String(describing: type(of: event)))
+            pump(0.1)
+            check(stage.isRaisedForEvent && stage.windowLevel == .floating, "the event is above app windows")
+            if let target = event.target {
+                check(games.shieldsMouse(at: CGPoint(x: target.x + 100, y: target.y)), "a near miss stays in the overlay")
+                check(!games.shieldsMouse(at: CGPoint(x: target.x + 200, y: target.y)), "the rest of the screen is free")
+            } else {
+                check(false, "a fresh event can be clicked")
+            }
+            pump(20)
+            check(!events.isActive && !stage.isRaisedForEvent && stage.windowLevel != .floating, "back on the desktop")
+            check(!games.shieldsMouse(at: CGPoint(x: stage.stageBounds.midX, y: stage.stageBounds.midY)), "no shield left")
+        }
+        print("[INFO] waiting events: kinds \(kinds.sorted()), minutes "
+            + waits.map { String(format: "%.0f", $0) }.joined(separator: " "))
+        check(waits.allSatisfy { $0 > 49 && $0 < 72 }, "about an hour between events")
+        check(stage.scriptedPetIds.isEmpty, "Pokémon free after the events")
+
+        // The planned kind is switched off while it waits: another one takes its place, or none
+        store.updateSettings { s in DesktopEventKind.allCases.forEach { s.miniGames.setEnabled($0, $0 == .balloon) } }
+        await passTime()
+        check(events.isWaiting, "balloon waits")
+        store.updateSettings { $0.miniGames.setEnabled(.snorlax, true); $0.miniGames.setEnabled(.balloon, false) }
+        pump(0.1)
+        await passTime()
+        check(events.startWaiting(), "the replacement starts")
+        _ = await waitFor("replacement") { events.current != nil }
+        check(events.current is SnorlaxEvent, "snorlax takes the balloon's place")
+        games.cancelAll()
+        await passTime()
+        check(events.isWaiting, "one more waits")
+        store.updateSettings { $0.miniGames.eventsEnabled = false }
+        pump(0.1)
+        check(!events.isWaiting && marks.last == false, "no mark when switched off")
+        store.updateSettings { $0.miniGames = MiniGameSettings() }
+        events.onWaitingChange = nil
+        pump(5)
     }
 
     // MARK: Fishing
@@ -1347,7 +1472,6 @@ enum MiniGameSelfTest {
             pump(60)
             return (CFAbsoluteTimeGetCurrent() - start) / 1_800 * 1_000
         }
-        games.events?.holdOff()
         let idle = frameCost()
         games.openPond()
         if let id = stage.availablePartyActors.first?.petId { games.fishing?.seatFisher(id, now: now) }
