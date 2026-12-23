@@ -480,6 +480,8 @@ final class GameStore: ObservableObject {
     private var saveWorkItem: DispatchWorkItem?
     private var lastAutoPublishAttempt: Date = .distantPast
     private var lastPublishedSignature: String = ""
+    private var profileSyncQueued = false
+    private var abandonedLeft: [AbandonedProfile] = []  // Still to try in this round
     private var lastSocialDiaryTime: Date = .distantPast
 
     private init() {
@@ -1640,13 +1642,11 @@ final class GameStore: ObservableObject {
 
     func updateFriendShareConfig(
         nickname: String,
-        autoPublish: Bool,
         shareTokens: Bool? = nil,
         token: String?
     ) {
         let cleanNick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         state.friendShare.nickname = cleanNick.isEmpty ? "트레이너" : cleanNick
-        state.friendShare.autoPublish = autoPublish
         if let shareTokens {
             state.friendShare.shareTokens = shareTokens
         }
@@ -1661,10 +1661,129 @@ final class GameStore: ObservableObject {
     static let isIsolatedDevRun = ProcessInfo.processInfo.environment["POKEROAM_DEV"] != nil
     #endif
 
-    func publishMyProfile(force: Bool = true) {
+    private var mayUseFriendServer: Bool {
         #if DEBUG
-        if Self.isIsolatedDevRun { return }
+        return !Self.isIsolatedDevRun || FriendSyncService.testServerURL != nil
+        #else
+        return true
         #endif
+    }
+
+    /// Runs at launch and every 10 minutes.
+    func syncWithNetwork() {
+        refreshAllFriends()
+        publishMyProfile(force: false)
+        emptyAbandonedProfiles()
+        checkForAppUpdate()
+    }
+
+    /// The only way sharing turns on. Until then my profile never leaves this Mac.
+    func startSharing() {
+        state.friendShare.sharingEnabled = true
+        state.friendShare.lastPublishedAt = nil  // The code is shown again once this upload has arrived
+        saveNow()
+        publishMyProfile()
+    }
+
+    func stopSharing() {
+        state.friendShare.sharingEnabled = false
+        // An upload that looked failed may still have arrived, so there is always something to clear
+        if state.friendShare.lastPublishedAt == nil {
+            state.friendShare.lastPublishedAt = Date().timeIntervalSince1970
+        }
+        saveNow()
+        clearSharedProfile()
+    }
+
+    /// Overwrites the server copy with an empty profile. Also for profiles that versions before 2.0 uploaded.
+    func clearSharedProfile() {
+        guard mayUseFriendServer, !state.friendShare.sharingEnabled else { return }
+        guard !isPublishingProfile else {
+            profileSyncQueued = true
+            return
+        }
+        isPublishingProfile = true
+        lastPublishedSignature = ""
+        friendStatusMessage = L("서버의 프로필을 비우는 중…", "Clearing your profile on the server…")
+        let code = state.friendShare.friendCode
+        let secret = state.friendShare.deviceSecret
+        Task {
+            do {
+                try await self.uploadEmptyProfile(code: code, secret: secret)
+                if self.isMyProfile(code: code, secret: secret) { self.state.friendShare.lastPublishedAt = nil }
+                self.friendStatusMessage = L("공유를 멈췄고 서버의 프로필도 비웠어요.", "Sharing is off, and your profile on the server is now empty.")
+                self.saveNow()
+            } catch {
+                self.friendStatusMessage = L(
+                    "공유는 멈췄지만 서버의 프로필을 비우지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.",
+                    "Sharing is off, but your profile on the server could not be cleared. Check your connection and try again."
+                )
+            }
+            self.profileSyncFinished()
+        }
+    }
+
+    /// Empties the profiles left under earlier codes after a cloud save brought another one.
+    /// Tried again at launch and every 10 minutes until the server has taken it.
+    func emptyAbandonedProfiles() {
+        abandonedLeft = state.friendShare.abandonedProfiles
+        emptyNextAbandoned()
+    }
+
+    /// Sends one request and comes back here through `profileSyncFinished` for the next. The list is checked
+    /// again before each one, because a cloud save may have brought a code back into use meanwhile.
+    private func emptyNextAbandoned() {
+        guard mayUseFriendServer, !isPublishingProfile else { return }
+        abandonedLeft.removeAll { !state.friendShare.abandonedProfiles.contains($0) }
+        guard !abandonedLeft.isEmpty else { return }
+        let old = abandonedLeft.removeFirst()
+        isPublishingProfile = true
+        Task {
+            if (try? await self.uploadEmptyProfile(code: old.code, secret: old.secret)) != nil {
+                self.state.friendShare.abandonedProfiles.removeAll { $0 == old }
+                self.saveNow()
+            }
+            self.friendStatusMessage = self.state.friendShare.abandonedProfiles.isEmpty
+                ? L("전에 쓰던 코드의 프로필을 서버에서 비웠어요.", "The profile under your earlier code is now empty.")
+                : L("전에 쓰던 코드의 프로필을 아직 비우지 못했어요.", "The profile under your earlier code could not be cleared yet.")
+            self.profileSyncFinished()
+        }
+    }
+
+    private func abandonProfile(code: String, secret: String) {
+        let old = AbandonedProfile(code: code, secret: secret)
+        guard code != state.friendShare.friendCode, !state.friendShare.abandonedProfiles.contains(old) else { return }
+        state.friendShare.abandonedProfiles.append(old)
+    }
+
+    /// A cloud save restored while a request is running may have brought another code.
+    private func isMyProfile(code: String, secret: String) -> Bool {
+        state.friendShare.friendCode == code && state.friendShare.deviceSecret == secret
+    }
+
+    private func uploadEmptyProfile(code: String, secret: String) async throws {
+        let empty = FriendProfile(
+            version: 1, nickname: "트레이너", platform: "macos", updatedAt: Date().timeIntervalSince1970,
+            discoveredCount: 0, shinyCount: 0, totalOwned: 0, roaming: []
+        )
+        _ = try await FriendSyncService.shared.publishToWorker(
+            empty, code: code, secret: secret, mayTakeNewCode: false
+        )
+    }
+
+    /// One request at a time. A choice made meanwhile is carried out right after it, so a late upload
+    /// can never bring back a profile the user has just taken down.
+    private func profileSyncFinished() {
+        isPublishingProfile = false
+        if profileSyncQueued {
+            profileSyncQueued = false
+            if state.friendShare.sharingEnabled { publishMyProfile() } else { clearSharedProfile() }
+        }
+        emptyNextAbandoned()
+    }
+
+    func publishMyProfile(force: Bool = true) {
+        guard mayUseFriendServer, state.friendShare.sharingEnabled else { return }
         let profile = buildMyFriendProfile()
         // Lightweight change signature (ignores updatedAt) so auto-sync skips unchanged writes
         var sigProfile = profile
@@ -1672,15 +1791,15 @@ final class GameStore: ObservableObject {
         let sig = (try? String(data: JSONEncoder().encode(sigProfile), encoding: .utf8)) ?? ""
 
         if !force {
-            guard state.friendShare.autoPublish,
-                  Date().timeIntervalSince(lastAutoPublishAttempt) >= 180.0 else {
-                return
-            }
+            guard Date().timeIntervalSince(lastAutoPublishAttempt) >= 180.0 else { return }
             if !lastPublishedSignature.isEmpty && sig == lastPublishedSignature {
                 return
             }
         }
-        guard !isPublishingProfile else { return }
+        guard !isPublishingProfile else {
+            if force { profileSyncQueued = true }
+            return
+        }
         lastAutoPublishAttempt = Date()
         isPublishingProfile = true
         if force { friendStatusMessage = L("파티를 동기화하는 중…", "Syncing party…") }
@@ -1697,12 +1816,20 @@ final class GameStore: ObservableObject {
                     code: code,
                     secret: secret
                 )
+                guard self.isMyProfile(code: code, secret: secret) else {
+                    // This upload has just put my profile under a code I no longer use
+                    self.abandonProfile(code: finalCode, secret: secret)
+                    self.saveNow()
+                    self.emptyAbandonedProfiles()
+                    self.profileSyncFinished()
+                    return
+                }
                 self.state.friendShare.friendCode = finalCode
                 self.state.friendShare.lastPublishedAt = Date().timeIntervalSince1970
                 self.lastPublishedSignature = sig
 
                 // Keep legacy Gist updated in background if user already configured a GitHub PAT + Gist
-                if !token.isEmpty, existingGistId != nil {
+                if !token.isEmpty, existingGistId != nil, self.state.friendShare.sharingEnabled {
                     if let (gid, url) = try? await FriendSyncService.shared.publishProfile(
                         profile,
                         existingGistId: existingGistId,
@@ -1713,17 +1840,19 @@ final class GameStore: ObservableObject {
                     }
                 }
 
-                self.isPublishingProfile = false
-                if force {
-                    self.friendStatusMessage = L("동기화 완료! 친구 코드(\(finalCode))를 공유해 보세요.", "Synced! Share your Friend Code (\(finalCode)).")
+                if force, self.state.friendShare.sharingEnabled {
+                    self.friendStatusMessage = L("공유 중이에요. 친구에게 친구 코드(\(finalCode))를 알려 주세요.", "You're sharing. Give your friends your Friend Code (\(finalCode)).")
                 }
                 self.saveNow()
             } catch {
-                self.isPublishingProfile = false
-                if force {
-                    self.friendStatusMessage = error.localizedDescription
+                if force, self.state.friendShare.sharingEnabled {
+                    self.friendStatusMessage = L(
+                        "프로필을 올리지 못했어요. 잠시 뒤 자동으로 다시 시도해요. (\(error.localizedDescription))",
+                        "Your profile could not be uploaded. It will be tried again automatically. (\(error.localizedDescription))"
+                    )
                 }
             }
+            self.profileSyncFinished()
         }
     }
 
@@ -1902,6 +2031,12 @@ final class GameStore: ObservableObject {
 
     // MARK: - Cross-Device Cloud Save Sync (Dedicated Private Secret Gist)
 
+    func cloudSaveData() -> Data? {
+        var save = state
+        save.friendShare.abandonedProfiles = []  // Only this computer cleans up after itself
+        return try? JSONEncoder().encode(save)
+    }
+
     func pushCloudSave() {
         let token = FriendSyncService.shared.loadToken()
         guard !token.isEmpty else {
@@ -1913,7 +2048,7 @@ final class GameStore: ObservableObject {
         isCloudSyncing = true
         cloudSyncMessage = L("클라우드에 백업하는 중…", "Backing up to cloud…")
 
-        guard let encoded = try? JSONEncoder().encode(state) else {
+        guard let encoded = cloudSaveData() else {
             isCloudSyncing = false
             cloudSyncMessage = L("세이브 인코딩 실패", "Failed to encode save data")
             return
@@ -1957,19 +2092,12 @@ final class GameStore: ObservableObject {
                     existingGistId: existingId,
                     token: token
                 )
-                guard var remote = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+                guard let remote = try? JSONDecoder().decode(PersistedState.self, from: data) else {
                     self.isCloudSyncing = false
                     self.cloudSyncMessage = L("백업 파일 형식이 올바르지 않습니다.", "Invalid backup file format.")
                     return
                 }
-                // Keep THIS machine's local token baseline & display settings so tokens from both PCs add up cleanly!
-                remote.tokenBaseline = self.state.tokenBaseline
-                remote.settings = self.state.settings
-                remote.lastTickDate = Date()
-                remote.friendShare.cloudSaveGistId = gid
-                remote.friendShare.lastCloudSyncAt = Date().timeIntervalSince1970
-
-                self.state = remote
+                self.restoreCloudSave(remote, gistId: gid)
                 self.isCloudSyncing = false
                 self.cloudSyncMessage = L("불러오기 완료! (\(remote.owned.count)마리 · \(remote.coins)코인)", "Pulled save! (\(remote.owned.count) Pokémon · \(remote.coins) coins)")
                 self.pushEvent(L("☁️ 클라우드 세이브 동기화 완료 (\(remote.owned.count)마리)", "☁️ Cloud save synced (\(remote.owned.count) Pokémon)"))
@@ -1980,6 +2108,43 @@ final class GameStore: ObservableObject {
                 self.cloudSyncMessage = error.localizedDescription
             }
         }
+    }
+
+    func restoreCloudSave(_ save: PersistedState, gistId: String) {
+        let mine = state.friendShare
+        var remote = save
+        // Keep THIS machine's local token baseline & display settings so tokens from both PCs add up cleanly!
+        remote.tokenBaseline = state.tokenBaseline
+        remote.settings = state.settings
+        remote.lastTickDate = Date()
+        remote.friendShare.cloudSaveGistId = gistId
+        remote.friendShare.lastCloudSyncAt = Date().timeIntervalSince1970
+        // What to share is chosen on each computer. A save from another one never changes it.
+        remote.friendShare.sharingEnabled = mine.sharingEnabled
+        remote.friendShare.shareTokens = mine.shareTokens
+
+        // Earlier codes stay listed until their profiles are emptied, unless the save brings one of them back.
+        // The list belongs to this computer: one in a backup may already be done, or in use elsewhere.
+        let code = remote.friendShare.friendCode
+        let earlier = mine.abandonedProfiles
+        remote.friendShare.abandonedProfiles = []
+        if mine.friendCode == code {
+            remote.friendShare.lastPublishedAt = mine.lastPublishedAt ?? save.friendShare.lastPublishedAt
+        } else if remote.friendShare.lastPublishedAt == nil, earlier.contains(where: { $0.code == code }) {
+            remote.friendShare.lastPublishedAt = Date().timeIntervalSince1970
+        }
+        state = remote
+        earlier.forEach { abandonProfile(code: $0.code, secret: $0.secret) }
+        if mine.friendCode != code {
+            profileSyncQueued = false  // A waiting request was about the earlier code
+            if mine.sharingEnabled || mine.lastPublishedAt != nil {
+                abandonProfile(code: mine.friendCode, secret: mine.deviceSecret)
+            }
+        }
+        lastPublishedSignature = ""
+        saveNow()
+        publishMyProfile()
+        emptyAbandonedProfiles()
     }
 
     func checkForAppUpdate() {

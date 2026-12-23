@@ -97,6 +97,21 @@ struct PokemonSpriteSet {
     let clips: [SpriteAction: ParsedAnimClip]
     /// Made from a single battle picture, already at its final size.
     var isFrontArt = false
+    /// 0, 1 or 2 for a small, medium or large ground shadow, as set in AnimData.xml.
+    var shadowSize = 1
+
+    /// The ground shadow of a frame drawn at this size: its size and how far below the middle of the frame it lies.
+    /// Walking sprites stand on the same spot of every frame, no matter how much empty space the frame has.
+    func groundShadow(of clip: ParsedAnimClip, width: CGFloat, height: CGFloat) -> (size: CGSize, drop: CGFloat) {
+        if isFrontArt {
+            let w = max(width * 0.44, 18)
+            return (CGSize(width: w, height: max(w * 0.34, 6)), height * 0.33)
+        }
+        let pixel = height / CGFloat(max(clip.frameHeight, 1))
+        let sizes = [CGSize(width: 11, height: 5.5), CGSize(width: 20, height: 8.5), CGSize(width: 31, height: 11)]
+        let size = sizes[min(max(shadowSize, 0), 2)]
+        return (CGSize(width: size.width * pixel, height: size.height * pixel), 5 * pixel)
+    }
 
     func clip(for action: SpriteAction) -> ParsedAnimClip? {
         if let exact = clips[action] { return exact }
@@ -132,6 +147,7 @@ private final class AnimDataXMLParser: NSObject, XMLParserDelegate {
     private var current: RawAnimMeta?
     private var currentElement: String = ""
     private var buffer: String = ""
+    private(set) var shadowSize = 1
 
     func parse(data: Data) -> [String: RawAnimMeta] {
         anims = [:]
@@ -181,6 +197,8 @@ private final class AnimDataXMLParser: NSObject, XMLParserDelegate {
             if let v = Int(trimmed) { current?.frameHeight = v }
         case "Duration":
             if let v = Int(trimmed) { current?.durations.append(v) }
+        case "ShadowSize":
+            if let v = Int(trimmed) { shadowSize = v }
         case "CopyOf":
             if !trimmed.isEmpty { current?.copyOf = trimmed }
         case "Anim":
@@ -670,7 +688,8 @@ actor SpriteManager {
         }
 
         guard let xmlData else { return nil }
-        let animMetas = AnimDataXMLParser().parse(data: xmlData)
+        let parser = AnimDataXMLParser()
+        let animMetas = parser.parse(data: xmlData)
         guard !animMetas.isEmpty else { return nil }
 
         var clips: [SpriteAction: ParsedAnimClip] = [:]
@@ -706,7 +725,7 @@ actor SpriteManager {
         }
 
         guard !clips.isEmpty else { return nil }
-        let set = PokemonSpriteSet(speciesId: species.id, isShiny: useShiny, clips: clips)
+        let set = PokemonSpriteSet(speciesId: species.id, isShiny: useShiny, clips: clips, shadowSize: parser.shadowSize)
         return customForm.map { set.glowing($0.kind) } ?? set
     }
 

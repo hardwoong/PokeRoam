@@ -393,8 +393,12 @@
   "summaryEn": "Friend Codes, invites, and your name",
   "items": [
    {
-    "ko": "친구 탭의 **6자리 코드**를 주고받으면 서로의 파티가 보여요. 가입은 필요 없고, macOS와 Windows끼리도 돼요.",
-    "en": "Trade the **6-character codes** on the Friends tab to see each other's party. No account is needed, and macOS and Windows work together."
+    "ko": "친구 탭에서 **내 프로필 공유 시작**을 누르면 6자리 코드가 나와요. 코드를 주고받으면 서로의 파티가 보여요. macOS와 Windows끼리도 돼요.",
+    "en": "Press **Start Sharing My Profile** on the Friends tab to get a 6-character code. Trade codes to see each other's party. macOS and Windows work together."
+   },
+   {
+    "ko": "**공유 중지**를 누르면 서버의 프로필도 비워요. 친구 코드는 내 프로필을 공유하지 않아도 넣을 수 있어요.",
+    "en": "**Stop Sharing** also empties your profile on the server. You can enter a friend's code without sharing your own profile."
    },
    {
     "ko": "**놀러오기**를 누르면 친구의 대표 포켓몬이 내 바탕화면으로 와요. 최대 3마리까지예요.",
@@ -403,15 +407,15 @@
    {
     "ko": "이름 바꾸기",
     "en": "Changing your name",
-    "valueKo": "친구 탭의 설정을 눌러 닉네임을 적고, 지금 갱신을 눌러요.",
-    "valueEn": "Press Setup on the Friends tab, type your name, then press Sync Now.",
+    "valueKo": "친구 탭의 닉네임 칸에 적고 Enter를 눌러요. 공유 중이면 설정을 눌러야 칸이 나와요.",
+    "valueEn": "Type it in the Name field on the Friends tab, then press Enter. While sharing, press Setup to show the field.",
     "os": "mac"
    },
    {
     "ko": "이름 바꾸기",
     "en": "Changing your name",
-    "valueKo": "친구 탭의 닉네임 칸에 적고, 지금 갱신을 눌러요.",
-    "valueEn": "Type it in the Name field on the Friends tab, then press Sync Now.",
+    "valueKo": "친구 탭의 닉네임 칸에 적고, 저장을 눌러요.",
+    "valueEn": "Type it in the Name field on the Friends tab, then press Save.",
     "os": "windows"
    }
   ]
@@ -445,10 +449,16 @@
     "valueEn": "No. Time keeps passing while it is off."
    },
    {
-    "ko": "프롬프트나 코드도 보나요?",
-    "en": "Does it read my prompts or code?",
-    "valueKo": "아니요. 토큰 사용량 숫자만 이 컴퓨터 안에서 읽어요.",
-    "valueEn": "No. It only reads token counts, on your own computer."
+    "ko": "오늘 숫자가 성장에 반영된 토큰보다 커요",
+    "en": "Today's number is larger than the tokens counted for growth",
+    "valueKo": "정상이에요. 오늘 숫자는 자정부터 쓴 양이고, 앱을 처음 켜기 전에 쓴 토큰은 성장에 반영되지 않아요.",
+    "valueEn": "That is expected. Today counts from midnight, and tokens used before you first opened the app do not count for growth."
+   },
+   {
+    "ko": "프롬프트나 코드도 저장하거나 보내나요?",
+    "en": "Does it save or send my prompts or code?",
+    "valueKo": "아니요. 이 컴퓨터의 로그 파일에서 토큰 숫자만 골라 써요.",
+    "valueEn": "No. It only takes the token numbers from log files on your computer."
    },
    {
     "ko": "다른 컴퓨터에서 이어서 하려면?",

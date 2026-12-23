@@ -4,7 +4,7 @@ from __future__ import annotations
 import ctypes
 import sys
 from ctypes import wintypes
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -14,6 +14,9 @@ WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
+WS_EX_NOREDIRECTIONBITMAP = 0x00200000
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+DWMWA_CLOAKED = 14
 
 HWND_BOTTOM = 1
 HWND_TOPMOST = -1
@@ -84,6 +87,45 @@ def pin_to_bottom_if_needed(hwnd: int, always_on_top: bool) -> None:
         return
     user32 = ctypes.windll.user32
     user32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+
+def windows_in_front(hwnds: Sequence[int]) -> dict:
+    """For each of these windows its own frame and the frames of the opaque windows in front of it, all as
+    (x, y, width, height) in real pixels. A window that is not in the result counts as visible."""
+    if not IS_WINDOWS:
+        return {}
+    user, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
+    frames: list = []
+    found: dict = {}
+
+    def visit(hwnd, _lparam) -> bool:
+        own = hwnd in hwnds
+        handle, rect = wintypes.HWND(hwnd), wintypes.RECT()
+        if own:
+            if user.GetWindowRect(handle, ctypes.byref(rect)):
+                found[hwnd] = ((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top), list(frames))
+            return len(found) < len(hwnds)
+        if not user.IsWindowVisible(handle) or user.IsIconic(handle):
+            return True
+        # These can let the desktop show through
+        see_through = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP
+        if user.GetWindowLongW(handle, GWL_EXSTYLE) & see_through:
+            return True
+        name = ctypes.create_unicode_buffer(64)
+        user.GetClassNameW(handle, name, 64)
+        if name.value in ("WorkerW", "Progman"):
+            return True
+        # Closed store apps and windows on another virtual desktop count as visible but are cloaked
+        cloaked = wintypes.DWORD()
+        dwm.DwmGetWindowAttribute(handle, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        if not cloaked.value and dwm.DwmGetWindowAttribute(
+                handle, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rect), ctypes.sizeof(rect)) == 0:
+            frames.append((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+        return True
+
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(visit)
+    user.EnumWindows(callback, 0)  # From the front to the back
+    return found
 
 
 def force_bottom_in_wm_windowposchanging(lparam: int) -> None:

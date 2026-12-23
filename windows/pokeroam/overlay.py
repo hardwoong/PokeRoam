@@ -1,4 +1,4 @@
-"""Full-screen transparent 8-direction Pokémon roaming overlay for Windows (PySide6)."""
+"""Transparent 8-direction Pokémon roaming overlay for Windows (PySide6), one window for each monitor."""
 from __future__ import annotations
 
 import ctypes
@@ -9,8 +9,10 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPixmap
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPixmap, QRegion, QTransform,
+)
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .catalog import GENDER_SYMBOL, PokemonCatalog, PokemonSpecialForm, PokemonSpecies
@@ -31,6 +33,7 @@ from .win_desktop import (
     force_bottom_in_wm_windowposchanging,
     pin_to_bottom_if_needed,
     set_click_through,
+    windows_in_front,
 )
 
 
@@ -67,6 +70,90 @@ def enlarged(pm: QPixmap, times: int) -> QPixmap:
     return pm.scaled(pm.width() * times, pm.height() * times) if times > 1 else pm
 
 
+def clamp(value: float, low: float, high: float) -> float:
+    return min(max(value, low), max(low, high))
+
+
+@dataclass(frozen=True)
+class Monitor:
+    """Qt keeps the real position of a monitor and divides only its size by the scale. Monitors with different
+    scales therefore have gaps between them in Qt coordinates, and nothing placed in a gap can be seen."""
+    area: QRect  # Without the taskbar
+    full: QRect
+    ratio: float
+
+    def bounds(self, margin: float = 46.0) -> Tuple[float, float, float, float]:
+        a = self.area
+        left, top = a.x() + margin, a.y() + margin
+        return left, top, max(left + 100.0, a.x() + a.width() - margin), max(top + 100.0, a.y() + a.height() - margin)
+
+    def pixels(self) -> QRectF:
+        return QRectF(self.full.x(), self.full.y(), self.full.width() * self.ratio, self.full.height() * self.ratio)
+
+    def to_pixels(self, x: float, y: float) -> Tuple[float, float]:
+        o = self.full.topLeft()
+        return o.x() + (x - o.x()) * self.ratio, o.y() + (y - o.y()) * self.ratio
+
+    def from_pixels(self, x: float, y: float) -> Tuple[float, float]:
+        o = self.full.topLeft()
+        return o.x() + (x - o.x()) / self.ratio, o.y() + (y - o.y()) / self.ratio
+
+
+@dataclass(frozen=True)
+class Door:
+    """The way from the edge of one monitor to the edge of the next, and where the walk goes on to."""
+    monitor: Monitor
+    x: float
+    y: float
+    target_x: float
+    target_y: float
+
+
+@dataclass
+class Look:
+    """Everything drawn for one Pokémon in one frame. A look equal to the last one needs no new drawing."""
+    pixmap: QPixmap
+    is_front_art: bool
+    body: Tuple[float, float, float, float]  # Middle, width and height
+    tilt: float
+    grow: float
+    shadow: Tuple[float, float, float, float, int]
+    clouds: tuple
+    pills: tuple
+    bounds: QRect = field(default_factory=QRect)
+
+    def transform(self) -> QTransform:
+        t = QTransform.fromTranslate(self.body[0], self.body[1])
+        t.rotate(self.tilt)
+        return t.scale(self.grow, self.grow)
+
+    def measure(self) -> "Look":
+        _, _, w, h = self.body
+        rect = self.transform().mapRect(QRectF(-w * 0.5, -h * 0.5, w, h))
+        rect = rect.united(QRectF(*self.shadow[:4]))
+        for _, *cloud in self.clouds:
+            rect = rect.united(QRectF(*cloud))
+        for *_, x, y, pw, ph in self.pills:
+            rect = rect.united(QRectF(x, y, pw, ph))
+        self.bounds = rect.toAlignedRect().adjusted(-2, -2, 2, 2)
+        return self
+
+
+def merged(rects: List[QRect]) -> List[QRect]:
+    """Joins the rectangles that touch each other."""
+    out: List[QRect] = []
+    for r in rects:
+        i = 0
+        while i < len(out):
+            if out[i].intersects(r):
+                r = r.united(out.pop(i))
+                i = 0
+            else:
+                i += 1
+        out.append(r)
+    return out
+
+
 @dataclass
 class RoamingActor:
     pet_id: str
@@ -100,32 +187,104 @@ class RoamingActor:
     bubble_until: float = 0.0
     zzz_phase: int = 0
     last_zzz: float = 0.0
+    monitor: Optional[Monitor] = None
+    door: Optional[Door] = None  # Set while the target is an edge that leads to another monitor
 
     def show_bubble(self, text: str, duration: float, now: float) -> None:
         self.bubble_text = text
         self.bubble_until = now + duration
 
 
-class RoamingOverlayWindow(QWidget):
-    def __init__(self, store: GameStore, sprites: QtSpriteManager) -> None:
+class OverlayPane(QWidget):
+    """A transparent window over one monitor. It shows the part of the overlay that lies there."""
+
+    def __init__(self, overlay: "RoamingOverlay", monitor: Monitor, screen, on_top: bool) -> None:
         super().__init__(None)
+        self.overlay = overlay
+        self.on_top = on_top
+        self.covered = False
+        self._click_through = True
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+            | (Qt.WindowType.WindowStaysOnTopHint if on_top else Qt.WindowType.WindowStaysOnBottomHint)
+        )
+        self.setScreen(screen)
+        self.setGeometry(monitor.area)
+
+    def configure(self) -> None:
+        configure_overlay_window(int(self.winId()), always_on_top=self.on_top, click_through=self._click_through)
+
+    def set_click_through(self, enabled: bool) -> None:
+        if enabled != self._click_through:
+            self._click_through = enabled
+            set_click_through(int(self.winId()), enabled)
+
+    def refresh(self, rects: List[QRect]) -> None:
+        """Windows takes one rectangle at a time for a transparent window. Pokémon that are far apart are
+        sent one by one, because a single rectangle around all of them could be most of the monitor."""
+        if self.covered:
+            return
+        mine = self.geometry()
+        for r in merged([r.intersected(mine) for r in rects if r.intersects(mine)]):
+            self.repaint(r.translated(-mine.topLeft()))
+
+    def paintEvent(self, event) -> None:
+        origin = self.geometry().topLeft()
+        painter = QPainter(self)
+        try:
+            painter.translate(-origin)
+            self.overlay.paint(painter, event.rect().translated(origin), self.devicePixelRatioF())
+        finally:
+            painter.end()
+
+    # Keep strictly below normal app windows
+    def nativeEvent(self, eventType, message):
+        if IS_WINDOWS and not self.on_top:
+            if eventType in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+                from ctypes import wintypes
+
+                msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
+                if msg.message == WM_WINDOWPOSCHANGING:
+                    force_bottom_in_wm_windowposchanging(msg.lParam)
+        return super().nativeEvent(eventType, message)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.overlay.press(event.position() + QPointF(self.geometry().topLeft()))
+            if self.overlay.dragged_id is not None:
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, _event) -> None:
+        self.overlay.drag(QCursor.pos())
+
+    def mouseReleaseEvent(self, _event) -> None:
+        self.unsetCursor()
+        self.overlay.release()
+
+
+class RoamingOverlay(QObject):
+    """Moves the Pokémon in Qt's desktop coordinates and tells the windows what to draw again."""
+
+    def __init__(self, store: GameStore, sprites: QtSpriteManager) -> None:
+        super().__init__()
         self.store = store
         self.sprites = sprites
+        self.monitors: List[Monitor] = [Monitor(QRect(0, 0, 1920, 1080), QRect(0, 0, 1920, 1080), 1.0)]
+        self.panes: List[OverlayPane] = []
         self.actors: Dict[str, RoamingActor] = {}
         self.actor_order: List[str] = []
         self.dragged_id: Optional[str] = None
         self.drag_offset: Tuple[float, float] = (0.0, 0.0)
         self.games = DesktopGames(self)
+        self._looks: Dict[str, Look] = {}
+        self._parts: dict = {}
         self._last_time = time.monotonic()
         self._last_social_check = 0.0
         self._next_social_allowed = self._last_time + 14.0
-        self._click_through_state = True
-        self._bottom_repin_tick = 0
-
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self._apply_window_flags()
+        self._tick = 0
 
         self._bubble_font = QFont("Malgun Gothic", 9, QFont.Weight.Bold)
         self._name_font = QFont("Malgun Gothic", 8, QFont.Weight.DemiBold)
@@ -136,72 +295,160 @@ class RoamingOverlayWindow(QWidget):
 
         app = QApplication.instance()
         if app is not None:
-            app.screenAdded.connect(lambda _s: self.rebuild_geometry())
-            app.screenRemoved.connect(lambda _s: self.rebuild_geometry())
+            app.screenAdded.connect(self._screens_changed)
+            app.screenRemoved.connect(self._screens_changed)
 
     def start(self) -> None:
-        self.rebuild_geometry()
         self.sync_actors()
         self._timer.start()
         for sid in (132, 143):
             self.sprites.load_async(PokemonCatalog.shared().species(sid), False, lambda _: None)
 
-    def _apply_window_flags(self) -> None:
-        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
-        if self.store.settings.always_on_top:
-            flags |= Qt.WindowType.WindowStaysOnTopHint
-        else:
-            flags |= Qt.WindowType.WindowStaysOnBottomHint
-        self.setWindowFlags(flags)
+    def close(self) -> None:
+        self._timer.stop()
+        self._drop_panes()
 
-    def _hwnd(self) -> int:
-        return int(self.winId())
+    # MARK: - Monitors
 
-    def rebuild_geometry(self) -> None:
-        rect = self._compute_target_rect()
-        if self.geometry() != rect:
-            self.games.reset()
-        self.setGeometry(rect)
-        # Clamp existing actors inside new bounds
-        margin = 48.0
-        max_x = max(margin, rect.width() - margin)
-        max_y = max(margin, rect.height() - margin)
-        for actor in self.actors.values():
-            actor.x = min(max(actor.x, margin), max_x)
-            actor.y = min(max(actor.y, margin), max_y)
+    def _screens_changed(self, _screen) -> None:
+        self.rebuild_geometry(force=True)
 
-    def _compute_target_rect(self) -> QRect:
-        screens = QApplication.screens()
-        if not screens:
-            return QRect(0, 0, 1920, 1080)
+    def _find_monitors(self) -> list:
+        """The monitors to roam on with their screens. The main one comes first."""
+        primary = QApplication.primaryScreen()
+        if primary is None:
+            return []
+        screens = [primary]
         if self.store.settings.show_across_all_screens:
-            rect = QRect(screens[0].availableGeometry())
-            for sc in screens[1:]:
-                rect = rect.united(sc.availableGeometry())
-            return rect
-        primary = QApplication.primaryScreen() or screens[0]
-        return QRect(primary.availableGeometry())
+            screens += [s for s in QApplication.screens() if s is not primary]
+        return [(Monitor(s.availableGeometry(), s.geometry(), s.devicePixelRatio()), s) for s in screens]
+
+    def _drop_panes(self) -> None:
+        panes, self.panes = self.panes, []
+        for pane in panes:
+            pane.hide()
+            pane.deleteLater()
+
+    def rebuild_geometry(self, force: bool = False) -> None:
+        found = self._find_monitors()
+        monitors = [m for m, _ in found]
+        on_top = self.store.settings.always_on_top
+        moved = monitors != self.monitors
+        if not found or not (force or moved or not self.panes or self.panes[0].on_top != on_top):
+            return
+        if moved:
+            self.games.reset()
+        self.release()
+        self.monitors = monitors
+        self._drop_panes()
+        self.panes = [OverlayPane(self, m, screen, on_top) for m, screen in found]
+        if not self.store.settings.is_hidden_by_boss_key:
+            for pane in self.panes:
+                pane.show()
+                pane.configure()
+        for actor in self.actors.values():
+            self._settle(actor)
+
+    def _settle(self, actor: RoamingActor) -> None:
+        """Puts a Pokémon on the monitor it stands on, or on the closest one if that is gone."""
+        def distance(m: Monitor) -> float:
+            left, top, right, bottom = m.bounds(0.0)
+            return math.hypot(actor.x - clamp(actor.x, left, right), actor.y - clamp(actor.y, top, bottom))
+
+        actor.monitor = min(self.monitors, key=distance)
+        left, top, right, bottom = actor.monitor.bounds(48.0)
+        actor.x, actor.y = clamp(actor.x, left, right), clamp(actor.y, top, bottom)
+        self._walk_to(actor, actor.target_x, actor.target_y)
+
+    def _place(self) -> dict:
+        """A random place for a Pokémon that has just come out. Larger monitors get more of them."""
+        areas = [m.area for m in self.monitors]
+        monitor = random.choices(self.monitors, [max(1, a.width() * a.height()) for a in areas])[0]
+        a = monitor.area
+        return {
+            "monitor": monitor,
+            "x": a.x() + random.uniform(80.0, max(120.0, a.width() - 80.0)),
+            "y": a.y() + random.uniform(80.0, max(120.0, a.height() - 80.0)),
+        }
+
+    def _walk_to(self, actor: RoamingActor, x: float, y: float) -> None:
+        """Sets the target. One past the edge leads to the monitor next to it, or stops before the edge if there is none."""
+        actor.door = None
+        if len(self.monitors) > 1 and self._through_door(actor, x, y):
+            return
+        left, top, right, bottom = actor.monitor.bounds()
+        actor.target_x, actor.target_y = clamp(x, left, right), clamp(y, top, bottom)
+
+    def _through_door(self, actor: RoamingActor, x: float, y: float) -> bool:
+        here = actor.monitor
+        left, top, right, bottom = here.bounds(0.0)
+        dx, dy = x - actor.x, y - actor.y
+        sides = []  # Share of the way at which the path leaves on each side
+        if x > right and dx > 0:
+            sides.append(((right - actor.x) / dx, 1, 0))
+        if x < left and dx < 0:
+            sides.append(((left - actor.x) / dx, -1, 0))
+        if y > bottom and dy > 0:
+            sides.append(((bottom - actor.y) / dy, 0, 1))
+        if y < top and dy < 0:
+            sides.append(((top - actor.y) / dy, 0, -1))
+        if not sides:
+            return False
+        share, side_x, side_y = min(sides)
+        share = max(share, 0.0)
+        edge_x, edge_y = actor.x + dx * share, actor.y + dy * share
+        # Look just past the real edge of the monitor. The taskbar may lie in between.
+        px, py = here.to_pixels(edge_x, edge_y)
+        whole = here.pixels()
+        if side_x:
+            px = whole.right() + 2 if side_x > 0 else whole.left() - 2
+        else:
+            py = whole.bottom() + 2 if side_y > 0 else whole.top() - 2
+        there = next((m for m in self.monitors if m is not here and m.pixels().contains(QPointF(px, py))), None)
+        if there is None:
+            return False
+        in_x, in_y = there.from_pixels(px, py)
+        left, top, right, bottom = there.bounds(0.0)
+        if side_x:
+            in_x, in_y = left if side_x > 0 else right, clamp(in_y, top, bottom)
+        else:
+            in_x, in_y = clamp(in_x, left, right), top if side_y > 0 else bottom
+        left, top, right, bottom = there.bounds()
+        actor.door = Door(there, in_x, in_y,
+                          clamp(in_x + x - edge_x, left, right), clamp(in_y + y - edge_y, top, bottom))
+        actor.target_x, actor.target_y = edge_x, edge_y
+        return True
+
+    def _check_covered(self) -> None:
+        """Nothing is drawn on a monitor that other windows hide completely. The Pokémon keep walking."""
+        frames = {} if not self.panes or self.panes[0].on_top else windows_in_front([int(p.winId()) for p in self.panes])
+        for pane in self.panes:
+            own, others = frames.get(int(pane.winId()), (None, []))
+            covered = False
+            if own:
+                # A maximized window can end a pixel earlier than ours when the scale is not a whole number
+                left = QRegion(QRect(*own).adjusted(2, 2, -2, -2))
+                for r in others:
+                    left -= QRect(*r)
+                covered = left.isEmpty()
+            if pane.covered and not covered:
+                pane.update()
+            pane.covered = covered
 
     def sync_actors(self) -> None:
         settings = self.store.settings
         self.games.settings_changed()
         if settings.is_hidden_by_boss_key:
             self.games.reset()
-            self.hide()
+            for pane in self.panes:
+                pane.hide()
             return
 
-        # Re-apply window flags / z-order if always_on_top changed
-        want_top = settings.always_on_top
-        has_top = bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
-        if want_top != has_top:
-            self._apply_window_flags()
-            self.rebuild_geometry()
-
-        if not self.isVisible():
-            self.show()
-
         self.rebuild_geometry()
-        configure_overlay_window(self._hwnd(), always_on_top=want_top, click_through=self._click_through_state)
+        for pane in self.panes:
+            if not pane.isVisible():
+                pane.show()
+            pane.configure()
 
         desired = self.store.roaming_pokemon
         desired_guests = self.store.visiting_guests
@@ -215,8 +462,6 @@ class RoamingOverlayWindow(QWidget):
                 del self.actors[pid]
                 self.actor_order = [x for x in self.actor_order if x != pid]
 
-        w = max(self.width(), 200)
-        h = max(self.height(), 200)
         now = time.monotonic()
 
         for pet in desired:
@@ -233,15 +478,12 @@ class RoamingOverlayWindow(QWidget):
                     existing.sprite_set = None
                     self._load_sprites(existing)
             else:
-                sx = random.uniform(80.0, max(120.0, w - 80.0))
-                sy = random.uniform(80.0, max(120.0, h - 80.0))
                 actor = RoamingActor(
                     pet_id=pet.id,
                     species_id=pet.species_id,
                     is_shiny=pet.is_shiny,
                     species=sp,
-                    x=sx,
-                    y=sy,
+                    **self._place(),
                     nature=pet.nature or deterministic_nature(pet.id),
                     active_form_id=pet.active_form_id,
                     active_form=pet.active_special_form,
@@ -276,15 +518,12 @@ class RoamingOverlayWindow(QWidget):
                     existing.sprite_set = None
                     self._load_sprites(existing)
             else:
-                sx = random.uniform(80.0, max(120.0, w - 80.0))
-                sy = random.uniform(80.0, max(120.0, h - 80.0))
                 actor = RoamingActor(
                     pet_id=guest.friend_id,
                     species_id=guest.pet.species_id,
                     is_shiny=guest.pet.is_shiny,
                     species=sp,
-                    x=sx,
-                    y=sy,
+                    **self._place(),
                     is_guest=True,
                     guest_owner_nickname=guest.friend_nickname,
                     guest_level=guest.pet.level,
@@ -322,8 +561,10 @@ class RoamingOverlayWindow(QWidget):
         if actor is None:
             return
         now = time.monotonic()
-        actor.x = self.width() * 0.5 + random.uniform(-90.0, 90.0)
-        actor.y = self.height() * 0.65
+        actor.monitor, actor.door = self.monitors[0], None
+        middle = QRectF(actor.monitor.area)
+        actor.x = middle.center().x() + random.uniform(-90.0, 90.0)
+        actor.y = middle.y() + middle.height() * 0.65
         actor.state = "hopping"
         actor.action = "Hop"
         actor.state_until = now + 3.2
@@ -382,18 +623,6 @@ class RoamingOverlayWindow(QWidget):
             if i == 0:
                 actor.show_bubble(label, 2.2, now)
 
-    # MARK: - Win32 Native Event Hook (Keep Strictly Below Normal App Windows)
-
-    def nativeEvent(self, eventType, message):
-        if IS_WINDOWS and not self.store.settings.always_on_top:
-            if eventType in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
-                from ctypes import wintypes
-
-                msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
-                if msg.message == WM_WINDOWPOSCHANGING:
-                    force_bottom_in_wm_windowposchanging(msg.lParam)
-        return super().nativeEvent(eventType, message)
-
     # MARK: - Drag & Drop
 
     def _hit_test(self, lx: float, ly: float) -> Optional[RoamingActor]:
@@ -411,10 +640,7 @@ class RoamingOverlayWindow(QWidget):
                 return actor
         return None
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        pt = event.position()
+    def press(self, pt: QPointF) -> None:
         if self.games.click(pt.toPoint()):
             return
         if self.games.pond and self.games.fisher and self.games.pond.contains(pt.toPoint()):
@@ -440,26 +666,21 @@ class RoamingOverlayWindow(QWidget):
 
         # Bring dragged Pokémon to top of draw order
         self.actor_order = [x for x in self.actor_order if x != actor.pet_id] + [actor.pet_id]
-        self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        self._set_click_through(False)
 
-    def mouseMoveEvent(self, event) -> None:
-        if self.dragged_id is None:
-            return
-        actor = self.actors.get(self.dragged_id)
+    def drag(self, cursor: QPoint) -> None:
+        actor = self.actors.get(self.dragged_id or "")
         if actor is None:
             return
-        pt = event.position()
-        margin = 28.0
-        actor.x = min(max(pt.x() + self.drag_offset[0], margin), max(margin, self.width() - margin))
-        actor.y = min(max(pt.y() + self.drag_offset[1], margin), max(margin, self.height() - margin))
+        actor.monitor = next((m for m in self.monitors if m.full.contains(cursor)), actor.monitor)
+        left, top, right, bottom = actor.monitor.bounds(28.0)
+        actor.x = clamp(cursor.x() + self.drag_offset[0], left, right)
+        actor.y = clamp(cursor.y() + self.drag_offset[1], top, bottom)
 
-    def mouseReleaseEvent(self, event) -> None:
+    def release(self) -> None:
         if self.dragged_id is None:
             return
         actor = self.actors.get(self.dragged_id)
         self.dragged_id = None
-        self.unsetCursor()
         if actor is not None:
             now = time.monotonic()
             actor.state = "hopping"
@@ -471,43 +692,38 @@ class RoamingOverlayWindow(QWidget):
             self.games.drop(actor)
             actor.show_bubble("✨♥" if actor.is_shiny else "♥", 1.4, now)
 
-    def _set_click_through(self, enabled: bool) -> None:
-        if enabled != self._click_through_state:
-            self._click_through_state = enabled
-            set_click_through(self._hwnd(), enabled)
-
     # MARK: - 30 FPS Animation & AI Loop
 
     def _step_frame(self) -> None:
         settings = self.store.settings
-        if settings.is_hidden_by_boss_key or not self.isVisible():
+        if settings.is_hidden_by_boss_key or not self.panes:
             return
 
         now = time.monotonic()
         dt = min(max(now - self._last_time, 0.001), 0.1)
         self._last_time = now
 
-        # Periodically ensure HWND_BOTTOM in desktop mode
-        self._bottom_repin_tick += 1
-        if self._bottom_repin_tick >= 45:
-            self._bottom_repin_tick = 0
-            pin_to_bottom_if_needed(self._hwnd(), settings.always_on_top)
+        self._tick += 1
+        if self._tick % 45 == 0:
+            # Follow a changed resolution, scale or taskbar, and stay at the bottom in desktop mode
+            self.rebuild_geometry()
+            for pane in self.panes:
+                pin_to_bottom_if_needed(int(pane.winId()), pane.on_top)
+        if self._tick % 15 == 0:
+            self._check_covered()
 
-        gpos = QCursor.pos()
-        local_mouse = self.mapFromGlobal(gpos)
-        mx, my = float(local_mouse.x()), float(local_mouse.y())
+        cursor = QCursor.pos()
+        mx, my = float(cursor.x()), float(cursor.y())
 
         # Dynamic click-through: accept mouse ONLY when dragging or hovering directly over a Pokémon
         self.games.step(now, dt)
         should_accept = (self.dragged_id is not None or self._hit_test(mx, my) is not None
-                         or self.games.hit(local_mouse) is not None or bool(
-                             self.games.fisher and self.games.pond.contains(local_mouse)))
-        self._set_click_through(not should_accept)
+                         or self.games.hit(cursor) is not None or bool(
+                             self.games.fisher and self.games.pond.contains(cursor)))
+        for pane in self.panes:
+            here = self.dragged_id is not None or pane.geometry().contains(cursor)
+            pane.set_click_through(not (should_accept and here))
 
-        margin = 46.0
-        min_x, min_y = margin, margin
-        max_x = max(min_x + 100.0, self.width() - margin)
-        max_y = max(min_y + 100.0, self.height() - margin)
         base_speed = 56.0 * settings.walk_speed
 
         for pid in self.actor_order:
@@ -526,8 +742,7 @@ class RoamingOverlayWindow(QWidget):
                     dx_m = actor.x - mx
                     dy_m = actor.y - my
                     ln = max(math.hypot(dx_m, dy_m), 1.0)
-                    actor.target_x = min(max(actor.x + (dx_m / ln) * 115.0, min_x), max_x)
-                    actor.target_y = min(max(actor.y + (dy_m / ln) * 115.0, min_y), max_y)
+                    self._walk_to(actor, actor.x + (dx_m / ln) * 115.0, actor.y + (dy_m / ln) * 115.0)
                     actor.state = "walking"
                     actor.action = "Walk"
                     actor.show_bubble("💦", 1.3, now)
@@ -552,7 +767,12 @@ class RoamingOverlayWindow(QWidget):
                 dist = math.hypot(dx, dy)
                 if dist < 6.0:
                     actor.x, actor.y = actor.target_x, actor.target_y
-                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+                    door, actor.door = actor.door, None
+                    if door is not None:
+                        actor.monitor, actor.x, actor.y = door.monitor, door.x, door.y
+                        actor.target_x, actor.target_y = door.target_x, door.target_y
+                    else:
+                        self._pick_next_behavior(actor, now)
                 else:
                     step = min(dist, actor_speed * dt)
                     actor.x += (dx / dist) * step
@@ -591,7 +811,7 @@ class RoamingOverlayWindow(QWidget):
                     actor.action = "Walk"
             elif actor.state == "chasing":
                 target_actor = self.actors.get(actor.companion_id or "")
-                if now >= actor.state_until or target_actor is None:
+                if now >= actor.state_until or target_actor is None or target_actor.monitor is not actor.monitor:
                     actor.state = "hopping"
                     actor.action = "Hop"
                     actor.state_until = now + 0.9
@@ -611,7 +831,7 @@ class RoamingOverlayWindow(QWidget):
             elif actor.state == "idle":
                 actor.action = "Idle"
                 if now >= actor.state_until:
-                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+                    self._pick_next_behavior(actor, now)
             elif actor.state == "sleeping":
                 actor.action = "Sleep"
                 if now - actor.last_zzz > 1.3:
@@ -620,11 +840,11 @@ class RoamingOverlayWindow(QWidget):
                     actor.show_bubble(["z", "zZ", "zZz"][actor.zzz_phase], 1.4, now)
                 if now >= actor.state_until:
                     actor.bubble_text = ""
-                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+                    self._pick_next_behavior(actor, now)
             elif actor.state == "hopping":
                 actor.action = "Hop"
                 if now >= actor.state_until:
-                    self._pick_next_behavior(actor, min_x, min_y, max_x, max_y, now)
+                    self._pick_next_behavior(actor, now)
 
             if actor.bubble_text and now >= actor.bubble_until:
                 actor.bubble_text = ""
@@ -637,15 +857,13 @@ class RoamingOverlayWindow(QWidget):
                     actor.frame_elapsed -= dur
                     actor.frame_index = (actor.frame_index + 1) % clip.frame_count
 
-        self.update()
+        self._refresh(now, mx, my)
 
         if now - self._last_social_check >= 1.2 and now >= self._next_social_allowed and len(self.actors) >= 2 and self.dragged_id is None:
             self._last_social_check = now
-            self._try_social_interaction(min_x, min_y, max_x, max_y, now)
+            self._try_social_interaction(now)
 
-    def _try_social_interaction(
-        self, min_x: float, min_y: float, max_x: float, max_y: float, now: float
-    ) -> None:
+    def _try_social_interaction(self, now: float) -> None:
         all_actors = [a for a in self.actors.values() if not self.games.frozen(a.pet_id)]
         random.shuffle(all_actors)
         if len(all_actors) < 2:
@@ -657,14 +875,16 @@ class RoamingOverlayWindow(QWidget):
             for a in all_actors:
                 if a.pet_id == sleeper.pet_id or nature_archetype(a.nature) == "carefree":
                     continue
-                if a.state not in ("walking", "idle"):
+                if a.state not in ("walking", "idle") or a.monitor is not sleeper.monitor:
                     continue
                 dist = math.hypot(a.x - sleeper.x, a.y - sleeper.y)
                 arch = nature_archetype(a.nature)
                 if 48.0 < dist < 340.0 and (arch in ("lonely", "relaxed") or random.random() < 0.25):
                     offset_x = 38.0 if a.x >= sleeper.x else -38.0
-                    a.target_x = min(max(sleeper.x + offset_x, min_x), max_x)
-                    a.target_y = min(max(sleeper.y, min_y), max_y)
+                    left, top, right, bottom = a.monitor.bounds()
+                    a.door = None
+                    a.target_x = clamp(sleeper.x + offset_x, left, right)
+                    a.target_y = clamp(sleeper.y, top, bottom)
                     a.companion_id = sleeper.pet_id
                     a.state = "walking_to_nap"
                     a.action = "Walk"
@@ -683,10 +903,14 @@ class RoamingOverlayWindow(QWidget):
             for runner in all_actors:
                 if runner.pet_id == chaser.pet_id or nature_archetype(runner.nature) == "carefree" or runner.state != "walking":
                     continue
+                if runner.monitor is not chaser.monitor:
+                    continue
                 if math.hypot(runner.x - chaser.x, runner.y - chaser.y) < 230.0:
                     dur = random.uniform(3.2, 4.5)
-                    runner.target_x = min(max(runner.x + (runner.x - chaser.x) * 0.9, min_x), max_x)
-                    runner.target_y = min(max(runner.y + (runner.y - chaser.y) * 0.9, min_y), max_y)
+                    left, top, right, bottom = runner.monitor.bounds()
+                    runner.door = None
+                    runner.target_x = clamp(runner.x + (runner.x - chaser.x) * 0.9, left, right)
+                    runner.target_y = clamp(runner.y + (runner.y - chaser.y) * 0.9, top, bottom)
                     runner.state = "walking"
                     chaser.companion_id = runner.pet_id
                     chaser.state = "chasing"
@@ -722,15 +946,15 @@ class RoamingOverlayWindow(QWidget):
                     self._next_social_allowed = now + random.uniform(20.0, 34.0)
                     return
 
-    def _pick_next_behavior(
-        self,
-        actor: RoamingActor,
-        min_x: float,
-        min_y: float,
-        max_x: float,
-        max_y: float,
-        now: float,
-    ) -> None:
+    def _pick_next_behavior(self, actor: RoamingActor, now: float) -> None:
+        left, top, right, bottom = actor.monitor.bounds(28.0)
+        if not (left <= actor.x <= right and top <= actor.y <= bottom):
+            # Interrupted on the way to another monitor: do not rest half hidden at the edge
+            left, top, right, bottom = actor.monitor.bounds()
+            self._walk_to(actor, clamp(actor.x, left, right), clamp(actor.y, top, bottom))
+            actor.state = "walking"
+            actor.action = "Walk"
+            return
         arch = nature_archetype(actor.nature)
         _spd, walk_w, idle_w = ARCHETYPE_PARAMS.get(arch, (1.0, 0.64, 0.23))
         roll = random.random()
@@ -739,17 +963,16 @@ class RoamingOverlayWindow(QWidget):
                 buddies = [a for a in self.actors.values() if a.pet_id != actor.pet_id]
                 if buddies:
                     buddy = random.choice(buddies)
-                    actor.target_x = min(max(buddy.x + random.uniform(-85.0, 85.0), min_x), max_x)
-                    actor.target_y = min(max(buddy.y + random.uniform(-70.0, 70.0), min_y), max_y)
+                    self._walk_to(actor, buddy.x + random.uniform(-85.0, 85.0), buddy.y + random.uniform(-70.0, 70.0))
                     actor.state = "walking"
                     actor.action = "Walk"
                     return
             max_rx = 220.0 if arch == "hasty" else (260.0 if arch == "relaxed" else 420.0)
             max_ry = 180.0 if arch == "hasty" else (220.0 if arch == "relaxed" else 340.0)
-            rx = min((max_x - min_x) * 0.45, max_rx)
-            ry = min((max_y - min_y) * 0.45, max_ry)
-            actor.target_x = min(max(actor.x + random.uniform(-rx, rx), min_x), max_x)
-            actor.target_y = min(max(actor.y + random.uniform(-ry, ry), min_y), max_y)
+            left, top, right, bottom = actor.monitor.bounds()
+            rx = min((right - left) * 0.45, max_rx)
+            ry = min((bottom - top) * 0.45, max_ry)
+            self._walk_to(actor, actor.x + random.uniform(-rx, rx), actor.y + random.uniform(-ry, ry))
             actor.state = "walking"
             actor.action = "Walk"
         elif roll < (walk_w + idle_w):
@@ -777,139 +1000,158 @@ class RoamingOverlayWindow(QWidget):
 
     # MARK: - Rendering
 
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-
-        settings = self.store.settings
-        scale = settings.sprite_scale
-        now = time.monotonic()
-        local_mouse = self.mapFromGlobal(QCursor.pos())
-        mx, my = float(local_mouse.x()), float(local_mouse.y())
-        owned_by_id = {p.id: p for p in self.store.owned}
-
+    def _refresh(self, now: float, mx: float, my: float) -> None:
+        """Draws again only where something looks different from the last frame."""
+        pets = {p.id: p for p in self.store.owned}
+        looks: Dict[str, Look] = {}
         for pid in self.actor_order:
             actor = self.actors.get(pid)
             if actor is None or actor.sprite_set is None or self.games.reserved(pid):
                 continue
-            clip = actor.sprite_set.clip(actor.action)
-            if clip is None:
-                continue
-            pm: Optional[QPixmap] = clip.frame(actor.direction, actor.frame_index)
-            if pm is None or pm.isNull():
-                continue
+            look = self._look(actor, pets.get(pid), now, mx, my)
+            if look is not None:
+                looks[pid] = look
+        parts = self.games.looks(now)
+        changed: List[QRect] = []
+        for old, new in ((self._looks, looks), (self._parts, parts)):
+            for name in {**old, **new}:
+                before, after = old.get(name), new.get(name)
+                if before != after:
+                    changed += [x.bounds for x in (before, after) if x is not None]
+        self._looks, self._parts = looks, parts
+        if changed:
+            for pane in self.panes:
+                pane.refresh(changed)
 
-            is_dragged = pid == self.dragged_id
-            form = actor.active_form
-            if form is not None and not actor.sprite_set.is_front_art:
-                if form.kind == "gmax":
-                    form_boost = 1.28 if form.has_custom_sprite else 1.55
-                else:
-                    form_boost = 1.06 if form.has_custom_sprite else 1.22
+    def _look(
+        self, actor: RoamingActor, pet: Optional[OwnedPokemon], now: float, mx: float, my: float
+    ) -> Optional[Look]:
+        settings = self.store.settings
+        scale = settings.sprite_scale
+        clip = actor.sprite_set.clip(actor.action)
+        pm: Optional[QPixmap] = clip.frame(actor.direction, actor.frame_index) if clip else None
+        if pm is None or pm.isNull():
+            return None
+
+        is_dragged = actor.pet_id == self.dragged_id
+        front = actor.sprite_set.is_front_art
+        form = actor.active_form
+        if form is not None and not front:
+            if form.kind == "gmax":
+                form_boost = 1.28 if form.has_custom_sprite else 1.55
             else:
-                form_boost = 1.0
-            w = clip.frame_width * scale * form_boost
-            h = clip.frame_height * scale * form_boost
+                form_boost = 1.06 if form.has_custom_sprite else 1.22
+        else:
+            form_boost = 1.0
+        w = clip.frame_width * scale * form_boost
+        h = clip.frame_height * scale * form_boost
 
-            # Ground shadow
-            shadow_scale = 0.72 if is_dragged else 1.0
-            sw = max(w * 0.44, 18.0) * shadow_scale
-            sh = max(sw * 0.34, 6.0) * shadow_scale
-            sy = actor.y + h * 0.33 + (8.0 if is_dragged else 0.0)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 32 if is_dragged else 58))
-            painter.drawEllipse(QPointF(actor.x, sy), sw * 0.5, sh * 0.5)
+        # Ground shadow
+        sw, sh, drop = actor.sprite_set.ground_shadow(clip, w, h)
+        if is_dragged:
+            sw, sh, drop = sw * 0.72, sh * 0.72, drop + 8.0
+        sy = actor.y + drop
+        shadow = (actor.x - sw * 0.5, sy - sh * 0.5, sw, sh, 32 if is_dragged else 58)
 
-            # Dynamax clouds. They pass behind the body on the far half of their circle.
-            lift_y = -12.0 if is_dragged else 0.0
-            clouds = []
-            if form is not None and form.kind == "gmax":
-                for ci in range(3):
-                    phase = now * 1.1 + ci * (2.0 * math.pi / 3.0)
-                    pixel = scale * (0.5 if ci == 1 else 0.75)
-                    cw, ch = 30 * pixel, 11 * pixel
-                    cx = actor.x + math.cos(phase) * w * 0.36
-                    cy = actor.y - h * 0.46 - math.sin(phase) * 6.0 + lift_y
-                    clouds.append((math.sin(phase) > 0, QRectF(cx - cw / 2, cy - ch / 2, cw, ch)))
-                cloud = dynamax_cloud()
-                for behind, rect in clouds:
-                    if behind:
-                        painter.drawPixmap(rect, cloud, QRectF(cloud.rect()))
+        # Dynamax clouds. They pass behind the body on the far half of their circle.
+        lift_y = -12.0 if is_dragged else 0.0
+        clouds = []
+        if form is not None and form.kind == "gmax":
+            for ci in range(3):
+                phase = now * 1.1 + ci * (2.0 * math.pi / 3.0)
+                pixel = scale * (0.5 if ci == 1 else 0.75)
+                cw, ch = 30 * pixel, 11 * pixel
+                cx = actor.x + math.cos(phase) * w * 0.36
+                cy = actor.y - h * 0.46 - math.sin(phase) * 6.0 + lift_y
+                clouds.append((math.sin(phase) > 0, cx - cw / 2, cy - ch / 2, cw, ch))
 
-            # Pixel-crisp sprite
-            painter.save()
-            if actor.sprite_set.is_front_art:
-                ratio = w * self.devicePixelRatioF() / pm.width()
-                if abs(ratio - round(ratio)) > 0.01:
-                    pm = enlarged(pm, math.ceil(ratio))
-                    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-                painter.translate(round(actor.x), round(actor.y + lift_y))
+        # Speech bubble
+        pills = []
+        if actor.bubble_text:
+            pills.append(self._pill(
+                actor.bubble_text,
+                actor.x,
+                actor.y - h * 0.56 - (20.0 if is_dragged else 10.0),
+                self._bubble_font,
+                (20, 108, 132, 200) if actor.is_guest else (0, 0, 0, 175),
+            ))
+
+        # Hover name + level tag
+        if settings.show_name_labels_on_hover and (is_dragged or math.hypot(mx - actor.x, my - actor.y) < 46.0):
+            shiny = "✨ " if actor.is_shiny else ""
+            f_prefix = ("💎 " if form.kind == "mega" else "🌋 ") if form else ""
+            d_name = form.display_name(actor.species) if form else actor.species.display_name
+            if actor.is_guest:
+                owner = actor.guest_owner_nickname or L("친구", "Friend")
+                g_sym = f" {GENDER_SYMBOL.get(actor.guest_gender, '')}" if GENDER_SYMBOL.get(actor.guest_gender) else ""
+                tag = f"🤝 [{owner}] {f_prefix}{shiny}{d_name}{g_sym} Lv.{actor.guest_level}"
+                color = (20, 108, 132, 190)
             else:
-                painter.translate(actor.x, actor.y + lift_y)
-            if is_dragged:
-                painter.rotate(math.sin(now * 14.0) * 6.5)
-                painter.scale(1.12, 1.12)
-            painter.drawPixmap(QRectF(-w * 0.5, -h * 0.5, w, h), pm, QRectF(pm.rect()))
-            painter.restore()
+                lvl = pet.level if pet else 1
+                g_sym = f" {pet.gender_symbol}" if (pet and pet.gender_symbol) else ""
+                tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}"
+                color = (0, 0, 0, 150)
+            pills.append(self._pill(
+                tag, actor.x, actor.y + h * 0.45 + (16.0 if is_dragged else 10.0), self._name_font, color))
 
-            for behind, rect in clouds:
-                if not behind:
-                    painter.drawPixmap(rect, cloud, QRectF(cloud.rect()))
+        x, y = actor.x, actor.y + lift_y
+        return Look(
+            pixmap=pm,
+            is_front_art=front,
+            body=(round(x), round(y), w, h) if front else (x, y, w, h),
+            tilt=math.sin(now * 14.0) * 6.5 if is_dragged else 0.0,
+            grow=1.12 if is_dragged else 1.0,
+            shadow=shadow,
+            clouds=tuple(clouds),
+            pills=tuple(pills),
+        ).measure()
 
-            # Speech bubble
-            if actor.bubble_text:
-                self._draw_pill(
-                    painter,
-                    actor.bubble_text,
-                    actor.x,
-                    actor.y - h * 0.56 - (20.0 if is_dragged else 10.0),
-                    self._bubble_font,
-                    QColor(20, 108, 132, 200) if actor.is_guest else QColor(0, 0, 0, 175),
-                )
-
-            # Hover name + level tag
-            dist_mouse = math.hypot(mx - actor.x, my - actor.y)
-            if settings.show_name_labels_on_hover and (is_dragged or dist_mouse < 46.0):
-                shiny = "✨ " if actor.is_shiny else ""
-                f_prefix = ("💎 " if form.kind == "mega" else "🌋 ") if form else ""
-                d_name = form.display_name(actor.species) if form else actor.species.display_name
-                if actor.is_guest:
-                    owner = actor.guest_owner_nickname or L("친구", "Friend")
-                    g_sym = f" {GENDER_SYMBOL.get(actor.guest_gender, '')}" if GENDER_SYMBOL.get(actor.guest_gender) else ""
-                    tag = f"🤝 [{owner}] {f_prefix}{shiny}{d_name}{g_sym} Lv.{actor.guest_level}"
-                    bg_c = QColor(20, 108, 132, 190)
-                else:
-                    pet = owned_by_id.get(pid)
-                    lvl = pet.level if pet else 1
-                    g_sym = f" {pet.gender_symbol}" if (pet and pet.gender_symbol) else ""
-                    tag = f"{f_prefix}{shiny}{d_name}{g_sym} Lv.{lvl}"
-                    bg_c = QColor(0, 0, 0, 150)
-                self._draw_pill(
-                    painter,
-                    tag,
-                    actor.x,
-                    actor.y + h * 0.45 + (16.0 if is_dragged else 10.0),
-                    self._name_font,
-                    bg_c,
-                )
-
-        self.games.paint(painter, now)
-        painter.end()
-
-    @staticmethod
-    def _draw_pill(
-        painter: QPainter, text: str, cx: float, cy: float, font: QFont, bg: QColor
-    ) -> None:
-        painter.setFont(font)
+    def _pill(self, text: str, cx: float, cy: float, font: QFont, color: Tuple[int, int, int, int]) -> tuple:
         fm = QFontMetrics(font)
-        tw = fm.horizontalAdvance(text)
-        th = fm.height()
-        bw = tw + 14.0
-        bh = th + 6.0
-        rect = QRectF(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
+        w, h = fm.horizontalAdvance(text) + 14.0, fm.height() + 6.0
+        return text, font is self._name_font, color, cx - w * 0.5, cy - h * 0.5, w, h
+
+    def paint(self, painter: QPainter, rect: QRect, ratio: float) -> None:
+        """Draws what lies in this rectangle, for a monitor with this scale."""
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        for look in self._looks.values():
+            if look.bounds.intersects(rect):
+                self._paint_look(painter, look, ratio)
+        self.games.paint(painter, self._last_time)
+
+    def _paint_look(self, painter: QPainter, look: Look, ratio: float) -> None:
+        *oval, alpha = look.shadow
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(bg)
-        painter.drawRoundedRect(rect, 6.0, 6.0)
-        painter.setPen(QColor(255, 255, 255))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+        painter.setBrush(QColor(0, 0, 0, alpha))
+        painter.drawEllipse(QRectF(*oval))
+
+        def draw_clouds(behind: bool) -> None:
+            for is_behind, *cloud in look.clouds:
+                if is_behind == behind:
+                    painter.drawPixmap(QRectF(*cloud), dynamax_cloud(), QRectF(dynamax_cloud().rect()))
+
+        draw_clouds(True)
+
+        # Pixel-crisp sprite
+        pm = look.pixmap
+        _, _, w, h = look.body
+        painter.save()
+        if look.is_front_art:
+            size = w * ratio / pm.width()
+            if abs(size - round(size)) > 0.01:
+                pm = enlarged(pm, math.ceil(size))
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.setTransform(look.transform(), True)
+        painter.drawPixmap(QRectF(-w * 0.5, -h * 0.5, w, h), pm, QRectF(pm.rect()))
+        painter.restore()
+
+        draw_clouds(False)
+
+        for text, is_name, color, *box in look.pills:
+            painter.setFont(self._name_font if is_name else self._bubble_font)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(*color))
+            painter.drawRoundedRect(QRectF(*box), 6.0, 6.0)
+            painter.setPen(QColor(255, 255, 255))
+            painter.drawText(QRectF(*box), Qt.AlignmentFlag.AlignCenter, text)

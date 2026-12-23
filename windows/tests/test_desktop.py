@@ -1,6 +1,9 @@
 """Qt integration tests run on Windows CI with temporary saves and in-memory test art."""
+import copy
+import itertools
 import os
 import random
+import sys
 import tempfile
 import time
 import unittest
@@ -9,7 +12,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import QBuffer, Qt, QPoint
+    from PySide6.QtCore import QBuffer, Qt, QPoint, QPointF, QRect
     from PySide6.QtTest import QTest
     from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPixmap
     from PySide6.QtWidgets import QApplication, QFrame, QLabel, QWidget
@@ -18,12 +21,12 @@ except ModuleNotFoundError as exc:
         raise
     raise unittest.SkipTest("Install PySide6 to run Qt integration tests")
 
-from pokeroam import desktop_games, sprite_manager
+from pokeroam import desktop_games, game_window, overlay as overlay_module, sprite_manager
 from pokeroam.catalog import PokemonCatalog
 from pokeroam.front_art import build_clips, opaque_rect
 from pokeroam.game_state import GameStore
 from pokeroam.game_window import game_card
-from pokeroam.overlay import RoamingOverlayWindow
+from pokeroam.overlay import Monitor, OverlayPane, RoamingOverlay, merged
 from pokeroam.sprite_manager import ParsedAnimClip, PokemonSpriteSet, QtSpriteManager
 from pokeroam.tray_ui import DashboardWindow, PokemonThumbLabel
 
@@ -49,7 +52,7 @@ class DesktopTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = GameStore(Path(tmp.name)/"state.json")
-        self.overlay = RoamingOverlayWindow(self.store, Sprites())
+        self.overlay = RoamingOverlay(self.store, Sprites())
         self.overlay.sync_actors()
         self.games = self.overlay.games
         self.games.visible = lambda point: True
@@ -68,7 +71,7 @@ class DesktopTest(unittest.TestCase):
         for kind, coins in [("visitor",3), ("ditto",4), ("snorlax",4), ("balloon",5)]:
             self.games.prepare(kind,time.monotonic(),"common")
             self.assertIsNotNone(self.games.event)
-            self.assertFalse(self.overlay.grab().isNull())
+            self.assertFalse(self.overlay.panes[0].grab().isNull())
             before = self.store.coins
             for _ in range(10):
                 self.games.click(self.games.pos)
@@ -110,7 +113,7 @@ class DesktopTest(unittest.TestCase):
         g.bite_at = time.monotonic()-1
         g.step(time.monotonic(), .033)
         self.assertTrue(g.bite)
-        self.assertFalse(self.overlay.grab().isNull())
+        self.assertFalse(self.overlay.panes[0].grab().isNull())
         with patch("pokeroam.desktop_games.weighted",return_value="treasure"):
             g.click(g.pond.center())
             g.click(g.pond.center())
@@ -169,6 +172,290 @@ class DesktopTest(unittest.TestCase):
                 play.step(play.close_at+.1, .033)
                 self.assertIsNone(self.games.play)
             self.assertFalse(self.games.reserved(self.actor.pet_id))
+
+
+class Clock:
+    """Stands in for the time module, so that ten minutes pass at once."""
+    now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+
+class MovingSprites(Sprites):
+    """Every step and direction looks different."""
+    def has_shiny_frames(self, species):
+        return True
+
+    def load_async(self, species, shiny, callback, special_form=None):
+        clips = {}
+        for a, action in enumerate(("Idle", "Walk", "Hop", "Sleep")):
+            frames = []
+            for direction in range(8):
+                row = []
+                for step in range(4):
+                    pm = QPixmap(32, 40)
+                    pm.fill(Qt.GlobalColor.transparent)
+                    p = QPainter(pm)
+                    p.fillRect(step, 0, 28, 40, QColor(60*a+20, 30*direction, 60*step))
+                    p.end()
+                    row.append(pm)
+                frames.append(row)
+            clips[action] = ParsedAnimClip(action, 32, 40, [8, 6, 9, 7], frames)
+        callback(PokemonSpriteSet(species.id, shiny, clips, is_front_art=special_form is not None))
+
+
+def screens(*sizes):
+    """Monitors in real pixels: x, y, width, height, scale and the height of the taskbar."""
+    result = []
+    for x, y, w, h, ratio, bar in sizes:
+        full = QRect(x, y, round(w/ratio), round(h/ratio))
+        result.append(Monitor(full.adjusted(0, 0, 0, -bar), full, ratio))
+    return result
+
+
+class PaneTest(unittest.TestCase):
+    """One window for each monitor, and drawing only where something changed."""
+    MIXED = (0, 0, 2880, 1800, 2.0, 48), (2880, 278, 1920, 1080, 1.0, 48)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        random.seed(86)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = GameStore(Path(tmp.name)/"state.json")
+        first = self.store.owned[0]
+        natures = ("jolly", "timid", "lonely", "relaxed", "hasty")
+        for i, (species_id, nature) in enumerate(zip((25, 133, 94, 6, 143), natures)):
+            pet = copy.deepcopy(first)
+            pet.id, pet.species_id, pet.nature, pet.is_roaming = f"extra{i}", species_id, nature, True
+            self.store.owned.append(pet)
+        form = next(f for f in PokemonCatalog.shared().species(6).special_forms if f.kind == "gmax")
+        next(p for p in self.store.owned if p.species_id == 6).active_form_id = form.form_id
+        self.clock, self.cursor = Clock(), QPoint(-9999, -9999)
+        for module in (overlay_module, desktop_games, game_window):
+            self.swap(module, "time", self.clock)
+        for module in (overlay_module, desktop_games):
+            self.swap(module, "QCursor", type("Cursor", (), {"pos": staticmethod(lambda: QPoint(self.cursor))}))
+
+    def swap(self, target, name, value):
+        p = patch.object(target, name, value)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def open(self, *sizes):
+        self.monitors = screens(*sizes)
+        screen = QApplication.primaryScreen()
+        self.swap(RoamingOverlay, "_find_monitors", lambda _self: [(m, screen) for m in self.monitors])
+        o = RoamingOverlay(self.store, MovingSprites())
+        self.addCleanup(o.close)
+        o.sync_actors()
+        o.games.visible = lambda point: True
+        self.assertEqual(len(o.actors), 6)
+        return o
+
+    def run_frames(self, o, count, each=lambda i: None):
+        for i in range(count):
+            self.clock.now += 1/30
+            o._step_frame()
+            each(i)
+
+    @staticmethod
+    def draw(o, pane, image, rect=None):
+        """What Qt does for a window: empty the rectangle, then draw with it as the limit."""
+        origin = pane.geometry().topLeft()
+        rect = rect or pane.rect()
+        p = QPainter(image)
+        p.setClipRect(rect)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        p.fillRect(rect, Qt.GlobalColor.transparent)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        p.translate(-origin)
+        o.paint(p, rect.translated(origin), 1.0)
+        p.end()
+
+    def test_nothing_stays_behind(self):
+        """Drawing only the changed places gives the same picture as drawing everything."""
+        o = self.open((0, 0, 700, 520, 1.0, 0), (700, 40, 520, 480, 1.0, 40))
+        blank = []
+        for pane in o.panes:
+            image = QImage(pane.size(), QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.transparent)
+            blank.append(image)
+        shown, sent = {p: i for p, i in zip(o.panes, blank)}, []
+
+        def repaint(pane, rect):
+            sent.append(rect.width()*rect.height())
+            self.draw(o, pane, shown[pane], rect)
+
+        self.swap(OverlayPane, "repaint", repaint)
+        g, seen = o.games, set()
+        plan = itertools.cycle(["snorlax", "balloon", "ditto", "visitor"])
+
+        def each(i):
+            if i % 90 == 10 and not g.event:
+                g.prepare(next(plan), self.clock.now, "common")
+            if g.event:
+                seen.add(g.kind)
+                if i % 90 == 50:
+                    for _ in range(12):
+                        g.click(g.pos)
+            if i == 200:
+                g.launch("pond", None, QWidget())
+                actor = next(a for a in o.actors.values() if not g.frozen(a.pet_id) and o._hit_test(a.x, a.y) is a
+                             and g.hit(QPoint(int(a.x), int(a.y))) is None)
+                o.press(QPointF(actor.x, actor.y))
+                self.assertIsNotNone(o.dragged_id)
+            if 200 < i < 230:
+                self.cursor = QPoint(500+i, 300)
+                o.drag(self.cursor)
+            if i == 230:
+                o.drag(g.pond.center())
+                o.release()
+                self.assertIsNotNone(g.fisher)
+                g.bite_at = self.clock.now+1
+            if i % 40 == 20 and i > 240:
+                a = random.choice(list(o.actors.values()))
+                self.cursor = QPoint(int(a.x), int(a.y))
+            if i % 3 == 0:
+                for pane in o.panes:
+                    whole = QImage(pane.size(), QImage.Format.Format_ARGB32_Premultiplied)
+                    self.draw(o, pane, whole)
+                    self.assertEqual(whole, shown[pane], f"frame {i}")
+
+        self.run_frames(o, 1100, each)
+        self.assertEqual(seen, {"snorlax", "balloon", "ditto", "visitor"})
+        every = 1100*sum(p.width()*p.height() for p in o.panes)
+        self.assertLess(sum(sent)/every, .25)
+
+    def test_monitors_with_different_scales(self):
+        o = self.open(*self.MIXED)
+        self.assertEqual([p.geometry() for p in o.panes], [m.area for m in self.monitors])
+        self.assertEqual(o.panes[0].geometry().size().toTuple(), (1440, 852))
+        crossed, before = 0, {}
+
+        def each(_):
+            nonlocal crossed
+            for pid, a in o.actors.items():
+                left, top, right, bottom = a.monitor.bounds(0.0)
+                self.assertTrue(left <= a.x <= right and top <= a.y <= bottom, (a.x, a.y))
+                last = before.get(pid)
+                crossed += last is not None and last[0] is not a.monitor
+                if last and last[0] is a.monitor:
+                    self.assertLess(abs(a.x-last[1])+abs(a.y-last[2]), 12)
+                before[pid] = (a.monitor, a.x, a.y)
+
+        self.swap(OverlayPane, "repaint", lambda *_: None)
+        self.run_frames(o, 30*600, each)
+        self.assertGreater(crossed, 0)
+
+    def test_way_to_the_next_monitor(self):
+        o = self.open(*self.MIXED)
+        a, (left, right) = next(iter(o.actors.values())), o.monitors
+        a.monitor, a.x, a.y, a.state = left, 1300.0, 400.0, "walking"
+        o._walk_to(a, 1640.0, 400.0)
+        # Real pixel 800 on the left is 522 below the top of the right monitor, which starts at 278
+        self.assertEqual((a.target_x, a.target_y), (1440.0, 400.0))
+        self.assertEqual((a.door.monitor, a.door.x, round(a.door.y)), (right, 2880.0, 800))
+        self.assertEqual((a.door.target_x, round(a.door.target_y)), (3080.0, 800))
+        # No monitor beyond this height, above or to the left
+        for x, y in ((1640.0, 60.0), (1300.0, -300.0), (-900.0, 400.0)):
+            a.y = min(y, 400.0) if y > 0 else 400.0
+            o._walk_to(a, x, y)
+            self.assertIsNone(a.door)
+            self.assertTrue(46 <= a.target_x <= 1394 and 46 <= a.target_y <= 806)
+
+    def test_drag_to_another_monitor(self):
+        o = self.open(*self.MIXED)
+        a = next(iter(o.actors.values()))
+        o._settle(a)
+        a.monitor, a.x, a.y = o.monitors[0], 700.0, 400.0
+        o.actor_order.remove(a.pet_id)
+        o.actor_order.append(a.pet_id)
+        o.press(QPointF(705, 410))
+        self.assertEqual(o.dragged_id, a.pet_id)
+        o.drag(QPoint(3000, 600))
+        self.assertEqual((a.monitor, a.x, a.y), (o.monitors[1], 2995.0, 590.0))
+        o.drag(QPoint(4799, 1357))
+        self.assertEqual((a.x, a.y), (4772.0, 1282.0))
+        o.release()
+        self.assertIsNone(o.dragged_id)
+
+    def test_monitor_goes_away(self):
+        o = self.open(*self.MIXED)
+        for a in o.actors.values():
+            a.monitor, a.x, a.y = o.monitors[1], 3500.0, 700.0
+        old = o.panes
+        self.monitors = self.monitors[:1]
+        o._tick = 44
+        self.run_frames(o, 1)
+        self.assertEqual(len(o.panes), 1)
+        self.assertNotIn(o.panes[0], old)
+        self.assertTrue(all(a.monitor is o.monitors[0] and a.x <= 1440 for a in o.actors.values()))
+
+    def test_hidden_monitor_is_not_drawn(self):
+        o = self.open((0, 0, 700, 520, 1.0, 0), (700, 0, 700, 520, 1.0, 0))
+        drawn, front = [], {}
+        self.swap(overlay_module, "windows_in_front", lambda ids: {
+            i: (p.geometry().getRect(), front.get(p, [])) for i, p in zip(ids, o.panes)})
+        self.swap(OverlayPane, "repaint", lambda pane, _r: drawn.append(pane))
+        self.swap(OverlayPane, "update", lambda pane: drawn.append("all"))
+        first, second = o.panes
+        # Two windows side by side hide the first one, a smaller one leaves a part of the second visible
+        front[first] = [(0, 0, 350, 520), (350, -8, 360, 540)]
+        front[second] = [(720, 20, 600, 480)]
+        self.run_frames(o, 15)
+        self.assertEqual([p.covered for p in o.panes], [True, False])
+        drawn.clear()
+        places = {pid: (a.x, a.y) for pid, a in o.actors.items()}
+        self.run_frames(o, 300)
+        self.assertNotIn(first, drawn)
+        self.assertIn(second, drawn)
+        self.assertNotEqual(places, {pid: (a.x, a.y) for pid, a in o.actors.items()})
+        front.clear()
+        drawn.clear()
+        self.run_frames(o, 15)
+        self.assertIn("all", drawn)
+        self.assertFalse(first.covered)
+        # A window that always stays on top is never hidden
+        self.store.settings.always_on_top = True
+        front.update({p: [(-10, -10, 2000, 2000)] for p in o.panes})
+        o.sync_actors()
+        self.assertTrue(all(p.on_top and p.windowFlags() & Qt.WindowType.WindowStaysOnTopHint for p in o.panes))
+        front.update({p: [(-10, -10, 2000, 2000)] for p in o.panes})
+        self.run_frames(o, 30)
+        self.assertFalse(any(p.covered for p in o.panes))
+
+    def test_merged(self):
+        rects = [QRect(0, 0, 10, 10), QRect(50, 0, 10, 10), QRect(200, 0, 10, 10), QRect(5, 5, 50, 2)]
+        self.assertEqual(sorted(r.getRect() for r in merged(rects)), [(0, 0, 60, 10), (200, 0, 10, 10)])
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") == "windows", "needs real windows")
+    def test_windows_in_front(self):
+        from pokeroam.win_desktop import windows_in_front
+        o = RoamingOverlay(self.store, MovingSprites())
+        self.addCleanup(o.close)
+        o.sync_actors()
+        self.app.processEvents()
+        o._check_covered()
+        pane = o.panes[0]
+        own, _ = windows_in_front([int(pane.winId())])[int(pane.winId())]
+        ratio = pane.devicePixelRatioF()
+        self.assertAlmostEqual(own[2], pane.width()*ratio, delta=2)
+        cover = QWidget(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        cover.setGeometry(pane.geometry())
+        cover.show()
+        self.app.processEvents()
+        o._check_covered()
+        self.assertTrue(pane.covered)
+        cover.resize(cover.width()//2, cover.height())
+        self.app.processEvents()
+        o._check_covered()
+        self.assertFalse(pane.covered)
+        cover.close()
 
 
 def picture():
@@ -250,6 +537,28 @@ class SpecialFormTest(unittest.TestCase):
         self.assertIs(self.sprites.get_cached(species, False, form), got[1])
         self.assertLess(got[1].preview_pixmap.height(), got[1].clip("Idle").frame(0, 0).height())
 
+    def test_ground_shadow(self):
+        def sprites(size, frame_height):
+            xml = f"""<AnimData><ShadowSize>{size}</ShadowSize><Anims>
+              <Anim><Name>Walk</Name><FrameWidth>32</FrameWidth><FrameHeight>{frame_height}</FrameHeight>
+              <Durations><Duration>8</Duration></Durations></Anim>
+              <Anim><Name>Idle</Name><CopyOf>Walk</CopyOf></Anim></Anims></AnimData>"""
+            metas = sprite_manager.parse_anim_data_xml(xml.encode())
+            sheet = QImage(32, frame_height*8, QImage.Format.Format_ARGB32)
+            sheet.fill(Qt.GlobalColor.green)
+            return QtSpriteManager._build_qpixmaps(1, (False, {k: (m, png(sheet)) for k, m in metas.items()}))
+
+        def shadow(size, frame_height, scale=2.0):
+            art = sprites(size, frame_height)
+            return art.ground_shadow(art.clip("Idle"), 32*scale, frame_height*scale)
+
+        # Empty space above the head does not push the shadow away from the feet
+        self.assertEqual(shadow(1, 32), shadow(1, 96))
+        self.assertEqual(shadow(1, 32), (40.0, 17.0, 10.0))
+        self.assertLess(shadow(0, 40)[0], shadow(1, 40)[0])
+        self.assertLess(shadow(1, 40)[0], shadow(2, 40)[0])
+        self.assertEqual(shadow(1, 40, 3.0), (60.0, 25.5, 15.0))
+
     def test_replaced_label_does_not_block_others(self):
         import shiboken6
         species = PokemonCatalog.shared().species(6)
@@ -269,7 +578,7 @@ class SpecialFormTest(unittest.TestCase):
             self.assertEqual("valueKo" in item, "valueEn" in item)
         store = GameStore(self.folder/"state.json")
         with patch.object(GameStore, "publish_my_profile"):
-            overlay = RoamingOverlayWindow(store, Sprites())
+            overlay = RoamingOverlay(store, Sprites())
             window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
             guide = window._guide
             QTest.mouseClick(window._guide_btn, Qt.MouseButton.LeftButton)
@@ -293,7 +602,7 @@ class SpecialFormTest(unittest.TestCase):
     def test_detail_page(self):
         store = GameStore(self.folder/"state.json")
         with patch.object(GameStore, "publish_my_profile"):
-            overlay = RoamingOverlayWindow(store, Sprites())
+            overlay = RoamingOverlay(store, Sprites())
             window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
             page, pet = window._detail, store.owned[0]
 

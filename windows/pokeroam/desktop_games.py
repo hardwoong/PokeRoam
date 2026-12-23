@@ -5,6 +5,7 @@ import math
 import random
 import sys
 import time
+from collections import namedtuple
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, Qt
@@ -17,6 +18,9 @@ from .l10n import L
 from .minigames import (EVENTS, VISITORS, DIFFICULTY, INTERVAL, FISH, STONES,
                         Ticket, enabled, visitor_pool, weighted)
 from .win_desktop import desktop_available
+
+
+Part = namedtuple("Part", "key bounds")  # The key is different whenever the picture is
 
 
 def box(x, y, w, h):
@@ -111,20 +115,15 @@ class DesktopGames:
         return self.reserved(pid) or bool(self.event and self.target == pid)
 
     def area(self):
-        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
-        rect = screen.availableGeometry().intersected(self.overlay.geometry())
-        if rect.width() < 240 or rect.height() < 240:
-            rect = QApplication.primaryScreen().availableGeometry()
-        return rect.translated(-self.overlay.geometry().topLeft())
+        monitors, cursor = self.overlay.monitors, QCursor.pos()
+        return QRect(next((m for m in monitors if m.full.contains(cursor)), monitors[0]).area)
 
     def visible(self, point):
-        g = self.overlay.mapToGlobal(point)
-        screen = QApplication.screenAt(g)
-        if not screen or not screen.availableGeometry().contains(g):
+        monitor = next((m for m in self.overlay.monitors if m.area.contains(point)), None)
+        if not monitor:
             return False
-        origin = screen.geometry().topLeft()
-        px = origin+(g-origin)*screen.devicePixelRatio()
-        return desktop_available(px.x(), px.y(), self.store.settings.always_on_top)
+        x, y = monitor.to_pixels(point.x(), point.y())
+        return desktop_available(round(x), round(y), self.store.settings.always_on_top)
 
     def launch(self, kind, pid, dashboard):
         if self.store.settings.is_hidden_by_boss_key:
@@ -310,7 +309,7 @@ class DesktopGames:
                     break
             if not self.target:
                 return
-        mouse = o.mapFromGlobal(QCursor.pos())
+        mouse = QCursor.pos()
         if kind != "balloon":
             for _ in range(50):
                 pos = QPoint(random.randint(area.left(), area.right()), random.randint(area.top(), area.bottom()))
@@ -395,6 +394,42 @@ class DesktopGames:
             self.show(f"+{paid}", self.pos, now, self.art if self.kind == "ditto" else None)
         return bool(hit)
 
+    def looks(self, now):
+        """What paint() will show and where, so that the overlay draws it again only after a change."""
+        frame = int(time.monotonic()*8)  # The step that sprite() uses
+        found = {}
+
+        def add(name, key, *rects):
+            area = QRect()
+            for r in rects:
+                area = area.united(r)
+            found[name] = Part(key, area.adjusted(-3, -3, 3, 3))
+
+        if self.pond:
+            actor = self.overlay.actors.get(self.fisher)
+            add("pond", (int(now/.45), bool(self.bite), actor and (frame, id(actor.sprite_set), int(math.sin(now*5)*4))),
+                self.pond)
+        if self.event:
+            x, y = self.pos.x(), self.pos.y()
+            key, rects = (self.kind, x, y, frame), [box(x, y, 60, 60)]
+            if self.kind == "balloon":
+                rects.append(box(x, self.anchor.y()-172, 66, 58))
+            elif self.kind == "snorlax":
+                key += (self.hits,)
+                rects += [box(x, y, 142, 150), box(x, y-89, 96, 30)]
+            else:
+                rects.append(box(x, y, self.size, self.size))
+                a = self.overlay.actors.get(self.target) if self.kind == "ditto" else None
+                if a:
+                    key += (a.action, a.direction, self.tell == "glitch" and (now-self.started)%1.7 > 1.5)
+            add("event", key, *rects)
+        if self.notice:
+            text, point, since, art = self.notice
+            x, y, dy = point.x(), point.y(), int((now-since)*20)
+            add("notice", (text, x, y, dy, art and frame), box(x, y, 76, 76), box(x, y, 60+2*dy, 60+2*dy),
+                box(x, y-40-dy, max(68, len(text)*11), 29))
+        return found
+
     def paint(self, p, now):
         p.setPen(Qt.PenStyle.NoPen)
         if self.pond:
@@ -416,6 +451,7 @@ class DesktopGames:
                 label(p, box(x, y, 195, 40), L("포켓몬을 끌어오세요", "Drop a Pokémon here"))
         if self.event:
             x, y = self.pos.x(), self.pos.y()
+            p.setPen(Qt.PenStyle.NoPen)  # The pond's labels leave theirs behind
             # A nearly transparent backing keeps pixel-art gaps clickable on layered Win32 windows.
             p.fillRect(box(x, y, 60, 60), QColor(0, 0, 0, 1))
             if self.kind == "balloon":

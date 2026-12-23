@@ -38,7 +38,7 @@ Your Pokémon, Pokédex, and coins carry over.
 
 <p align="center"><img src="images/en/home.png" width="360" alt="Home tab"></p>
 
-Click the Poké Ball in the macOS menu bar, or in the Windows system tray, to open the window. Press the book button next to the title to open a short version of this guide inside the app.
+Click the Egg (🥚) in the macOS menu bar, or the Poké Ball in the Windows system tray, to open the window. Press the book button next to the title to open a short version of this guide inside the app.
 
 | Tab | What it is for |
 | :--- | :--- |
@@ -209,11 +209,15 @@ To use `Send to Professor`, right-click a Pokémon on the Party tab on macOS, or
 
 ## Friends
 
-1. Send a friend the 6-character code on your Friends tab. No account or sign-in is needed.
-2. Enter a friend's code to see their party. macOS and Windows work together.
+1. Press `Start Sharing My Profile` on the Friends tab to get your 6-character code, then send it to a friend. No account or sign-in is needed.
+2. Enter a friend's code to see their party. macOS and Windows work together. You can do this without sharing your own profile.
 3. Press `Invite` to bring a friend's Lead Pokémon to your desktop. Up to three can visit at once.
 
-**Changing your name:** on macOS, press `Setup` on the Friends tab to show the `Name` field. On Windows, the field is already there. Type your name, then press `Sync Now` to save it and share it with friends.
+**What others can see:** your name, operating system, roaming party (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Anyone with your code can see it, and it updates by itself while sharing is on. Token counts are shown only if you turn them on.
+
+**To stop:** press `Stop Sharing`. Updates stop and your profile on the server is emptied. If that fails, a `Clear Server Profile` button stays there, so press it again when you are online. Friends may see the old profile until their app refreshes.
+
+**Changing your name:** type it in the `Name` field, then press `Enter` on macOS or `Save` on Windows. While you are sharing on macOS, press `Setup` to show the field. If sharing is on, friends get the new name right away.
 
 Pokémon you first see in a friend's party are marked with a faded Poké Ball in your Pokédex.
 
@@ -233,8 +237,11 @@ No. Time keeps passing while it is off. If the time is up when you come back, yo
 **Will it get in the way of my work?**
 Pokémon stay on the desktop, behind your windows. Sound is off by default, and you can turn off desktop events in the settings.
 
-**Does it read my prompts or code?**
-No. It only reads token counts, on your own computer. See [Privacy](../README.en.md#privacy--network-transparency).
+**Why is today's number larger than the tokens counted for growth?**
+That is expected. Today's number counts from midnight, while growth only counts tokens used after you first opened the app. If you used 1M before installing and 200K after, today shows 1.2M and growth shows 200K.
+
+**Does it save or send my prompts or code?**
+No. It only takes the token numbers from log files on your own computer. See [Privacy](../README.en.md#privacy--network-transparency).
 
 **Can I continue on another computer?**
 Yes, with Cloud Save in the settings. It needs a GitHub token with the `gist` permission.

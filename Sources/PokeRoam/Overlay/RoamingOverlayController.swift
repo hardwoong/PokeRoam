@@ -28,7 +28,7 @@ final class RoamingActor {
     var spriteSet: PokemonSpriteSet?
 
     let rootLayer: CALayer
-    let shadowLayer: CALayer
+    let shadowLayer: CAShapeLayer
     let spriteLayer: CALayer
     let cloudLayers: [CALayer]
     let bubbleLayer: CATextLayer
@@ -76,8 +76,9 @@ final class RoamingActor {
         let root = CALayer()
         root.actions = Self.disabledActions
 
-        let shadow = CALayer()
-        shadow.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        let shadow = CAShapeLayer()
+        shadow.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        shadow.fillColor = NSColor.black.withAlphaComponent(0.22).cgColor
         shadow.actions = Self.disabledActions
 
         let sprite = CALayer()
@@ -144,8 +145,9 @@ final class RoamingActor {
         let root = CALayer()
         root.actions = Self.disabledActions
 
-        let shadow = CALayer()
-        shadow.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        let shadow = CAShapeLayer()
+        shadow.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        shadow.fillColor = NSColor.black.withAlphaComponent(0.22).cgColor
         shadow.actions = Self.disabledActions
 
         let sprite = CALayer()
@@ -1033,13 +1035,16 @@ final class RoamingOverlayController {
                 cloud.zPosition = sin(phase) > 0 ? -1 : 0
             }
 
-            let shadowScale: CGFloat = isDragged ? 0.72 : 1.0
-            let shadowW = max(w * 0.44, 18) * shadowScale
-            let shadowH = max(shadowW * 0.34, 6) * shadowScale
-            actor.shadowLayer.bounds = CGRect(x: 0, y: 0, width: shadowW, height: shadowH)
-            actor.shadowLayer.cornerRadius = shadowH / 2
-            actor.shadowLayer.opacity = isDragged ? 0.55 : 1.0
-            actor.shadowLayer.position = CGPoint(x: 0, y: -h * 0.33 - (isDragged ? 8 : 0))
+            if let shadow = actor.spriteSet?.groundShadow(of: clip, width: w, height: h) {
+                let k: CGFloat = isDragged ? 0.72 : 1.0
+                let oval = CGRect(x: 0, y: 0, width: shadow.size.width * k, height: shadow.size.height * k)
+                if actor.shadowLayer.bounds != oval {
+                    actor.shadowLayer.bounds = oval
+                    actor.shadowLayer.path = CGPath(ellipseIn: oval, transform: nil)
+                }
+                actor.shadowLayer.opacity = isDragged ? 0.55 : 1.0
+                actor.shadowLayer.position = CGPoint(x: 0, y: -shadow.drop - (isDragged ? 8 : 0))
+            }
 
             actor.bubbleLayer.position = CGPoint(x: 0, y: h * 0.56 + (isDragged ? 22 : 10))
             actor.nameLayer.position = CGPoint(x: 0, y: -h * 0.45 - (isDragged ? 18 : 10))

@@ -183,15 +183,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Start local read-only Claude Code + Antigravity token tracker
         TokenTracker.shared.startPolling(interval: 25.0)
 
-        // Refresh friends, publish my Friend Code profile & check app updates on launch & every 10 minutes
-        store.refreshAllFriends()
-        store.publishMyProfile(force: false)
-        store.checkForAppUpdate()
+        // Refresh friends, send my profile if I share it & check app updates on launch & every 10 minutes
+        store.syncWithNetwork()
         friendSyncTimer = Timer.scheduledTimer(withTimeInterval: 600.0, repeats: true) { _ in
             Task { @MainActor in
-                GameStore.shared.refreshAllFriends()
-                GameStore.shared.publishMyProfile(force: false)
-                GameStore.shared.checkForAppUpdate()
+                GameStore.shared.syncWithNetwork()
             }
         }
 

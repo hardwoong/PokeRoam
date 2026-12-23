@@ -127,6 +127,6 @@ extension PokemonSpriteSet {
                 name: clip.name, frameWidth: clip.frameWidth, frameHeight: clip.frameHeight, durations: clip.durations,
                 frames: clip.frames.map { row in row.map { FrontArt.outlined($0, kind: kind) } }
             )
-        })
+        }, shadowSize: shadowSize)
     }
 }

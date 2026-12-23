@@ -682,9 +682,13 @@ struct MenuBarPopoverView: View {
             }
 
             HStack {
-                Text(L("누적 추적 토큰: \(formatTokens(store.state.totalTokensTracked))", "Total tracked: \(formatTokens(store.state.totalTokensTracked))"))
+                Text(L("추적 시작 후 성장에 반영: \(formatTokens(store.state.totalTokensTracked))", "Counted for growth since tracking began: \(formatTokens(store.state.totalTokensTracked))"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .help(L(
+                        "오늘 숫자는 자정부터 쓴 양이에요. 앱을 처음 켜기 전에 쓴 양은 성장에 반영되지 않아서, 첫날에는 오늘 숫자가 더 클 수 있어요.",
+                        "Today's number counts from midnight. Tokens used before the first launch do not count for growth, so today's number can be larger on the first day."
+                    ))
                 Spacer()
                 if let last = store.lastTokenScanDate {
                     Text(L("동기화 \(Self.timeFormatter.string(from: last))", "Synced \(Self.timeFormatter.string(from: last))"))
@@ -1963,13 +1967,162 @@ struct MenuBarPopoverView: View {
 
     // MARK: - Friends Tab (Cross-Platform Secret Gist)
 
+    /// Saves the fields. They only go to the server while sharing is on.
+    private func applyShareSettings(shareTokens: Bool? = nil, savesPAT: Bool = false) {
+        store.updateFriendShareConfig(
+            nickname: uiState.friendNicknameInput,
+            shareTokens: shareTokens,
+            token: savesPAT && !uiState.friendTokenInput.isEmpty ? uiState.friendTokenInput : nil
+        )
+        if store.state.friendShare.sharingEnabled {
+            store.publishMyProfile()
+        } else if savesPAT {
+            store.friendStatusMessage = L("이 컴퓨터에 저장했어요.", "Saved on this computer.")
+        }
+    }
+
+    private func shareButton(_ title: String, tint: Color, staysEnabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(tint.opacity(0.22))
+                .foregroundStyle(tint)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isPublishingProfile && !staysEnabled)
+    }
+
+    /// What goes into my profile. Shown next to the start button, and under Setup while sharing is on.
+    @ViewBuilder private var shareFields: some View {
+        HStack(spacing: 6) {
+            Text(L("닉네임", "Name"))
+                .font(.caption)
+                .frame(width: 44, alignment: .leading)
+            TextField(L("트레이너", "Trainer"), text: $uiState.friendNicknameInput)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption)
+                .onSubmit { applyShareSettings() }
+        }
+        Toggle(
+            L("오늘 사용량과 성장에 반영된 토큰도 친구에게 공유", "Also share today's tokens and tokens counted for growth"),
+            isOn: Binding(
+                get: { store.state.friendShare.shareTokens },
+                set: { applyShareSettings(shareTokens: $0) }
+            )
+        )
+        .font(.caption2)
+    }
+
+    /// My profile leaves this Mac only after the start button. The code appears once friends can find me with it.
+    @ViewBuilder private var shareControls: some View {
+        let share = store.state.friendShare
+        if share.sharingEnabled {
+            if let ts = share.lastPublishedAt {
+                HStack(spacing: 8) {
+                    Text(share.friendCode)
+                        .font(.system(.title3, design: .monospaced).weight(.bold))
+                        .foregroundStyle(.teal)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.teal.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .textSelection(.enabled)
+                    shareButton(L("코드 복사", "Copy Code"), tint: .teal) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(share.friendCode, forType: .string)
+                        store.friendStatusMessage = L("친구 코드(\(share.friendCode))를 복사했어요!", "Copied Friend Code (\(share.friendCode))!")
+                    }
+                    Spacer()
+                    Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(L("프로필이 서버에 올라가면 친구 코드가 여기에 나와요.", "Your Friend Code appears here once your profile is on the server."))
+                    .font(.caption)
+            }
+            HStack(spacing: 8) {
+                shareButton(store.isPublishingProfile ? L("올리는 중…", "Uploading…") : L("지금 갱신", "Sync Now"), tint: .accentColor) {
+                    applyShareSettings(savesPAT: true)
+                }
+                shareButton(L("공유 중지", "Stop Sharing"), tint: .orange, staysEnabled: true) { store.stopSharing() }
+                Spacer()
+            }
+        } else {
+            Text(L(
+                "친구가 내 코드로 내 포켓몬을 부를 수 있게 해요. 시작하기 전에는 내 프로필을 보내지 않아요.",
+                "Lets friends invite your Pokémon with your code. Your profile is not sent until you start."
+            ))
+            .font(.caption)
+            .fixedSize(horizontal: false, vertical: true)
+            Text(L(
+                "보내는 것: 닉네임, 운영체제(macOS), 활동 파티(종, 레벨, 성별, 이로치, 폼), 도감과 이로치와 보유 수. 코드를 아는 사람은 누구나 볼 수 있고, 켜 두는 동안 파티가 바뀌면 자동으로 갱신돼요.",
+                "What is sent: your name, your system (macOS), your roaming party (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Anyone with the code can see it, and it updates by itself while sharing is on."
+            ))
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            shareFields
+            HStack(spacing: 8) {
+                shareButton(L("내 프로필 공유 시작", "Start Sharing My Profile"), tint: .teal) {
+                    store.updateFriendShareConfig(nickname: uiState.friendNicknameInput, token: nil)
+                    store.startSharing()
+                }
+                Spacer()
+            }
+            if share.lastPublishedAt != nil {
+                Divider()
+                Text(L(
+                    "전에 올린 프로필이 서버에 남아 있어요. 비우면 닉네임과 파티가 서버에서 지워져요. 친구 앱에는 새로고침하기 전까지 보일 수 있어요.",
+                    "A profile uploaded earlier is still on the server. Clearing it removes your name and party there. Friends may still see it until their app refreshes."
+                ))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if share.gistId != nil {
+                    Text(L("예전에 Gist로 공유한 프로필은 GitHub에서 직접 지워 주세요.", "A profile you once shared as a Gist has to be deleted on GitHub."))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    shareButton(store.isPublishingProfile ? L("비우는 중…", "Clearing…") : L("서버 프로필 비우기", "Clear Server Profile"), tint: .orange) {
+                        store.clearSharedProfile()
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    /// Shown while a profile under an earlier code is still waiting to be emptied.
+    @ViewBuilder private var abandonedNotice: some View {
+        if !store.state.friendShare.abandonedProfiles.isEmpty {
+            Divider()
+            Text(L(
+                "클라우드 세이브를 불러오기 전에 쓰던 코드의 프로필이 아직 서버에 남아 있어요. 비워질 때까지 자동으로 다시 시도해요.",
+                "The profile under the code you used before loading the cloud save is still on the server. Clearing it is tried again automatically until it works."
+            ))
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                shareButton(L("지금 다시 비우기", "Try Clearing Now"), tint: .orange) { store.emptyAbandonedProfiles() }
+                Spacer()
+            }
+        }
+    }
+
     private var friendsTab: some View {
         ScrollView {
             VStack(spacing: 10) {
                 // 1. My Friend Code Card (Zero-Setup Cloudflare Sync)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(L("🤝 내 친구 코드", "🤝 My Friend Code"))
+                        Text(L("🤝 내 프로필 공유", "🤝 Share My Profile"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Button(uiState.showShareSetup ? L("접기", "Hide") : L("설정", "Setup")) {
@@ -1979,108 +2132,12 @@ struct MenuBarPopoverView: View {
                         .buttonStyle(.link)
                     }
 
-                    HStack(spacing: 8) {
-                        Text(store.state.friendShare.friendCode)
-                            .font(.system(.title3, design: .monospaced).weight(.bold))
-                            .foregroundStyle(.teal)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.teal.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .textSelection(.enabled)
-
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(store.state.friendShare.friendCode, forType: .string)
-                            store.friendStatusMessage = L("친구 코드(\(store.state.friendShare.friendCode))를 복사했어요!", "Copied Friend Code (\(store.state.friendShare.friendCode))!")
-                            if store.state.friendShare.lastPublishedAt == nil {
-                                store.publishMyProfile(force: true)
-                            }
-                        } label: {
-                            Text(L("코드 복사", "Copy Code"))
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.teal.opacity(0.22))
-                                .foregroundStyle(.teal)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            store.updateFriendShareConfig(
-                                nickname: uiState.friendNicknameInput,
-                                autoPublish: store.state.friendShare.autoPublish,
-                                token: uiState.friendTokenInput.isEmpty ? nil : uiState.friendTokenInput
-                            )
-                            store.publishMyProfile(force: true)
-                        } label: {
-                            Text(store.isPublishingProfile ? L("동기화 중…", "Syncing…") : L("지금 갱신", "Sync Now"))
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.accentColor.opacity(0.22))
-                                .foregroundStyle(Color.accentColor)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(store.isPublishingProfile)
-
-                        Spacer()
-                        if let ts = store.state.friendShare.lastPublishedAt {
-                            Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: ts)))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    shareControls
+                    abandonedNotice
 
                     if uiState.showShareSetup {
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                Text(L("닉네임", "Name"))
-                                    .font(.caption)
-                                    .frame(width: 44, alignment: .leading)
-                                TextField(L("트레이너", "Trainer"), text: $uiState.friendNicknameInput)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.caption)
-                                    .onSubmit {
-                                        store.updateFriendShareConfig(
-                                            nickname: uiState.friendNicknameInput,
-                                            autoPublish: store.state.friendShare.autoPublish,
-                                            token: nil
-                                        )
-                                        store.publishMyProfile(force: true)
-                                    }
-                            }
-                            Toggle(
-                                L("부화·진화·레벨업 시 자동 갱신", "Auto-sync party updates"),
-                                isOn: Binding(
-                                    get: { store.state.friendShare.autoPublish },
-                                    set: { val in
-                                        store.updateFriendShareConfig(
-                                            nickname: uiState.friendNicknameInput,
-                                            autoPublish: val,
-                                            token: nil
-                                        )
-                                    }
-                                )
-                            )
-                            .font(.caption2)
-                            Toggle(
-                                L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"),
-                                isOn: Binding(
-                                    get: { store.state.friendShare.shareTokens },
-                                    set: { val in
-                                        store.updateFriendShareConfig(
-                                            nickname: uiState.friendNicknameInput,
-                                            autoPublish: store.state.friendShare.autoPublish,
-                                            shareTokens: val,
-                                            token: nil
-                                        )
-                                    }
-                                )
-                            )
-                            .font(.caption2)
+                            if store.state.friendShare.sharingEnabled { shareFields }
 
                             Divider().padding(.vertical, 2)
 
@@ -2116,10 +2173,14 @@ struct MenuBarPopoverView: View {
                                 }
                                 .buttonStyle(.borderless)
                                 .help(L("클립보드에서 붙여넣기", "Paste from clipboard"))
+
+                                Button(L("저장", "Save")) { applyShareSettings(savesPAT: true) }
+                                    .font(.caption)
+                                    .controlSize(.small)
                             }
                             Text(L(
-                                "※ 친구 기능은 토큰 없이 6자리 코드만으로 동작합니다. 닉네임·활동 포켓몬·도감 수만 동기화됩니다.",
-                                "* Friend sync works with just your 6-char code—no GitHub token needed. Only nickname, roaming party, and Dex count are synced."
+                                "※ 클라우드 PAT는 세이브 백업에만 씁니다. 친구 기능에는 필요 없어요.",
+                                "* The Cloud PAT is only for save backups. Friends work without it."
                             ))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -2269,7 +2330,7 @@ struct MenuBarPopoverView: View {
                 }
 
                 if let todayTok = prof.todayTokens {
-                    let totalPart = prof.totalTokens.map { L(" · 누적 \(formatTokens($0))", " · Total \(formatTokens($0))") } ?? ""
+                    let totalPart = prof.totalTokens.map { L(", 성장 반영 \(formatTokens($0))", ", for growth \(formatTokens($0))") } ?? ""
                     Text(L("⚡ 오늘 \(formatTokens(todayTok))\(totalPart)", "⚡ Today \(formatTokens(todayTok))\(totalPart)"))
                         .font(.caption2.monospacedDigit().weight(.medium))
                         .foregroundStyle(.orange)

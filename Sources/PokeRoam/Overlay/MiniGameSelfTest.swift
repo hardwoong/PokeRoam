@@ -120,11 +120,16 @@ enum MiniGameSelfTest {
 
     // MARK: Run
 
-    /// MINIGAME_TEST_PART=events|games|forms|soak runs one part, so the parts can run side by side on separate saves.
+    /// MINIGAME_TEST_PART=events|games|forms|soak|share runs one part, so the parts can run side by side on separate saves.
     private static func run() async {
         let part = ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] ?? "all"
         func includes(_ name: String) -> Bool { part == "all" || part == name }
 
+        if part == "share" {
+            await testSharing()
+            await snapshotSharing()
+            return
+        }
         store.onOverlayConfigChanged = { stage.syncActorsWithStore() }
         stage.startHeadless(clock: { now })
         check(!store.roamingPokemon.isEmpty, "test save has roaming Pokémon")
@@ -164,9 +169,41 @@ enum MiniGameSelfTest {
             await testBerryGame()
             await testConflicts()
         }
-        if includes("forms") { await testSpecialForms() }
+        if includes("forms") {
+            await testGroundShadows()
+            await testSpecialForms()
+        }
         if includes("soak") || part == "offline" { await testSoak() }
         await snapshotUI()
+    }
+
+    /// The shadow stays at the feet, even in sprites with a lot of empty space in their frames.
+    private static func testGroundShadows() async {
+        let saved = store.state
+        guard let slot = saved.owned.firstIndex(where: \.isRoaming) else { return check(false, "shadows need a pet") }
+        for (speciesId, width) in [(12, 20.0), (162, 20.0), (143, 31.0), (781, 31.0), (312, 11.0)] {
+            let pet = OwnedPokemon(id: UUID(), speciesId: speciesId, isShiny: false, hatchedAt: Date(), growthEP: 0, isRoaming: true)
+            store.state = saved
+            store.state.owned[slot] = pet
+            stage.syncActorsWithStore()
+            guard await waitFor("\(speciesId) sprites", { stage.actor(pet.id)?.spriteSet != nil }),
+                  let actor = stage.actor(pet.id) else { continue }
+            let scale = CGFloat(store.state.settings.spriteScale)
+            actor.position = CGPoint(x: stage.stageBounds.midX, y: stage.stageBounds.midY)
+            actor.behavior = .scripted
+            for action in SpriteAction.allCases {
+                actor.currentAction = action
+                stage.renderActor(actor, now: now, dt: 0.01)
+                let shadow = actor.shadowLayer
+                check(abs(shadow.position.y + 5 * scale) < 0.01 && abs(shadow.bounds.width - CGFloat(width) * scale) < 0.01
+                    && shadow.path?.boundingBox == shadow.bounds, "\(speciesId) \(action.rawValue) shadow")
+                snapshot("shadow_\(speciesId)_\(action.rawValue)", crop: box(actor.position, 260, 260))
+            }
+            actor.behavior = .idle(until: now + 1)
+        }
+        store.state = saved
+        stage.syncActorsWithStore()
+        _ = await waitFor("party sprites") { stage.availablePartyActors.count == store.roamingPokemon.count }
     }
 
     /// Every Mega and Gigantamax form shows its own look on the desktop, never the ordinary sprite.
@@ -305,18 +342,20 @@ enum MiniGameSelfTest {
     }
 
     /// Draws the new cards without showing a window.
-    private static func snapshotUI() async {
+    private static func draw<V: View>(_ name: String, _ view: V) async {
         guard let dir = snapshotDir else { return }
-        func draw<V: View>(_ name: String, _ view: V) async {
-            let host = NSHostingView(rootView: view.padding(10).background(Color(nsColor: .windowBackgroundColor)))
-            host.frame = CGRect(origin: .zero, size: host.fittingSize)
-            host.layoutSubtreeIfNeeded()
-            try? await Task.sleep(nanoseconds: 700_000_000)  // thumbnails load asynchronously
-            host.layoutSubtreeIfNeeded()
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-            host.cacheDisplay(in: host.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
-        }
+        let host = NSHostingView(rootView: view.padding(10).background(Color(nsColor: .windowBackgroundColor)))
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        try? await Task.sleep(nanoseconds: 700_000_000)  // thumbnails load asynchronously
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+    }
+
+    private static func snapshotUI() async {
+        guard snapshotDir != nil else { return }
         store.state.miniGameStats.activeCoinsToday = 130
         let ui = PopoverUIState()
         for tab in [MainTab.home, .friends, .games, .settings] {
@@ -371,6 +410,353 @@ enum MiniGameSelfTest {
         }
         await draw("ui_settings", MiniGameSettingsCard(store: store).frame(width: 366))
         await draw("ui_debug", MiniGameDebugCard(store: store))
+    }
+
+    // MARK: Profile sharing (needs scripts/sync_test_server.mjs)
+
+    private struct Upload: Decodable {
+        let code: String
+        let status: Int
+        let profile: FriendProfile
+    }
+
+    private static func server(_ path: String) async -> Data {
+        guard let base = FriendSyncService.testServerURL, let url = URL(string: base + path) else { return Data() }
+        return (try? await URLSession.shared.data(from: url).0) ?? Data()
+    }
+
+    private static func uploads() async -> [Upload] {
+        (try? JSONDecoder().decode([Upload].self, from: await server("/__log"))) ?? []
+    }
+
+    private static func onServer(_ code: String) async -> FriendProfile? {
+        try? JSONDecoder().decode(FriendProfile.self, from: await server("/api/profile/\(code)"))
+    }
+
+    private static func settled() async {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        _ = await waitFor("the sync to finish") { !store.isPublishingProfile }
+    }
+
+    private static func isEmpty(_ p: FriendProfile?) -> Bool {
+        guard let p else { return false }
+        return p.roaming.isEmpty && p.nickname == "트레이너" && p.discoveredCount == 0 && p.shinyCount == 0
+            && p.totalOwned == 0 && p.todayTokens == nil && p.totalTokens == nil
+    }
+
+    private static func testSharing() async {
+        guard FriendSyncService.testServerURL?.hasPrefix("http://127.0.0.1:") == true else {
+            check(false, "POKEROAM_SYNC_URL must point at scripts/sync_test_server.mjs")
+            return
+        }
+        // Saves from before 2.0, where uploading was on without asking
+        for (name, published) in [("used", #","lastPublishedAt":1766000000"#), ("never uploaded", "")] {
+            let old = #"{"coins":77,"friendShare":{"nickname":"레드","friendCode":"ABC234","deviceSecret":"0123456789abcdef0123","autoPublish":true,"shareTokens":true\#(published)}}"#
+            guard let decoded = try? JSONDecoder().decode(PersistedState.self, from: Data(old.utf8)),
+                  let written = try? JSONEncoder().encode(decoded),
+                  let json = try? JSONSerialization.jsonObject(with: written) as? [String: Any],
+                  let share = json["friendShare"] as? [String: Any] else {
+                check(false, "\(name): old save loads")
+                continue
+            }
+            let mine = decoded.friendShare
+            check(!mine.sharingEnabled, "\(name): an old save does not share")
+            check(mine.friendCode == "ABC234" && mine.deviceSecret == "0123456789abcdef0123" && mine.nickname == "레드"
+                && mine.shareTokens && decoded.coins == 77, "\(name): code, secret, name, choices and coins are kept")
+            check((mine.lastPublishedAt != nil) == !published.isEmpty, "\(name): knows whether the server has a profile")
+            check(share["autoPublish"] as? Bool == false && share["sharingEnabled"] as? Bool == false, "\(name): an older version reading it stays quiet")
+        }
+
+        // Its own party, so that the result does not depend on the save (a new one, or one with no Pokémon out)
+        store.state.owned = [25, 133, 94].map {
+            OwnedPokemon(id: UUID(), speciesId: $0, isShiny: false, hatchedAt: Date(), growthEP: 5_000, isRoaming: true)
+        }
+
+        // Nothing is uploaded before the start button, whatever else happens
+        _ = await server("/__mode?reset=1")
+        store.state.friendShare = FriendShareConfig()
+        store.syncWithNetwork()
+        store.publishMyProfile()
+        store.updateFriendShareConfig(nickname: "그린", shareTokens: true, token: nil)
+        store.publishMyProfile(force: false)
+        store.toggleRoaming(for: store.roamingPokemon[0].id)
+        store.addFriend(sourceInput: "ZZZ999")
+        await settled()
+        check(await uploads().isEmpty, "no upload before the start button")
+        store.updateFriendShareConfig(nickname: "그린", shareTokens: false, token: nil)
+
+        store.startSharing()
+        await settled()
+        var code = store.state.friendShare.friendCode
+        var seen = await onServer(code)
+        check(await uploads().count == 1 && seen?.nickname == "그린" && seen?.roaming.count == store.roamingPokemon.count, "start uploads the profile")
+        check(seen?.todayTokens == nil && seen?.totalTokens == nil, "token counts stay private")
+        check(store.state.friendShare.lastPublishedAt != nil, "the code can be shown")
+
+        store.stopSharing()
+        check(!store.state.friendShare.sharingEnabled, "stop works at once")
+        await settled()
+        check(isEmpty(await onServer(code)), "stop empties the server copy")
+        check(store.state.friendShare.lastPublishedAt == nil, "nothing left to clear")
+        let quiet = await uploads().count
+        store.syncWithNetwork()
+        store.publishMyProfile()
+        await settled()
+        check(await uploads().count == quiet, "no upload after stopping")
+
+        // Stop while an upload is still on its way
+        _ = await server("/__mode?delay=600&reset=1")
+        store.startSharing()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        store.stopSharing()
+        try? await Task.sleep(nanoseconds: 1_600_000_000)
+        await settled()
+        check(await uploads().map { $0.profile.roaming.isEmpty } == [false, true], "a running upload is followed by the clearing")
+        check(isEmpty(await onServer(code)) && store.state.friendShare.lastPublishedAt == nil, "a late upload does not bring the profile back")
+
+        // Change of mind while clearing
+        store.startSharing()
+        store.stopSharing()
+        store.startSharing()
+        try? await Task.sleep(nanoseconds: 2_600_000_000)
+        await settled()
+        seen = await onServer(code)
+        check(store.state.friendShare.sharingEnabled && seen?.roaming.isEmpty == false, "the last choice wins")
+
+        // The server is unreachable
+        _ = await server("/__mode?fail=1&reset=1")
+        store.stopSharing()
+        await settled()
+        check(!store.state.friendShare.sharingEnabled && store.state.friendShare.lastPublishedAt != nil, "a failed clearing is remembered")
+        store.saveNow()
+        let saved = try? JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(store.state))
+        check(saved?.friendShare.lastPublishedAt != nil && saved?.friendShare.sharingEnabled == false, "and survives a restart")
+        _ = await server("/__mode?reset=1")
+        store.clearSharedProfile()
+        await settled()
+        check(isEmpty(await onServer(code)) && store.state.friendShare.lastPublishedAt == nil, "clearing again works")
+
+        // A first upload that fails keeps the choice, hides the code and can still be stopped
+        store.state.friendShare = FriendShareConfig()
+        _ = await server("/__mode?fail=1&reset=1")
+        store.startSharing()
+        await settled()
+        check(store.state.friendShare.sharingEnabled && store.state.friendShare.lastPublishedAt == nil, "a failed start shows no code")
+        store.stopSharing()
+        await settled()
+        check(store.state.friendShare.lastPublishedAt != nil, "a doubtful upload can be cleared later")
+        _ = await server("/__mode?reset=1")
+
+        // A profile that an older version uploaded can be emptied without turning sharing on
+        store.state.friendShare = FriendShareConfig()
+        store.startSharing()
+        await settled()
+        code = store.state.friendShare.friendCode
+        store.state.friendShare.sharingEnabled = false
+        store.clearSharedProfile()
+        await settled()
+        check(isEmpty(await onServer(code)) && !store.state.friendShare.sharingEnabled, "an old upload can be emptied while sharing stays off")
+
+        // Someone else owns the code: sharing takes a new one, clearing must not
+        store.state.friendShare.deviceSecret = FriendSyncService.generateDeviceSecret()
+        store.state.friendShare.lastPublishedAt = 1
+        _ = await server("/__mode?reset=1")
+        store.clearSharedProfile()
+        await settled()
+        check(await uploads().map(\.status) == [403] && store.state.friendShare.friendCode == code, "clearing never claims another code")
+        store.startSharing()
+        await settled()
+        check(store.state.friendShare.friendCode != code && store.state.friendShare.lastPublishedAt != nil, "sharing moves to a free code")
+        store.state.friends.removeAll { $0.friendCode == "ZZZ999" }
+
+        // With no Pokémon out, there is still a profile to share and to take down
+        let party = store.state.owned
+        for i in store.state.owned.indices { store.state.owned[i].isRoaming = false }
+        store.publishMyProfile()
+        await settled()
+        seen = await onServer(store.state.friendShare.friendCode)
+        check(seen?.roaming.isEmpty == true && seen?.totalOwned == party.count, "an empty party can be shared")
+        store.stopSharing()
+        await settled()
+        check(isEmpty(await onServer(store.state.friendShare.friendCode)), "and emptied")
+        store.state.owned = party
+        await testRestoring()
+    }
+
+    /// A cloud save from another computer that shares under its own code, token counts included.
+    private static func otherSave() -> PersistedState {
+        var save = store.state
+        save.friendShare = FriendShareConfig()
+        save.friendShare.sharingEnabled = true
+        save.friendShare.shareTokens = true
+        return save
+    }
+
+    private static func freshShare(on: Bool) async {
+        _ = await server("/__mode?reset=1")
+        store.state.friendShare = FriendShareConfig()
+        guard on else { return }
+        store.startSharing()
+        await settled()
+        _ = await server("/__mode?reset=1")
+    }
+
+    private static func testRestoring() async {
+        // What to share stays the way this computer has it
+        await freshShare(on: false)
+        var save = otherSave()
+        store.restoreCloudSave(save, gistId: "test")
+        await settled()
+        check(await uploads().isEmpty && !store.state.friendShare.sharingEnabled && !store.state.friendShare.shareTokens
+            && store.state.friendShare.friendCode == save.friendShare.friendCode, "a restored save does not turn sharing on")
+
+        await freshShare(on: true)
+        var old = store.state.friendShare
+        save = otherSave()
+        store.restoreCloudSave(save, gistId: "test")
+        await settled()
+        var new = await onServer(save.friendShare.friendCode)
+        check(new?.roaming.isEmpty == false && new?.todayTokens == nil && new?.totalTokens == nil && !store.state.friendShare.shareTokens,
+              "a restored save does not turn token sharing on")
+        check(isEmpty(await onServer(old.friendCode)) && store.state.friendShare.abandonedProfiles.isEmpty, "the earlier code is emptied")
+        store.updateFriendShareConfig(nickname: "그린", shareTokens: true, token: nil)
+        save.friendShare.shareTokens = false
+        store.restoreCloudSave(save, gistId: "test")
+        await settled()
+        new = await onServer(save.friendShare.friendCode)
+        check(store.state.friendShare.shareTokens && new?.totalTokens != nil, "nor off")
+
+        // The server is unreachable while the code changes
+        await freshShare(on: true)
+        old = store.state.friendShare
+        _ = await server("/__mode?fail=1")
+        save = otherSave()
+        store.restoreCloudSave(save, gistId: "test")
+        await settled()
+        let waiting = [AbandonedProfile(code: old.friendCode, secret: old.deviceSecret)]
+        let saved = try? JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(store.state))
+        check(saved?.friendShare.abandonedProfiles == waiting, "an earlier code that could not be emptied is remembered")
+        store.syncWithNetwork()
+        await settled()
+        check(store.state.friendShare.abandonedProfiles == waiting, "and kept while it keeps failing")
+        store.restoreCloudSave(otherSave(), gistId: "test")
+        await settled()
+        check(store.state.friendShare.abandonedProfiles.count == 2, "a second restore keeps both")
+        check(await onServer(old.friendCode)?.roaming.isEmpty == false, "the earlier profile is still there")
+        _ = await server("/__mode")
+        store.syncWithNetwork()
+        await settled()
+        check(isEmpty(await onServer(old.friendCode)) && store.state.friendShare.abandonedProfiles.isEmpty, "the next sync empties it")
+
+        // The save brings back a code that was still waiting: it is in use again, so it must not be emptied
+        await freshShare(on: true)
+        let first = store.state
+        _ = await server("/__mode?fail=1")
+        store.restoreCloudSave(otherSave(), gistId: "test")
+        await settled()
+        _ = await server("/__mode")
+        save = first
+        save.friendShare.lastPublishedAt = nil
+        store.restoreCloudSave(save, gistId: "test")
+        check(!store.state.friendShare.abandonedProfiles.contains { $0.code == first.friendShare.friendCode }
+            && store.state.friendShare.lastPublishedAt != nil, "a code in use again is off the list")
+        await settled()
+        check(await onServer(first.friendShare.friendCode)?.roaming.isEmpty == false, "and keeps its profile")
+
+        // Restoring the same code does not forget that the server still has a profile
+        store.state.friendShare.sharingEnabled = false
+        store.restoreCloudSave(save, gistId: "test")
+        check(store.state.friendShare.lastPublishedAt != nil, "the clear button stays")
+
+        // The list of earlier codes belongs to this computer
+        await freshShare(on: false)
+        let done = AbandonedProfile(code: "DNE234", secret: "0123456789abcdef")
+        let mineToDo = AbandonedProfile(code: "TQD234", secret: "0123456789abcdef")
+        store.state.friendShare.abandonedProfiles = [mineToDo]
+        let backup = store.cloudSaveData().flatMap { try? JSONDecoder().decode(PersistedState.self, from: $0) }
+        check(backup?.friendShare.abandonedProfiles == [] && backup?.friendShare.friendCode == store.state.friendShare.friendCode,
+              "a backup does not carry the list")
+        save = otherSave()
+        save.friendShare.abandonedProfiles = [done]
+        _ = await server("/__mode?fail=1")
+        store.restoreCloudSave(save, gistId: "test")
+        await settled()
+        check(store.state.friendShare.abandonedProfiles == [mineToDo], "a backup neither adds to the list nor empties it")
+        check(await uploads().map(\.code) == [mineToDo.code], "and starts no cleaning of its own")
+
+        // A save brings one of the codes back while they are being emptied one by one
+        for (sharing, back) in [(true, 1), (false, 1), (true, 0)] {
+            await freshShare(on: false)
+            let codes = [AbandonedProfile(code: "ABA234", secret: "0123456789abcdef"), AbandonedProfile(code: "BAB234", secret: "0123456789abcdef")]
+            store.state.friendShare.sharingEnabled = sharing
+            store.state.friendShare.abandonedProfiles = codes
+            _ = await server("/__mode?delay=400")
+            store.emptyAbandonedProfiles()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            save = otherSave()
+            save.friendShare.friendCode = codes[back].code
+            save.friendShare.deviceSecret = codes[back].secret
+            store.restoreCloudSave(save, gistId: "test")
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            await settled()
+            let sent = await uploads().filter { $0.code == codes[back].code }.map { $0.profile.roaming.isEmpty }
+            // Number 0 was already on its way when the save arrived, so a new upload has to follow it
+            check(sent == (back == 0 ? [true, false] : sharing ? [false] : []), "code \(back) back in use, sharing \(sharing)")
+            check(store.state.friendShare.abandonedProfiles.isEmpty, "code \(back), sharing \(sharing): the rest is done")
+        }
+
+        // Stop goes ahead of the codes that are still waiting
+        await freshShare(on: true)
+        store.state.friendShare.abandonedProfiles = [mineToDo, done]
+        _ = await server("/__mode?delay=200")
+        store.emptyAbandonedProfiles()
+        store.stopSharing()
+        try? await Task.sleep(nanoseconds: 1_100_000_000)
+        await settled()
+        check(await uploads().map(\.code) == [mineToDo.code, store.state.friendShare.friendCode, done.code], "stop does not wait for the whole list")
+
+        // The code changes while an upload is on its way
+        for stopped in [false, true] {
+            await freshShare(on: false)
+            _ = await server("/__mode?delay=500")
+            store.startSharing()
+            old = store.state.friendShare
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if stopped { store.stopSharing() }
+            save = otherSave()
+            save.friendShare.lastPublishedAt = 1_766_000_000
+            store.restoreCloudSave(save, gistId: "test")
+            try? await Task.sleep(nanoseconds: 1_900_000_000)
+            await settled()
+            let sent = await uploads()
+            check(sent.filter { $0.code == old.friendCode }.map { $0.profile.roaming.isEmpty } == [false, true],
+                  "stopped \(stopped): the late upload is followed by the clearing")
+            check(isEmpty(await onServer(old.friendCode)) && store.state.friendShare.abandonedProfiles.isEmpty, "stopped \(stopped): nothing is left behind")
+            check(sent.filter { $0.code == save.friendShare.friendCode }.map { $0.profile.roaming.isEmpty } == (stopped ? [] : [false]),
+                  "stopped \(stopped): the new code is only touched when sharing")
+        }
+        _ = await server("/__mode?reset=1")
+    }
+
+    private static func snapshotSharing() async {
+        let ui = PopoverUIState()
+        ui.selectedTab = .friends
+        for lang in [AppLanguage.ko, .en] {
+            store.updateSettings { $0.language = lang }
+            store.friendStatusMessage = nil
+            for (name, on, published) in [("off", false, false), ("old", false, true), ("on", true, true), ("waiting", true, false)] {
+                store.state.friendShare.sharingEnabled = on
+                store.state.friendShare.lastPublishedAt = published ? 1_766_000_000 : nil
+                ui.showShareSetup = name == "on"
+                await draw("ui_share_\(name)_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            }
+            store.state.friendShare.abandonedProfiles = [AbandonedProfile(code: "ABC234", secret: "0123456789abcdef")]
+            await draw("ui_share_earlier_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            store.state.friendShare.abandonedProfiles = []
+        }
+        store.updateSettings { $0.language = .ko }
+        ui.selectedTab = .home
+        await draw("ui_share_home", MenuBarPopoverView(store: store, uiState: ui))
     }
 
     // MARK: Pure logic

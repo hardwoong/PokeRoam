@@ -476,6 +476,8 @@ class GameStore:
         self.local_app_version: str = load_local_version().version
         self.available_update: Optional[AppVersionInfo] = None
         self._last_auto_publish_ts: float = 0.0
+        self._profile_sync_queued: bool = False
+        self._abandoned_left: List[Tuple[str, str]] = []  # Still to try in this round
         self._last_published_sig: str = ""
         self.max_visiting_guests: int = 3
 
@@ -1640,19 +1642,172 @@ class GameStore:
     def update_friend_share_config(
         self,
         nickname: str,
-        auto_publish: bool,
         share_tokens: Optional[bool] = None,
         token: Optional[str] = None,
     ) -> None:
         self.friend_share.nickname = nickname.strip() or "트레이너"
-        self.friend_share.auto_publish = auto_publish
         if share_tokens is not None:
             self.friend_share.share_tokens = share_tokens
         if token is not None:
             self.friend_sync.save_token(token)
         self.save_now()
 
+    def sync_with_network(self) -> None:
+        """Runs at launch and every 10 minutes."""
+        self.refresh_all_friends()
+        self.publish_my_profile(force=False)
+        self.empty_abandoned_profiles()
+        self.check_for_app_update()
+
+    def start_sharing(self) -> None:
+        """The only way sharing turns on. Until then my profile never leaves this computer."""
+        self.friend_share.sharing_enabled = True
+        self.friend_share.last_published_at = None  # The code is shown again once this upload has arrived
+        self.save_now()
+        self.publish_my_profile()
+
+    def stop_sharing(self) -> None:
+        self.friend_share.sharing_enabled = False
+        # An upload that looked failed may still have arrived, so there is always something to clear
+        if self.friend_share.last_published_at is None:
+            self.friend_share.last_published_at = time.time()
+        self.save_now()
+        self.clear_shared_profile()
+
+    def clear_shared_profile(self) -> None:
+        """Overwrites the server copy with an empty profile. Also for profiles that versions before 2.0 uploaded."""
+        if self.friend_share.sharing_enabled:
+            return
+        if self.is_publishing_profile:
+            self._profile_sync_queued = True
+            return
+        self.is_publishing_profile = True
+        self._last_published_sig = ""
+        self.friend_status_message = L("서버의 프로필을 비우는 중…", "Clearing your profile on the server…")
+        self._emit_state_changed()
+        code, secret = self.friend_share.friend_code, self.friend_share.device_secret
+
+        def worker() -> None:
+            cleared = self._upload_empty_profile(code, secret)
+
+            def finish() -> None:
+                if cleared:
+                    if self._is_my_profile(code, secret):
+                        self.friend_share.last_published_at = None
+                    self.friend_status_message = L(
+                        "공유를 멈췄고 서버의 프로필도 비웠어요.",
+                        "Sharing is off, and your profile on the server is now empty.",
+                    )
+                    self.save_now()
+                else:
+                    self.friend_status_message = L(
+                        "공유는 멈췄지만 서버의 프로필을 비우지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.",
+                        "Sharing is off, but your profile on the server could not be cleared. Check your connection and try again.",
+                    )
+                self._profile_sync_finished()
+
+            self.main_thread_invoke(finish)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-sync-clear").start()
+
+    def empty_abandoned_profiles(self) -> None:
+        """Empties the profiles left under earlier codes after a cloud save brought another one.
+        Tried again at launch and every 10 minutes until the server has taken it."""
+        self._abandoned_left = list(self.friend_share.abandoned_profiles)
+        self._empty_next_abandoned()
+
+    def _empty_next_abandoned(self) -> None:
+        """Sends one request and comes back here through _profile_sync_finished for the next. The list is
+        checked again before each one, because a cloud save may have brought a code back into use meanwhile."""
+        if self.is_publishing_profile:
+            return
+        self._abandoned_left = [old for old in self._abandoned_left if old in self.friend_share.abandoned_profiles]
+        if not self._abandoned_left:
+            return
+        old = self._abandoned_left.pop(0)
+        self.is_publishing_profile = True
+        self._emit_state_changed()
+
+        def worker() -> None:
+            emptied = self._upload_empty_profile(*old)
+
+            def finish() -> None:
+                if emptied and old in self.friend_share.abandoned_profiles:
+                    self.friend_share.abandoned_profiles.remove(old)
+                    self.save_now()
+                if self.friend_share.abandoned_profiles:
+                    self.friend_status_message = L(
+                        "전에 쓰던 코드의 프로필을 아직 비우지 못했어요.",
+                        "The profile under your earlier code could not be cleared yet.",
+                    )
+                else:
+                    self.friend_status_message = L(
+                        "전에 쓰던 코드의 프로필을 서버에서 비웠어요.",
+                        "The profile under your earlier code is now empty.",
+                    )
+                self._profile_sync_finished()
+
+            self.main_thread_invoke(finish)
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-sync-empty").start()
+
+    def _abandon_profile(self, code: str, secret: str) -> None:
+        if code != self.friend_share.friend_code and (code, secret) not in self.friend_share.abandoned_profiles:
+            self.friend_share.abandoned_profiles.append((code, secret))
+
+    def _is_my_profile(self, code: str, secret: str) -> bool:
+        """A cloud save restored while a request is running may have brought another code."""
+        return (self.friend_share.friend_code, self.friend_share.device_secret) == (code, secret)
+
+    def _keep_share_choices(self, mine: FriendShareConfig) -> None:
+        """Runs right after a cloud save replaced `mine`. What to share is chosen on each computer."""
+        share = self.friend_share
+        share.sharing_enabled = mine.sharing_enabled
+        share.share_tokens = mine.share_tokens
+        self._last_published_sig = ""
+        # Earlier codes stay listed until their profiles are emptied, unless the save brings one of them back.
+        # The list belongs to this computer: one in a backup may already be done, or in use elsewhere.
+        earlier = mine.abandoned_profiles
+        share.abandoned_profiles = []
+        if mine.friend_code == share.friend_code:
+            if mine.last_published_at is not None:
+                share.last_published_at = mine.last_published_at
+        elif share.last_published_at is None and any(code == share.friend_code for code, _ in earlier):
+            share.last_published_at = time.time()
+        for old in earlier:
+            self._abandon_profile(*old)
+        if mine.friend_code != share.friend_code:
+            self._profile_sync_queued = False  # A waiting request was about the earlier code
+            if mine.sharing_enabled or mine.last_published_at is not None:
+                self._abandon_profile(mine.friend_code, mine.device_secret)
+
+    def _upload_empty_profile(self, code: str, secret: str) -> bool:
+        empty = FriendProfile(
+            version=1, nickname="트레이너", platform="windows", updated_at=time.time(),
+            discovered_count=0, shiny_count=0, total_owned=0, roaming=[],
+        )
+        try:
+            self.friend_sync.publish_to_worker(empty, code, secret, may_take_new_code=False)
+            return True
+        except Exception:
+            return False
+
+    def _profile_sync_finished(self) -> None:
+        """One request at a time. A choice made meanwhile is carried out right after it, so a late upload
+        can never bring back a profile the user has just taken down."""
+        self.is_publishing_profile = False
+        if self._profile_sync_queued:
+            self._profile_sync_queued = False
+            if self.friend_share.sharing_enabled:
+                self.publish_my_profile()
+            else:
+                self.clear_shared_profile()
+        self._empty_next_abandoned()
+        self._emit_state_changed()
+
     def publish_my_profile(self, force: bool = True) -> None:
+        if not self.friend_share.sharing_enabled:
+            return
         profile = self.build_my_friend_profile()
         sig_dict = profile.to_dict()
         sig_dict["updatedAt"] = 0
@@ -1660,11 +1815,12 @@ class GameStore:
 
         now = time.time()
         if not force:
-            if not self.friend_share.auto_publish or (now - self._last_auto_publish_ts) < 180.0:
+            if (now - self._last_auto_publish_ts) < 180.0:
                 return
             if self._last_published_sig and sig == self._last_published_sig:
                 return
         if self.is_publishing_profile:
+            self._profile_sync_queued = self._profile_sync_queued or force
             return
         self._last_auto_publish_ts = now
         self.is_publishing_profile = True
@@ -1681,36 +1837,44 @@ class GameStore:
             try:
                 final_code = self.friend_sync.publish_to_worker(profile, code, secret)
                 new_gid, new_url = existing_gid, self.friend_share.share_url
-                if token and existing_gid:
+                if token and existing_gid and self.friend_share.sharing_enabled:
                     try:
                         new_gid, new_url = self.friend_sync.publish_profile(profile, existing_gid, token)
                     except Exception:
                         pass
 
                 def on_ok() -> None:
+                    if not self._is_my_profile(code, secret):
+                        # This upload has just put my profile under a code I no longer use
+                        self._abandon_profile(final_code, secret)
+                        self.save_now()
+                        self.empty_abandoned_profiles()
+                        self._profile_sync_finished()
+                        return
                     self.friend_share.friend_code = final_code
                     self.friend_share.gist_id = new_gid
                     self.friend_share.share_url = new_url
                     self.friend_share.last_published_at = time.time()
                     self._last_published_sig = sig
-                    self.is_publishing_profile = False
-                    if force:
+                    if force and self.friend_share.sharing_enabled:
                         self.friend_status_message = L(
-                            f"동기화 완료! 친구 코드({final_code})를 공유해 보세요.",
-                            f"Synced! Share your Friend Code ({final_code}).",
+                            f"공유 중이에요. 친구에게 친구 코드({final_code})를 알려 주세요.",
+                            f"You're sharing. Give your friends your Friend Code ({final_code}).",
                         )
                     self.save_now()
-                    self._emit_state_changed()
+                    self._profile_sync_finished()
 
                 self.main_thread_invoke(on_ok)
             except Exception as e:
                 err_msg = str(e)
 
                 def on_err() -> None:
-                    self.is_publishing_profile = False
-                    if force:
-                        self.friend_status_message = err_msg
-                        self._emit_state_changed()
+                    if force and self.friend_share.sharing_enabled:
+                        self.friend_status_message = L(
+                            f"프로필을 올리지 못했어요. 잠시 뒤 자동으로 다시 시도해요. ({err_msg})",
+                            f"Your profile could not be uploaded. It will be tried again automatically. ({err_msg})",
+                        )
+                    self._profile_sync_finished()
 
                 self.main_thread_invoke(on_err)
 
@@ -1919,7 +2083,9 @@ class GameStore:
         self.cloud_sync_message = L("클라우드에 백업하는 중…", "Backing up to cloud…")
         self._emit_state_changed()
 
-        state_json = json.dumps(self._serialize_state_dict(), ensure_ascii=False, separators=(",", ":"))
+        save = self._serialize_state_dict()
+        save["friendShare"].pop("abandonedProfiles", None)  # Only this computer cleans up after itself
+        state_json = json.dumps(save, ensure_ascii=False, separators=(",", ":"))
         existing_gid = self.friend_share.cloud_save_gist_id
 
         def worker() -> None:
@@ -1981,7 +2147,9 @@ class GameStore:
                     self.inventory = ItemInventory.from_dict(d.get("inventory", {}))
                     self.next_egg_shiny_boost = bool(d.get("nextEggShinyBoost", False))
                     self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
+                    mine = self.friend_share
                     self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
+                    self._keep_share_choices(mine)
                     self.friend_share.cloud_save_gist_id = gid
                     self.friend_share.last_cloud_sync_at = time.time()
                     self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
@@ -1996,6 +2164,8 @@ class GameStore:
                     self.save_now()
                     if self.on_overlay_config_changed:
                         self.on_overlay_config_changed()
+                    self.publish_my_profile()
+                    self.empty_abandoned_profiles()
                     self._emit_state_changed()
 
                 self.main_thread_invoke(on_ok)

@@ -645,7 +645,7 @@ class DashboardWindow(QWidget):
         sl = QVBoxLayout(share_card)
         sl.setSpacing(6)
         hdr = QHBoxLayout()
-        self._share_hdr_lbl = QLabel(L("<b>🤝 내 친구 코드</b>", "<b>🤝 My Friend Code</b>"))
+        self._share_hdr_lbl = QLabel(L("<b>🤝 내 프로필 공유</b>", "<b>🤝 Share My Profile</b>"))
         hdr.addWidget(self._share_hdr_lbl)
         hdr.addStretch()
         self._tok_btn = QPushButton(L("클라우드 PAT", "Cloud PAT"))
@@ -655,6 +655,11 @@ class DashboardWindow(QWidget):
         )
         hdr.addWidget(self._tok_btn)
         sl.addLayout(hdr)
+
+        self._share_info_lbl = QLabel()
+        self._share_info_lbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        self._share_info_lbl.setWordWrap(True)
+        sl.addWidget(self._share_info_lbl)
 
         code_row = QHBoxLayout()
         self._friend_code_lbl = QLabel(self.store.friend_share.friend_code)
@@ -672,10 +677,37 @@ class DashboardWindow(QWidget):
 
         self._pub_btn = QPushButton(L("지금 갱신", "Sync Now"))
         self._pub_btn.setStyleSheet("background-color: #2E64B5; font-weight: bold; font-size: 11px;")
-        self._pub_btn.clicked.connect(self._on_publish_profile)
+        self._pub_btn.clicked.connect(self._on_save_share_settings)
         code_row.addWidget(self._pub_btn)
+
+        # My profile leaves this computer only after the start button
+        self._start_share_btn = QPushButton()
+        self._start_share_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
+        self._start_share_btn.clicked.connect(self._on_start_sharing)
+        code_row.addWidget(self._start_share_btn)
+        self._stop_share_btn = QPushButton()
+        self._stop_share_btn.setStyleSheet("background: rgba(245,158,11,0.24); color: #F59E0B; font-weight: bold; font-size: 11px;")
+        self._stop_share_btn.clicked.connect(self.store.stop_sharing)
+        code_row.addWidget(self._stop_share_btn)
+        self._clear_share_btn = QPushButton()
+        self._clear_share_btn.setStyleSheet("background: rgba(245,158,11,0.24); color: #F59E0B; font-weight: bold; font-size: 11px;")
+        self._clear_share_btn.clicked.connect(self.store.clear_shared_profile)
+        code_row.addWidget(self._clear_share_btn)
         code_row.addStretch()
         sl.addLayout(code_row)
+
+        # Shown while a profile under an earlier code is still waiting to be emptied
+        self._abandoned_lbl = QLabel()
+        self._abandoned_lbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        self._abandoned_lbl.setWordWrap(True)
+        sl.addWidget(self._abandoned_lbl)
+        abandoned_row = QHBoxLayout()
+        self._abandoned_btn = QPushButton()
+        self._abandoned_btn.setStyleSheet("background: rgba(245,158,11,0.24); color: #F59E0B; font-weight: bold; font-size: 11px;")
+        self._abandoned_btn.clicked.connect(self.store.empty_abandoned_profiles)
+        abandoned_row.addWidget(self._abandoned_btn)
+        abandoned_row.addStretch()
+        sl.addLayout(abandoned_row)
 
         r_nick = QHBoxLayout()
         self._nick_lbl = QLabel(L("닉네임", "Name"))
@@ -683,6 +715,10 @@ class DashboardWindow(QWidget):
         self._friend_nick_edit = QLineEdit(self.store.friend_share.nickname)
         self._friend_nick_edit.setPlaceholderText(L("트레이너", "Trainer"))
         r_nick.addWidget(self._friend_nick_edit, 1)
+        self._save_share_btn = QPushButton(L("저장", "Save"))
+        self._save_share_btn.setStyleSheet("font-size: 10px; padding: 3px 10px;")
+        self._save_share_btn.clicked.connect(self._on_save_share_settings)
+        r_nick.addWidget(self._save_share_btn)
         sl.addLayout(r_nick)
 
         r_tok = QHBoxLayout()
@@ -703,14 +739,10 @@ class DashboardWindow(QWidget):
         r_tok.addWidget(self._paste_tok_btn)
         sl.addLayout(r_tok)
 
-        self._chk_auto_pub = QCheckBox(L("부화·진화·레벨업 시 자동 갱신", "Auto-sync party updates"))
-        self._chk_auto_pub.setChecked(self.store.friend_share.auto_publish)
-        self._chk_auto_pub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-        sl.addWidget(self._chk_auto_pub)
-
-        self._chk_share_tokens = QCheckBox(L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"))
+        self._chk_share_tokens = QCheckBox(L("오늘 사용량과 성장에 반영된 토큰도 친구에게 공유", "Also share today's tokens and tokens counted for growth"))
         self._chk_share_tokens.setChecked(self.store.friend_share.share_tokens)
         self._chk_share_tokens.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        self._chk_share_tokens.clicked.connect(self._on_save_share_settings)
         sl.addWidget(self._chk_share_tokens)
 
         self._friend_status_lbl = QLabel("")
@@ -2058,14 +2090,25 @@ class DashboardWindow(QWidget):
             if txt:
                 self._friend_token_edit.setText(txt)
 
-    def _on_publish_profile(self) -> None:
+    def _save_share_fields(self) -> None:
         self.store.update_friend_share_config(
             nickname=self._friend_nick_edit.text(),
-            auto_publish=self._chk_auto_pub.isChecked(),
             share_tokens=self._chk_share_tokens.isChecked(),
             token=self._friend_token_edit.text(),
         )
-        self.store.publish_my_profile(force=True)
+
+    def _on_save_share_settings(self) -> None:
+        """The fields only go to the server while sharing is on."""
+        self._save_share_fields()
+        if self.store.friend_share.sharing_enabled:
+            self.store.publish_my_profile()
+        else:
+            self.store.friend_status_message = L("이 컴퓨터에 저장했어요.", "Saved on this computer.")
+            self._render_friends()
+
+    def _on_start_sharing(self) -> None:
+        self._save_share_fields()
+        self.store.start_sharing()
 
     def _on_copy_share_url(self) -> None:
         code = self.store.friend_share.friend_code
@@ -2075,8 +2118,6 @@ class DashboardWindow(QWidget):
         if cb is not None:
             cb.setText(code)
         self.store.friend_status_message = L(f"친구 코드({code})를 복사했어요!", f"Copied Friend Code ({code})!")
-        if not self.store.friend_share.last_published_at:
-            self.store.publish_my_profile(force=True)
         self._render_friends()
 
     def _on_add_friend(self) -> None:
@@ -2086,17 +2127,59 @@ class DashboardWindow(QWidget):
         self._friend_src_edit.clear()
         self.store.add_friend(raw)
 
-    def _render_friends(self) -> None:
-        self._friend_code_lbl.setText(self.store.friend_share.friend_code)
-        self._pub_btn.setEnabled(not self.store.is_publishing_profile)
-        self._pub_btn.setText(
-            L("동기화 중…", "Syncing…")
-            if self.store.is_publishing_profile
-            else L("지금 갱신", "Sync Now")
+    def _render_share_card(self) -> None:
+        share, busy = self.store.friend_share, self.store.is_publishing_profile
+        on, on_server = share.sharing_enabled, share.last_published_at is not None
+        # The code appears once friends can find me with it
+        self._friend_code_lbl.setText(share.friend_code)
+        self._friend_code_lbl.setVisible(on and on_server)
+        self._copy_url_btn.setVisible(on and on_server)
+        self._pub_btn.setVisible(on)
+        self._pub_btn.setEnabled(not busy)
+        self._pub_btn.setText(L("올리는 중…", "Uploading…") if busy else L("지금 갱신", "Sync Now"))
+        self._stop_share_btn.setVisible(on)
+        self._stop_share_btn.setText(L("공유 중지", "Stop Sharing"))
+        self._start_share_btn.setVisible(not on)
+        self._start_share_btn.setEnabled(not busy)
+        self._start_share_btn.setText(L("내 프로필 공유 시작", "Start Sharing My Profile"))
+        self._clear_share_btn.setVisible(not on and on_server)
+        self._clear_share_btn.setEnabled(not busy)
+        self._clear_share_btn.setText(L("비우는 중…", "Clearing…") if busy else L("서버 프로필 비우기", "Clear Server Profile"))
+        self._share_info_lbl.setVisible(not (on and on_server))
+        info = L("프로필이 서버에 올라가면 친구 코드가 여기에 나와요.", "Your Friend Code appears here once your profile is on the server.") if on else L(
+            "친구가 내 코드로 내 포켓몬을 부를 수 있게 해요. 시작하기 전에는 내 프로필을 보내지 않아요.\n"
+            "보내는 것: 닉네임, 운영체제(Windows), 활동 파티(종, 레벨, 성별, 이로치, 폼), 도감과 이로치와 보유 수. "
+            "코드를 아는 사람은 누구나 볼 수 있고, 켜 두는 동안 파티가 바뀌면 자동으로 갱신돼요.",
+            "Lets friends invite your Pokémon with your code. Your profile is not sent until you start.\n"
+            "What is sent: your name, your system (Windows), your roaming party (species, level, gender, shiny, form), "
+            "and your Pokédex, shiny, and owned counts. Anyone with the code can see it, and it updates by itself while sharing is on.",
         )
-        self._copy_url_btn.setVisible(True)
+        if on_server and not on:
+            info += "\n\n" + L(
+                "전에 올린 프로필이 서버에 남아 있어요. 비우면 닉네임과 파티가 서버에서 지워져요. 친구 앱에는 새로고침하기 전까지 보일 수 있어요.",
+                "A profile uploaded earlier is still on the server. Clearing it removes your name and party there. "
+                "Friends may still see it until their app refreshes.",
+            )
+            if share.gist_id:
+                info += " " + L(
+                    "예전에 Gist로 공유한 프로필은 GitHub에서 직접 지워 주세요.",
+                    "A profile you once shared as a Gist has to be deleted on GitHub.",
+                )
+        self._share_info_lbl.setText(info)
+        self._abandoned_lbl.setVisible(bool(share.abandoned_profiles))
+        self._abandoned_lbl.setText(L(
+            "클라우드 세이브를 불러오기 전에 쓰던 코드의 프로필이 아직 서버에 남아 있어요. 비워질 때까지 자동으로 다시 시도해요.",
+            "The profile under the code you used before loading the cloud save is still on the server. "
+            "Clearing it is tried again automatically until it works.",
+        ))
+        self._abandoned_btn.setVisible(bool(share.abandoned_profiles))
+        self._abandoned_btn.setEnabled(not busy)
+        self._abandoned_btn.setText(L("지금 다시 비우기", "Try Clearing Now"))
+
+    def _render_friends(self) -> None:
+        self._render_share_card()
         status_msg = self.store.friend_status_message or ""
-        if not status_msg and self.store.friend_share.last_published_at:
+        if not status_msg and self.store.friend_share.sharing_enabled and self.store.friend_share.last_published_at:
             ts = datetime.datetime.fromtimestamp(self.store.friend_share.last_published_at).strftime("%H:%M")
             status_msg = L(f"마지막 공유 {ts}", f"Last synced {ts}")
         self._friend_status_lbl.setText(status_msg)
@@ -2112,9 +2195,10 @@ class DashboardWindow(QWidget):
 
         if not self.store.friends:
             empty = QLabel(L(
-                "친구의 공유 주소(Gist URL 또는 ID)를 추가하면 친구의 파티·도감을 구경하고 "
-                "대표 포켓몬을 내 바탕화면으로 초대할 수 있어요.",
-                "Add a friend's Gist URL or ID to view their party & invite their Lead Pokémon onto your desktop.",
+                "친구의 6자리 코드를 추가하면 친구의 파티를 구경하고 대표 포켓몬을 내 바탕화면으로 초대할 수 있어요. "
+                "내 프로필을 공유하지 않아도 돼요.",
+                "Add a friend's 6-character code to see their party and invite their Lead Pokémon onto your desktop. "
+                "You don't have to share your own profile.",
             ))
             empty.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 8px;")
             empty.setWordWrap(True)
@@ -2179,7 +2263,7 @@ class DashboardWindow(QWidget):
             vl.addWidget(stat)
 
             if prof.today_tokens is not None:
-                total_part = L(f" · 누적 {format_tokens(prof.total_tokens)}", f" · Total {format_tokens(prof.total_tokens)}") if prof.total_tokens is not None else ""
+                total_part = L(f", 성장 반영 {format_tokens(prof.total_tokens)}", f", for growth {format_tokens(prof.total_tokens)}") if prof.total_tokens is not None else ""
                 tlbl = QLabel(L(f"⚡ 오늘 {format_tokens(prof.today_tokens)}{total_part}", f"⚡ Today {format_tokens(prof.today_tokens)}{total_part}"))
                 tlbl.setStyleSheet("font-size: 10px; color: #F59E0B; font-weight: bold;")
                 vl.addWidget(tlbl)
@@ -2382,7 +2466,7 @@ class DashboardWindow(QWidget):
         self._boss_btn.setToolTip(L("화면 공유용 전체 숨기기/보이기 (Ctrl+Alt+Shift+P)", "Hide/show all desktop Pokémon (Ctrl+Alt+Shift+P)"))
         for i, (ko, en) in enumerate([("홈", "Home"), ("보유", "Party"), ("상점", "Shop"), ("친구", "Friends"), ("도감", "Dex"), ("설정", "Config")]):
             self._tabs.setTabText(i, L(ko, en))
-        self._share_hdr_lbl.setText(L("<b>🤝 내 친구 코드</b>", "<b>🤝 My Friend Code</b>"))
+        self._share_hdr_lbl.setText(L("<b>🤝 내 프로필 공유</b>", "<b>🤝 Share My Profile</b>"))
         self._tok_btn.setText(L("클라우드 PAT", "Cloud PAT"))
         self._nick_lbl.setText(L("닉네임", "Name"))
         self._friend_nick_edit.setPlaceholderText(L("트레이너", "Trainer"))
@@ -2390,8 +2474,8 @@ class DashboardWindow(QWidget):
         self._friend_token_edit.setPlaceholderText(L("(선택) 클라우드 세이브용 GitHub PAT", "(Optional) GitHub PAT for Cloud Save"))
         self._tok_eye_btn.setToolTip(L("토큰 표시/숨기기", "Show/Hide token"))
         self._paste_tok_btn.setText(L("붙여넣기", "Paste"))
-        self._chk_auto_pub.setText(L("부화·진화·레벨업 시 자동 갱신", "Auto-sync party updates"))
-        self._chk_share_tokens.setText(L("오늘·누적 토큰 사용량도 친구에게 공유", "Also share today & total token counts"))
+        self._save_share_btn.setText(L("저장", "Save"))
+        self._chk_share_tokens.setText(L("오늘 사용량과 성장에 반영된 토큰도 친구에게 공유", "Also share today's tokens and tokens counted for growth"))
         self._copy_url_btn.setText(L("코드 복사", "Copy Code"))
         self._friend_src_edit.setPlaceholderText(L("6자리 친구 코드 또는 Gist 주소 입력", "Enter 6-char Friend Code or Gist URL"))
         self._add_friend_btn.setText(L("추가", "Add"))

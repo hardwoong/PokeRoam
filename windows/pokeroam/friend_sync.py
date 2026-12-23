@@ -172,18 +172,24 @@ class FriendShareConfig:
     device_secret: str = field(default_factory=generate_device_secret)
     gist_id: Optional[str] = None
     share_url: Optional[str] = None
-    auto_publish: bool = True
+    # Off until the user presses the start button on the Friends tab
+    sharing_enabled: bool = False
     share_tokens: bool = False
+    # Set while the server may hold my profile, and removed once it has been cleared
     last_published_at: Optional[float] = None
     cloud_save_gist_id: Optional[str] = None
     last_cloud_sync_at: Optional[float] = None
+    # (code, secret) of profiles that may still be on the server under earlier codes. Each stays until emptied.
+    abandoned_profiles: list[tuple[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         d = {
             "nickname": self.nickname,
             "friendCode": self.friend_code,
             "deviceSecret": self.device_secret,
-            "autoPublish": self.auto_publish,
+            "sharingEnabled": self.sharing_enabled,
+            # What versions before 2.0 read, where it was on without asking. Kept equal so they stay quiet too.
+            "autoPublish": self.sharing_enabled,
             "shareTokens": self.share_tokens,
         }
         if self.gist_id is not None:
@@ -196,6 +202,8 @@ class FriendShareConfig:
             d["cloudSaveGistId"] = self.cloud_save_gist_id
         if self.last_cloud_sync_at is not None:
             d["lastCloudSyncAt"] = self.last_cloud_sync_at
+        if self.abandoned_profiles:
+            d["abandonedProfiles"] = [{"code": c, "secret": s} for c, s in self.abandoned_profiles]
         return d
 
     @classmethod
@@ -210,11 +218,17 @@ class FriendShareConfig:
             device_secret=secret,
             gist_id=d.get("gistId"),
             share_url=d.get("shareUrl"),
-            auto_publish=bool(d.get("autoPublish", True)),
+            # An old autoPublish value says nothing about consent, so it is ignored
+            sharing_enabled=d.get("sharingEnabled") is True,
             share_tokens=bool(d.get("shareTokens", False)),
             last_published_at=float(d["lastPublishedAt"]) if d.get("lastPublishedAt") is not None else None,
             cloud_save_gist_id=d.get("cloudSaveGistId"),
             last_cloud_sync_at=float(d["lastCloudSyncAt"]) if d.get("lastCloudSyncAt") is not None else None,
+            abandoned_profiles=[
+                (str(x["code"]), str(x["secret"]))
+                for x in d.get("abandonedProfiles") or []
+                if isinstance(x, dict) and x.get("code") and x.get("secret")
+            ],
         )
 
 
@@ -413,6 +427,7 @@ class FriendSyncService:
         profile: FriendProfile,
         code: str,
         secret: str,
+        may_take_new_code: bool = True,
     ) -> str:
         url = f"{WORKER_BASE_URL}/api/profile/{code}"
         body = json.dumps(profile.to_dict(), ensure_ascii=False).encode("utf-8")
@@ -432,6 +447,8 @@ class FriendSyncService:
             return code
         except urllib.error.HTTPError as e:
             if e.code == 403:
+                if not may_take_new_code:
+                    return code  # The code belongs to someone else, so nothing of mine is stored under it
                 fresh = generate_friend_code()
                 return self.publish_to_worker(profile, fresh, secret)
             raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e

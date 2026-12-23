@@ -1,33 +1,30 @@
 <div align="center">
 
-<img src="assets/icon.png" width="112" alt="PokeRoam icon">
+[한국어](README.md) · **English**
 
 # PokeRoam
 
-**Gen 1–9 pixel Pokémon roaming your desktop — raised by wall-clock time and your AI coding tokens.**
+**Minimize your windows and see what your Pokémon are up to.**
 
-[![Release](https://img.shields.io/github/v/release/hardwoong/PokeRoam?color=444d56&label=release)](https://github.com/hardwoong/PokeRoam/releases)
-[![macOS](https://img.shields.io/badge/macOS-14%2B%20Swift%20Native-0969da?logo=apple&logoColor=white)](#quick-start)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11%20PySide6%20%2B%20Win32-0078D6?logo=windows&logoColor=white)](#quick-start)
-[![Pokédex](https://img.shields.io/badge/Pok%C3%A9dex-Gen%201--9%20(984%20species)-ef5350)](#pokérogue-4-tier-rarity--pacing)
-[![Privacy](https://img.shields.io/badge/Privacy-Local%20Read--Only-22c55e)](#privacy--network-transparency)
-[![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
+<img src="assets/demo-roam-en.gif" width="760" alt="Selecting Invite on a friend's card brings their Furret to the desktop.">
 
-[한국어](README.md) · **English**
+<sub>Mac v2.0 demo with a test friend. The Friends card and desktop view are shown side by side.</sub>
 
-<br>
+**[Download the latest release](https://github.com/hardwoong/PokeRoam/releases/latest)** · [First launch on Mac](#macos-native-swift--zero-external-dependencies) · [Windows setup](#windows-pyside6--win32)
 
-<img src="assets/demo-roam-en.gif" width="720" alt="PokeRoam desktop roaming demo — Pikachu token boost ⚡ +12.4M hop, Eevee nap, visiting friend Gengar">
+Apple Silicon · macOS 14+ &nbsp; / &nbsp; Windows 10 or 11 · x64 (.exe from v2.0)
+
+[Guide](docs/GUIDE.en.md) · [Screenshots](#tour) · [Mini-games](#desktop-events--mini-games-macos-and-windows) · [Privacy](#privacy--network-transparency)
 
 </div>
 
----
+Your first Pokémon starts exploring your desktop as soon as you open PokeRoam. It stays behind your work windows. Click the Egg (🥚) in the Mac menu bar or the Poké Ball in the Windows system tray to check your party and your Egg.
 
-**PokeRoam** is a lightweight, **macOS & Windows** desktop Pokémon companion that hatches eggs and raises **984 Gen 1–9 Pokémon** right on your wallpaper using passive time plus **Claude Code, Antigravity (`agy`), Codex CLI, Gemini CLI, OpenCode, and Cursor** token acceleration.
+- **Invite a visitor.** Enter a friend's six-character code in the Friends tab and select `Invite`. Their lead Pokémon can visit across Mac and Windows, even if you keep your own profile private.
+- **Grow at your own pace.** Eggs hatch and Pokémon level up while your computer is on. Token usage in Claude Code, Cursor, Codex CLI, Gemini CLI, OpenCode, and Antigravity gives them an extra boost.
+- **Take a short break.** Go fishing or race along the edge of your screen. As you collect 984 species from generations 1–9, watch your Pokémon play tag and nap together.
 
-Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the **desktop layer** (`desktopIconWindow + 1` on macOS / `HWND_BOTTOM` on Windows) with dynamic click-through, authentic mainline evolution mechanics, official **PokéRogue 4-tier rarity**, **Gimmighoul Coin** economy (Mega Evolution & Gigantamax), **zero-setup 6-char Friend Codes** for cross-platform desktop visits, and optional GitHub Secret Gist Cloud Save Sync.
-
-> Token usage is scanned strictly read-only from local logs across **6 AI coding tools** (Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, and Cursor). Prompts, code, and project paths are never read or transmitted. Unofficial, non-commercial fan project — see [License & Disclaimer](#license--disclaimer).
+PokeRoam is a free, unofficial fan project. No account required. The app counts tokens locally and never saves or sends your prompts or code. [Profile sharing](#privacy--network-transparency) · [License and disclaimer](#license--disclaimer)
 
 ---
 
@@ -51,7 +48,7 @@ Unlike always-on-top pets that block your editor, PokeRoam lives strictly on the
 - **Gimmighoul Coin Economy & Shop:** Earn coins from coding (`+0.35 / 1M tokens`), time (`+0.5/hr`), hatches (`+15` / `+60` shiny), evolutions (`+25`), and **Lv.100 mastery bonuses**. Unlock **93 Mega / Primal forms** (branch-selectable X/Y/Z with a rainbow outline), **31 Gigantamax forms** (own pixel art, crimson outline + 3 orbiting clouds), **Everstone** (reusable), **Rare Candy**, **Rare Egg Booster**, **Shiny Charm**, or evolve Gimmighoul `#0999` with **999 coins**!
 - **English & Korean UI (Auto-Detect + Live Switch):** Automatically matches your OS language (English on non-Korean systems, Korean on Korean systems) and lets you switch between `Auto / 한국어 / English` anytime in Config — including all 984 Pokémon names, Mega/Gigantamax forms, and 26 evolution items.
 - **Cross-Platform Friends & Cloud Save (`macOS ↔ Windows`):**
-  - Share your auto-generated **6-char Friend Code** (zero GitHub token or signup required — powered by an open-source Cloudflare Workers + D1 relay in `server/` with change-only uploads and single-request batch sync), invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**. Legacy GitHub Gist URLs/IDs remain supported.
+  - Press `Start Sharing My Profile` to get a **6-character Friend Code**, with no sign-up or GitHub token. Friends with your code can see your party, and you can enter a friend's code without sharing your own profile. The small server behind it is open source in `server/`. Invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**. Legacy GitHub Gist URLs/IDs remain supported.
   - Optionally sync your full save across devices via a **private GitHub Gist** (`pokeroam_save.json`) while keeping each PC's local token baseline and display settings intact.
 
 ---
@@ -88,6 +85,7 @@ Every evolution line uses a fixed official [PokéRogue](https://github.com/pagef
 | **Epic** | 6–7 (Sub-leg / Mythical / Paradox / UB) | `6.8%` | `27.0%` | `580,000 EP` | **+300 coins** |
 | **Legendary** | 8–10 (Box-art Legendaries) | `1.2%` | `5.0%` | `900,000 EP` | **+500 coins** |
 
+- **Today's tokens and tokens counted for growth:** today's number on the Home tab counts from midnight, while `Counted for growth since tracking began` only counts tokens used after you first opened the app. Tokens used before that do not add growth. If you used 1M before installing and 200K after, today shows 1.2M and growth shows 200K.
 - **Egg Hatching (`120,000 EP` at `1.0x`):** ~4.17 days pure time (`1,200 EP/hr`), ~2.34 days at 50M tokens/day (`+450 EP/1M`), ~1.63 days at 100M tokens/day.
 
 ---
@@ -106,7 +104,14 @@ On Windows, choose a player or open game settings from the Home card. Ignoring o
 ## Quick Start
 
 ### macOS (Native Swift · Zero External Dependencies)
-Requires **macOS 14+**. Download the latest `macOS-arm64.zip` from [GitHub Releases](https://github.com/hardwoong/PokeRoam/releases/latest), or build from source with Xcode Command Line Tools (`swift`):
+Requires **macOS 14 or later on a Mac with Apple Silicon (M1 or later)**. There is no download for Intel Macs. Get the latest `macOS-arm64.zip` from [GitHub Releases](https://github.com/hardwoong/PokeRoam/releases/latest), unzip it, and move `PokeRoam.app` to your Applications folder.
+
+The first time only, macOS blocks the app because it is not signed with an Apple developer account:
+1. Open `PokeRoam.app` once and close the message that appears.
+2. In `System Settings` > `Privacy & Security`, scroll down and click `Open Anyway`. The button is available for about an hour after you try to open the app.
+3. Enter your login password. After that, it opens normally. ([Apple's guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac))
+
+Or build from source with Xcode Command Line Tools (`swift`):
 ```bash
 git clone https://github.com/hardwoong/PokeRoam.git
 cd PokeRoam
@@ -129,18 +134,35 @@ cd PokeRoam\windows
 
 ## Privacy & Network Transparency
 
-- **Read-Only Local Token Scanning (6 AI Coding Tools):** Only token counters are scanned locally from the paths below — prompts, code, and project paths are never read or transmitted:
+- **Token logs (on this computer only):** The files below are opened read-only, and only the token numbers are used. The prompts, chats, code, and project paths in the same files are never saved or sent.
   - **Claude Code:** `~/.claude/projects/**/*.jsonl`
   - **Antigravity (`agy`):** `~/.gemini/antigravity*/conversations/*.db`
   - **Codex CLI:** `~/.codex/sessions/**/*.jsonl`
   - **Gemini CLI:** `~/.gemini/tmp/**/chats/session-*.json`
   - **OpenCode:** `~/.local/share/opencode/storage/message/**/*.json`
   - **Cursor:** `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` *(Windows: `%APPDATA%\Cursor\User\globalStorage\state.vscdb`)*
-- **Outbound Hosts (only 3):**
-  1. `raw.githubusercontent.com` — On-demand sprite caching (`PMDCollab/SpriteCollab`, `PokeAPI/sprites`) and update check (`version.json`).
-  2. `pokeroam-sync.swpark0430.workers.dev` — Lightweight open-source Cloudflare Workers + D1 relay (`server/`) for zero-setup 6-char Friend Codes. Stores only nickname, roaming party, Pokédex count, and optional token totals (off by default) — never prompts, code, or paths.
-  3. `api.github.com` — Used only when you explicitly enable optional Cloud Save Sync (or legacy Gist friends).
-- **100% Save Compatibility (`state.json`):** macOS (`~/Library/Application Support/PokeRoam/state.json`) and Windows (`%LOCALAPPDATA%\PokeRoam\state.json`) share an identical format; optional GitHub PAT is stored separately in `gist_token.txt` (`0600`).
+- **What goes over the internet:** this is the full list.
+
+  | What | When | Where | What is sent |
+  | :--- | :--- | :--- | :--- |
+  | **Sharing my profile** | After you press `Start Sharing My Profile`, when your party or Pokédex changes while sharing is on | `pokeroam-sync.swpark0430.workers.dev` *(and your old Gist, if you once shared that way)* | Name, operating system, roaming party (species, level, gender, shiny, form), and Pokédex, shiny, and owned counts. Token counts only if you turn them on |
+  | **Getting friends' profiles** | When you add a friend, at launch, and every 10 minutes | Same as above *(`api.github.com` for older Gist friends)* | The codes of the friends you added |
+  | **Getting pictures** | When a Pokémon or item appears for the first time | `raw.githubusercontent.com` | The address of the picture |
+  | **Checking for updates** | At launch and every 10 minutes | `raw.githubusercontent.com` | Nothing. It only downloads `version.json` |
+  | **Cloud Save** | Only when you press it in Settings | `api.github.com` | Your whole save, to your own secret Gist |
+
+- **Who can see a shared profile:** anyone who has your 6-character code. All of the server code is in `server/`.
+- **When you stop sharing:** updates stop, and your name, party, and counts on the server are overwritten with an empty profile. If that fails because you are offline, a `Clear Server Profile` button stays on the Friends tab so you can try again. The code itself stays on the server, and friends may see the old profile until their app refreshes. Anything you once shared as a Gist has to be deleted on GitHub.
+- **When loading a cloud save changes your Friend Code:** the profile under your earlier code is overwritten with an empty one. If that fails, it is tried again at launch and every 10 minutes until it works. Whether to share your profile and token counts is chosen on each computer, and a loaded save does not change it.
+- **If you used 1.9.3 or earlier:** older versions uploaded your profile on first launch without asking. From 2.0, sharing starts off and only begins when you press the button. A profile that was already uploaded is not removed by itself. Press `Clear Server Profile` on the Friends tab, or `Start Sharing My Profile` to keep using it.
+- **Save file (`state.json`):** macOS (`~/Library/Application Support/PokeRoam/state.json`) and Windows (`%LOCALAPPDATA%\PokeRoam\state.json`) share an identical format; optional GitHub PAT is stored separately in `gist_token.txt` (`0600`).
+
+---
+
+## Thanks
+
+- The idea of raising Pokémon with AI coding tokens was inspired by [PokeTokenBar](https://github.com/chattymin/PokeTokenBar). PokeRoam focuses on Pokémon that walk around your desktop and on friends inviting each other's Pokémon across macOS and Windows.
+- The people behind the sprites, data, and rarity tiers are listed under [License & Disclaimer](#license--disclaimer).
 
 ---
 

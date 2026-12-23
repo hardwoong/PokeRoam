@@ -88,7 +88,7 @@ def run_gui() -> int:
     from PySide6.QtCore import QObject, QTimer, Signal
     from PySide6.QtWidgets import QApplication
 
-    from .overlay import RoamingOverlayWindow
+    from .overlay import RoamingOverlay
     from .sprite_manager import QtSpriteManager
     from .tray_ui import DashboardWindow, TrayController
     from .win_desktop import (
@@ -118,7 +118,7 @@ def run_gui() -> int:
     store = GameStore()
     sprites = QtSpriteManager(dispatcher.invoke)
     tracker = TokenTracker()
-    overlay = RoamingOverlayWindow(store, sprites)
+    overlay = RoamingOverlay(store, sprites)
 
     def scan_tokens_async() -> None:
         def worker() -> None:
@@ -143,6 +143,7 @@ def run_gui() -> int:
         store.save_now()
         sprites.shutdown()
         unregister_boss_hotkey()
+        dashboard.hide()  # An open dashboard answers a close request by hiding, which would cancel the quit
         app.quit()
 
     dashboard = DashboardWindow(
@@ -189,15 +190,11 @@ def run_gui() -> int:
     token_timer.timeout.connect(scan_tokens_async)
     token_timer.start()
 
-    # Refresh friends & check app updates on launch & every 10 minutes
-    store.refresh_all_friends()
-    store.publish_my_profile(force=False)
-    store.check_for_app_update()
+    # Refresh friends, send my profile if I share it & check app updates on launch & every 10 minutes
+    store.sync_with_network()
     friend_timer = QTimer()
     friend_timer.setInterval(600_000)
-    friend_timer.timeout.connect(
-        lambda: (store.refresh_all_friends(), store.publish_my_profile(force=False), store.check_for_app_update())
-    )
+    friend_timer.timeout.connect(store.sync_with_network)
     friend_timer.start()
 
     return app.exec()

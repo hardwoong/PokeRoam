@@ -324,7 +324,7 @@ extension PokemonSpriteSet {
                 durations: clip.durations, frames: frames
             )
         }
-        return PokemonSpriteSet(speciesId: speciesId, isShiny: isShiny, clips: result, isFrontArt: isFrontArt)
+        return PokemonSpriteSet(speciesId: speciesId, isShiny: isShiny, clips: result, isFrontArt: isFrontArt, shadowSize: shadowSize)
     }
 
     /// Ditto's purple shining through the copied coat.

@@ -34,6 +34,7 @@ class RawAnimMeta:
     frame_height: int
     durations: List[int]
     copy_of: Optional[str] = None
+    shadow_size: int = 1
 
 
 def parse_anim_data_xml(xml_bytes: bytes) -> Dict[str, RawAnimMeta]:
@@ -43,6 +44,7 @@ def parse_anim_data_xml(xml_bytes: bytes) -> Dict[str, RawAnimMeta]:
     except ET.ParseError:
         return {}
 
+    shadow = (root.findtext("ShadowSize") or "").strip()
     raw: Dict[str, RawAnimMeta] = {}
     for anim_el in root.findall(".//Anim"):
         name = (anim_el.findtext("Name") or "").strip()
@@ -78,6 +80,7 @@ def parse_anim_data_xml(xml_bytes: bytes) -> Dict[str, RawAnimMeta]:
                 frame_height=target.frame_height,
                 durations=list(target.durations),
                 copy_of=target.name if target.name != name else None,
+                shadow_size=int(shadow) if shadow.isdigit() else 1,
             )
     return resolved
 
@@ -325,6 +328,17 @@ class PokemonSpriteSet:
     clips: Dict[str, ParsedAnimClip]
     is_front_art: bool = False
     thumb_frames: Optional[List[object]] = None  # Idle frames without the empty border
+    shadow_size: int = 1  # 0, 1 or 2 for a small, medium or large ground shadow, as set in AnimData.xml
+
+    def ground_shadow(self, clip: ParsedAnimClip, w: float, h: float) -> Tuple[float, float, float]:
+        """Width and height of the ground shadow of a frame drawn at this size, and how far below the middle it lies.
+        Walking sprites stand on the same spot of every frame, no matter how much empty space the frame has."""
+        if self.is_front_art:
+            width = max(w * 0.44, 18.0)
+            return width, max(width * 0.34, 6.0), h * 0.33
+        pixel = h / max(clip.frame_height, 1)
+        width, height = ((11.0, 5.5), (20.0, 8.5), (31.0, 11.0))[min(max(self.shadow_size, 0), 2)]
+        return width * pixel, height * pixel, 5.0 * pixel
 
     def clip(self, action: str) -> Optional[ParsedAnimClip]:
         if action in self.clips:
@@ -664,7 +678,8 @@ class QtSpriteManager:
 
         if not clips:
             return None
-        return PokemonSpriteSet(species_id=species_id, is_shiny=use_shiny, clips=clips)
+        shadow_size = next(iter(clips_raw.values()))[0].shadow_size
+        return PokemonSpriteSet(species_id=species_id, is_shiny=use_shiny, clips=clips, shadow_size=shadow_size)
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)

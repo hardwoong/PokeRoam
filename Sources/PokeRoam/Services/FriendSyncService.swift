@@ -46,17 +46,31 @@ struct FriendProfile: Codable, Equatable {
     var totalTokens: Int64? = nil
 }
 
+/// A code this save no longer uses, with the secret needed to empty its profile.
+struct AbandonedProfile: Codable, Equatable {
+    let code: String
+    let secret: String
+}
+
 struct FriendShareConfig: Codable, Equatable {
     var nickname: String = "트레이너"
     var friendCode: String = FriendSyncService.generateFriendCode()
     var deviceSecret: String = FriendSyncService.generateDeviceSecret()
     var gistId: String? = nil
     var shareUrl: String? = nil
-    var autoPublish: Bool = true
+    /// Off until the user presses the start button on the Friends tab.
+    var sharingEnabled: Bool = false {
+        didSet { autoPublish = sharingEnabled }
+    }
+    /// What versions before 2.0 read, where it was on without asking. Kept equal so they stay quiet too.
+    private(set) var autoPublish: Bool = false
     var shareTokens: Bool = false
+    /// Set while the server may hold my profile, and removed once it has been cleared.
     var lastPublishedAt: Double? = nil
     var cloudSaveGistId: String? = nil
     var lastCloudSyncAt: Double? = nil
+    /// Profiles that may still be on the server under earlier codes. Each stays here until it has been emptied.
+    var abandonedProfiles: [AbandonedProfile] = []
 
     init() {}
 
@@ -69,11 +83,14 @@ struct FriendShareConfig: Codable, Equatable {
         deviceSecret = rawSecret.count >= 16 ? rawSecret : FriendSyncService.generateDeviceSecret()
         gistId = try c.decodeIfPresent(String.self, forKey: .gistId)
         shareUrl = try c.decodeIfPresent(String.self, forKey: .shareUrl)
-        autoPublish = try c.decodeIfPresent(Bool.self, forKey: .autoPublish) ?? true
+        // An old autoPublish value says nothing about consent, so it is ignored.
+        sharingEnabled = try c.decodeIfPresent(Bool.self, forKey: .sharingEnabled) ?? false
+        autoPublish = sharingEnabled
         shareTokens = try c.decodeIfPresent(Bool.self, forKey: .shareTokens) ?? false
         lastPublishedAt = try c.decodeIfPresent(Double.self, forKey: .lastPublishedAt)
         cloudSaveGistId = try c.decodeIfPresent(String.self, forKey: .cloudSaveGistId)
         lastCloudSyncAt = try c.decodeIfPresent(Double.self, forKey: .lastCloudSyncAt)
+        abandonedProfiles = (try? c.decodeIfPresent([AbandonedProfile].self, forKey: .abandonedProfiles)) ?? []
     }
 }
 
@@ -149,7 +166,13 @@ struct AppVersionInfo: Codable, Equatable {
 final class FriendSyncService {
     static let shared = FriendSyncService()
 
+    #if DEBUG
+    /// Tests send to a local server. Without it an isolated development run never uploads.
+    static let testServerURL = ProcessInfo.processInfo.environment["POKEROAM_SYNC_URL"]
+    static let workerBaseURL = testServerURL ?? "https://pokeroam-sync.swpark0430.workers.dev"
+    #else
     static let workerBaseURL = "https://pokeroam-sync.swpark0430.workers.dev"
+    #endif
     static let profileFileName = "pokeroam_profile.json"
     static let cloudSaveFileName = "pokeroam_save.json"
     static let remoteVersionURL = "https://raw.githubusercontent.com/hardwoong/PokeRoam/main/Sources/PokeRoam/Resources/version.json"
@@ -272,7 +295,8 @@ final class FriendSyncService {
     func publishToWorker(
         _ profile: FriendProfile,
         code: String,
-        secret: String
+        secret: String,
+        mayTakeNewCode: Bool = true
     ) async throws -> String {
         guard let url = URL(string: "\(Self.workerBaseURL)/api/profile/\(code)") else {
             throw FriendSyncError.invalidSource
@@ -289,6 +313,8 @@ final class FriendSyncService {
             throw FriendSyncError.networkFailed(L("응답 없음", "No response"))
         }
         if http.statusCode == 403 {
+            // The code belongs to someone else, so nothing of mine is stored under it
+            guard mayTakeNewCode else { return code }
             // Ultra-rare 6-char code collision: mint a fresh code and retry once
             let freshCode = Self.generateFriendCode()
             return try await publishToWorker(profile, code: freshCode, secret: secret)
