@@ -65,7 +65,8 @@ def configure_overlay_window(hwnd: int, always_on_top: bool, click_through: bool
 
     insert_after = HWND_TOPMOST if always_on_top else HWND_BOTTOM
     flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED
-    user32.SetWindowPos(hwnd, insert_after, 0, 0, 0, 0, flags)
+    # A plain -1 loses its upper half on 64-bit Windows, which then ignores the whole call
+    user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(insert_after), 0, 0, 0, 0, flags)
 
 
 def set_click_through(hwnd: int, click_through: bool) -> None:
@@ -86,7 +87,8 @@ def pin_to_bottom_if_needed(hwnd: int, always_on_top: bool) -> None:
     if not IS_WINDOWS or not hwnd or always_on_top:
         return
     user32 = ctypes.windll.user32
-    user32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    user32.SetWindowPos(
+        wintypes.HWND(hwnd), wintypes.HWND(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
 
 def windows_in_front(hwnds: Sequence[int]) -> dict:

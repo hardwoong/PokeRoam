@@ -761,9 +761,9 @@ class SpecialFormTest(unittest.TestCase):
         with patch.object(GameStore, "publish_my_profile"):
             overlay = RoamingOverlay(store, Sprites())
             window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            window.setFixedSize(1200, 580)  # Room for all tabs, even where every letter is a wide square
             window.show()
             row, tabs, bar = window._pace_row, window._tabs, window._tabs.tabBar()
-            tabs.setUsesScrollButtons(False)  # With wide fonts the arrows would cover the last tab
             self.app.processEvents()
 
             def click(tab, keys=Qt.KeyboardModifier.NoModifier):
