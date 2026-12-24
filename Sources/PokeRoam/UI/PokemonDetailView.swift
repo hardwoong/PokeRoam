@@ -73,16 +73,11 @@ struct PokemonDetailView: View {
         let canShowShiny = pet == nil && store.state.discoveredShinyIds.contains(species.id)
         let shiny = pet?.isShiny ?? (canShowShiny && uiState.detailShowsShiny)
         return HStack(spacing: 14) {
-            Group {
-                if known == .unknown {
-                    PokemonSilhouetteView(species: species, size: 92)
-                } else {
-                    PokemonPortraitView(species: species, isShiny: shiny, specialForm: pet?.activeSpecialForm, size: 92)
-                }
+            if known == .unknown {
+                PokemonSilhouetteView(species: species, size: 92).pictureCard(tint)
+            } else {
+                PokemonFlipCard(species: species, isShiny: shiny, specialForm: pet?.activeSpecialForm, tint: tint)
             }
-            .frame(width: 112, height: 112)
-            .background(tint.opacity(0.20))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
@@ -324,6 +319,118 @@ struct PokemonDetailView: View {
 
     private func color(_ hex: UInt32) -> Color {
         Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+private extension View {
+    func pictureCard(_ tint: Color) -> some View {
+        frame(width: 112, height: 112)
+            .background(tint.opacity(0.20))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// Which side of the card is up, and the official artwork on its back.
+@MainActor
+final class FlipCardState: ObservableObject {
+    @Published var showsArtwork: Bool
+    @Published private(set) var artwork: NSImage?
+    @Published private(set) var failed = false
+    /// Goes up to load again after a failure.
+    @Published private(set) var attempt = 0
+
+    init(showsArtwork: Bool = false) {
+        self.showsArtwork = showsArtwork
+    }
+
+    func turn() {
+        if failed { attempt += 1 }
+        showsArtwork.toggle()
+    }
+
+    func load(species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm?) async {
+        artwork = nil
+        failed = false
+        let picture = await SpriteManager.shared.officialArtwork(species: species, isShiny: isShiny, specialForm: specialForm)
+        guard !Task.isCancelled else { return }
+        artwork = picture
+        failed = picture == nil
+    }
+}
+
+/// The picture of a detail page. It starts with the pixel art, and a click turns it over like a card
+/// to show the official artwork on the back.
+struct PokemonFlipCard: View {
+    let species: PokemonSpecies
+    let isShiny: Bool
+    let specialForm: PokemonSpecialForm?
+    let tint: Color
+    @StateObject var state = FlipCardState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { state.turn() }
+        } label: {
+            CardTurn(
+                angle: state.showsArtwork ? 180 : 0,
+                front: PokemonPortraitView(species: species, isShiny: isShiny, specialForm: specialForm, size: 92).pictureCard(tint),
+                back: back.pictureCard(tint)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+                .padding(6)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .help(L("눌러서 뒤집기", "Click to turn over"))
+        .accessibilityLabel(state.showsArtwork ? L("공식 일러스트", "Official artwork") : L("도트 그림", "Pixel art"))
+        .task(id: "\(species.id)-\(isShiny)-\(specialForm?.formId ?? "")-\(state.attempt)") {
+            await state.load(species: species, isShiny: isShiny, specialForm: specialForm)
+        }
+    }
+
+    @ViewBuilder
+    private var back: some View {
+        if let artwork = state.artwork {
+            Image(nsImage: artwork)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 104, height: 104)
+        } else if state.failed {
+            Text(L("그림이 없거나\n받지 못했어요", "No artwork,\nor no internet"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+}
+
+/// Two sides of a card. Only the one facing the viewer is visible while it turns.
+struct CardTurn<Front: View, Back: View>: View, Animatable {
+    var angle: Double
+    let front: Front
+    let back: Back
+
+    nonisolated var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    var body: some View {
+        ZStack {
+            front.opacity(angle < 90 ? 1 : 0)
+            back.scaleEffect(x: -1).opacity(angle < 90 ? 0 : 1)
+        }
+        .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.4)
     }
 }
 

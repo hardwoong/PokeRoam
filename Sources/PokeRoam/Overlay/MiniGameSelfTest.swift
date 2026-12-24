@@ -385,14 +385,22 @@ enum MiniGameSelfTest {
               "every species has a Pokédex entry")
         check(all.allSatisfy { sp in sp.evolutions.allSatisfy { !$0.conditionLabel.isEmpty } && PokemonCatalog.shared.lineRoot(of: sp).evolvesFrom == nil },
               "every evolution has a condition and a first stage")
+        check(all.flatMap(\.specialForms).allSatisfy { $0.artworkId != nil }, "every special form has official artwork")
         let ui = PopoverUIState()
         ui.selectedTab = .dex
         ui.openDetail(PokemonDetail(speciesId: 133))
-        ui.openDetail(PokemonDetail(speciesId: 134))
-        ui.openDetail(PokemonDetail(speciesId: 134))
-        check(ui.detailStack.map(\.speciesId) == [133, 134], "evolutions stack pages without repeats")
+        for _ in 0..<5 {
+            ui.openDetail(PokemonDetail(speciesId: 134))
+            ui.openDetail(PokemonDetail(speciesId: 133))
+        }
+        check(ui.detailStack.map(\.speciesId) == [133], "going through evolutions does not pile up pages")
         ui.closeDetail()
-        check(ui.detailStack.map(\.speciesId) == [133], "back returns to the previous page")
+        check(ui.detailStack.isEmpty, "one step back leaves the evolutions")
+        let owned = PokemonDetail(speciesId: 133, petId: UUID())
+        ui.openDetail(owned)
+        for id in [134, 135, 134] { ui.openDetail(PokemonDetail(speciesId: id)) }
+        ui.closeDetail()
+        check(ui.detailStack == [owned], "one step back returns to the owned Pokémon")
         ui.toggleSettings()
         check(ui.detailStack.isEmpty && ui.selectedTab == .settings, "changing tabs closes the pages")
         ui.toggleSettings()
@@ -479,6 +487,7 @@ enum MiniGameSelfTest {
             ui.openDetail(page)
             await draw("ui_detail_\(name)", MenuBarPopoverView(store: store, uiState: ui))
         }
+        await snapshotFlipCards()
         for lang in [AppLanguage.en, .ko] {
             store.updateSettings { $0.language = lang }
             let ui = PopoverUIState()
@@ -492,6 +501,49 @@ enum MiniGameSelfTest {
         }
         await draw("ui_settings", MiniGameSettingsCard(store: store).frame(width: 366))
         await draw("ui_debug", MiniGameDebugCard(store: store))
+    }
+
+    /// Both sides of the picture on a detail page, and steps of the turn.
+    private static func snapshotFlipCards() async {
+        let catalog = PokemonCatalog.shared
+        let cards: [(id: Int, shiny: Bool, form: SpecialFormKind?)] = [
+            (25, false, nil), (133, true, nil), (700, false, nil), (937, false, nil), (6, false, .mega), (143, false, .gmax),
+        ]
+        let shown = cards.compactMap { card in catalog.species(id: card.id).map { ($0, card.shiny, $0.specialForms.first { $0.kind == card.form }) } }
+        for (sp, shiny, form) in shown {
+            let picture = await SpriteManager.shared.officialArtwork(species: sp, isShiny: shiny, specialForm: form)
+            check(picture.map { $0.size.width > 100 && $0.size.height > 100 } ?? false, "\(form?.nameKo ?? sp.nameKo) has official artwork")
+        }
+        await draw("ui_flip_cards", VStack(spacing: 10) {
+            ForEach([false, true], id: \.self) { back in
+                HStack(spacing: 10) {
+                    ForEach(shown, id: \.0.id) { sp, shiny, form in
+                        PokemonFlipCard(species: sp, isShiny: shiny, specialForm: form, tint: .blue, state: FlipCardState(showsArtwork: back))
+                    }
+                }
+            }
+        })
+        let turning = ImageRenderer(content: HStack(spacing: 10) {
+            ForEach([0.0, 45, 80, 100, 135, 180], id: \.self) { angle in
+                CardTurn(angle: angle, front: Text("앞면 F").frame(width: 112, height: 112).background(.blue),
+                         back: Text("뒷면 F").frame(width: 112, height: 112).background(.orange))
+            }
+        }.padding(10))
+        if let dir = snapshotDir, let picture = turning.cgImage {
+            try? NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?
+                .write(to: dir.appendingPathComponent("ui_flip_turning.png"))
+        }
+
+        let state = FlipCardState()
+        state.turn()
+        check(state.showsArtwork && state.attempt == 0, "a click shows the artwork")
+        await state.load(species: shown[0].0, isShiny: false, specialForm: nil)
+        check(state.artwork != nil && !state.failed, "the artwork is on the back")
+        let missing = PokemonSpecialForm(formId: "none", kind: .mega, nameKo: "", spritePath: nil, shinyPath: nil, hasCustomSprite: false)
+        await state.load(species: shown[0].0, isShiny: false, specialForm: missing)
+        check(state.artwork == nil && state.failed, "missing artwork is reported")
+        state.turn()
+        check(!state.showsArtwork && state.attempt == 1, "the next click tries again")
     }
 
     // MARK: Profile sharing (needs scripts/sync_test_server.mjs)

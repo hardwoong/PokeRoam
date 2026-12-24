@@ -36,6 +36,8 @@
 - 연못 그림(2026-12-22): EpicDay의 HGSS 풍 공개 타일을 조립한 `Resources/pond.png`(104x68 4장), Windows는 `windows/pokeroam/pond.png`에 같은 파일
 - 거다이맥스 31종 도트(2026-12-22): `Services/FrontArt.swift`(Windows는 `windows/pokeroam/front_art.py`)가 PokéAPI 그림 1장으로 대기, 걷기, 깡총, 잠 동작을 만들고 붉은 테두리를 두름. 그림 번호는 `pokemon_catalog.json`의 `frontSpriteId`, 못 받으면 예전처럼 원래 도트로 보임
 - 메가진화 49종 도트(2026-12-23): 전투 그림이 보통 도트보다 촘촘해 이질적이라 `Resources/forms`의 도트로 바꿈. `{도감 번호}_{폼}_walk.png` 30종은 걸음 4칸 x 방향 4줄(아래, 왼쪽, 오른쪽, 위), `_still.png` 19종은 왼쪽을 보는 작은 그림 1장, 이로치는 `_shiny`. 앱에 들어 있어 인터넷이 없어도 나옴. 나머지 메가 44종은 8방향 도트에 무지개 테두리만. 장크로다일, 한카리아스 Z, 히드런 이로치는 PokéAPI 그림의 색 차이를 옮겨 만든 것
+- 상세페이지 그림 뒤집기(2026-12-24): 앞면은 도트, 누르면 공식 일러스트. Mac은 `PokemonFlipCard`(`UI/PokemonDetailView.swift`), Windows는 `FlipCard`(`detail_view.py`). 그림은 페이지를 열 때 PokéAPI에서 받아 저장 폴더의 `artwork`에 둠. 폼의 그림 번호는 `pokemon_catalog.json`의 `artworkId`이고 `scripts/build_catalog.py`가 채움. 한카리아스 Z와 메가싸리용의 이로치 일러스트는 PokéAPI에 없음
+- 상세페이지 뒤로가기(2026-12-24): 진화체를 오가도 페이지가 쌓이지 않아 한 번에 돌아감. 내 포켓몬 페이지만 밑에 남음
 
 ## 시험 방법
 

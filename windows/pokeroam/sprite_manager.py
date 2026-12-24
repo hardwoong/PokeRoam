@@ -92,9 +92,11 @@ class SpriteDiskCache:
         self.cache_dir = cache_dir or (get_app_data_dir() / "sprites")
         self.item_cache_dir = get_app_data_dir() / "items"
         self.animated_cache_dir = get_app_data_dir() / "animated"
+        self.artwork_cache_dir = get_app_data_dir() / "artwork"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.item_cache_dir.mkdir(parents=True, exist_ok=True)
         self.animated_cache_dir.mkdir(parents=True, exist_ok=True)
+        self.artwork_cache_dir.mkdir(parents=True, exist_ok=True)
 
     def fetch_bw_animated_gif(self, species_id: int, is_shiny: bool) -> Optional[bytes]:
         tag = "shiny" if is_shiny else "normal"
@@ -127,14 +129,27 @@ class SpriteDiskCache:
 
     def fetch_front_picture(self, front_id: int, is_shiny: bool) -> Optional[bytes]:
         """Battle picture of a special form (same cache name as on macOS)."""
-        local = self.animated_cache_dir / f"front_{front_id}_{'shiny' if is_shiny else 'normal'}.png"
+        return self._fetch_picture(
+            self.animated_cache_dir / f"front_{front_id}_{'shiny' if is_shiny else 'normal'}.png",
+            f"pokemon/{'shiny/' if is_shiny else ''}{front_id}.png",
+        )
+
+    def fetch_artwork(self, artwork_id: int, is_shiny: bool) -> Optional[bytes]:
+        """Official artwork. Only downloaded when a detail page is opened, and kept on disk after that."""
+        return self._fetch_picture(
+            self.artwork_cache_dir / f"{artwork_id}_{'shiny' if is_shiny else 'normal'}.png",
+            f"pokemon/other/official-artwork/{'shiny/' if is_shiny else ''}{artwork_id}.png",
+        )
+
+    @staticmethod
+    def _fetch_picture(local: Path, remote_path: str) -> Optional[bytes]:
         try:
             data = local.read_bytes()
             if data:
                 return data
         except OSError:
             pass
-        url = f"{POKEAPI_SPRITE_BASE}/pokemon/{'shiny/' if is_shiny else ''}{front_id}.png"
+        url = f"{POKEAPI_SPRITE_BASE}/{remote_path}"
         req = urllib.request.Request(url, headers={"User-Agent": "PokeRoam-Win/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
@@ -535,6 +550,31 @@ class QtSpriteManager:
                     self._anim_thumb_memory[key] = result
                 cbs = self._anim_thumb_pending.pop(key, [])
                 self._notify(cbs, result)
+
+            self._invoker(on_main)
+
+        self._executor.submit(worker)
+
+    def load_artwork_async(
+        self,
+        species: PokemonSpecies,
+        is_shiny: bool,
+        callback: Callable[[Optional[object]], None],
+        special_form: Optional[PokemonSpecialForm] = None,
+    ) -> None:
+        """Official artwork without its empty border, for the back of the card on a detail page."""
+        artwork_id = special_form.artwork_id if special_form else species.id
+
+        def worker() -> None:
+            raw = self._disk.fetch_artwork(artwork_id, is_shiny) if artwork_id else None
+
+            def on_main() -> None:
+                from PySide6.QtGui import QImage, QPixmap
+                from .front_art import trimmed
+
+                image = QImage()
+                loaded = bool(raw) and image.loadFromData(raw, "PNG")
+                self._notify([callback], QPixmap.fromImage(trimmed([image])[0]) if loaded else None)
 
             self._invoker(on_main)
 

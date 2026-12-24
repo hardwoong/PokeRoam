@@ -53,14 +53,15 @@ final class PopoverUIState: ObservableObject {
     @Published var showsGuide = false
     /// Unfolded section of the guide.
     @Published var guideSection: String? = nil
-    /// Open detail pages, the last one on top. Evolutions push another page.
+    /// Open detail pages, the last one on top. Going through evolutions swaps the top page,
+    /// so one step back leaves them. Only the page of an owned Pokémon stays underneath.
     @Published private(set) var detailStack: [PokemonDetail] = []
     @Published var detailShowsShiny = false
 
     func openDetail(_ detail: PokemonDetail) {
         guard detailStack.last != detail else { return }
         detailShowsShiny = false
-        detailStack.append(detail)
+        detailStack = detailStack.filter { $0.petId != nil } + [detail]
     }
 
     func closeDetail() {

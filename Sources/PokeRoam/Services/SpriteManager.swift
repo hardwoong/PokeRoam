@@ -223,6 +223,7 @@ actor SpriteManager {
     private let cacheDir: URL
     private let itemCacheDir: URL
     private let animatedCacheDir: URL
+    private let artworkCacheDir: URL
     private var memoryCache: [String: PokemonSpriteSet] = [:]
     private var itemMemoryCache: [ItemSpriteKind: NSImage] = [:]
     private var evoItemMemoryCache: [String: NSImage] = [:]
@@ -235,12 +236,15 @@ actor SpriteManager {
         let dir = appSupport.appendingPathComponent("PokeRoam/sprites", isDirectory: true)
         let itemDir = appSupport.appendingPathComponent("PokeRoam/items", isDirectory: true)
         let animDir = appSupport.appendingPathComponent("PokeRoam/animated", isDirectory: true)
+        let artworkDir = appSupport.appendingPathComponent("PokeRoam/artwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: animDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: artworkDir, withIntermediateDirectories: true)
         self.cacheDir = dir
         self.itemCacheDir = itemDir
         self.animatedCacheDir = animDir
+        self.artworkCacheDir = artworkDir
 
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
@@ -733,16 +737,34 @@ actor SpriteManager {
     }
 
     private func loadFrontPicture(id: Int, shiny: Bool) async -> CGImage? {
-        let local = animatedCacheDir.appendingPathComponent("front_\(id)_\(shiny ? "shiny" : "normal").png")
-        var data = try? Data(contentsOf: local)
-        if data == nil, let url = URL(string: "\(pokeAPISpriteBase)/pokemon/\(shiny ? "shiny/" : "")\(id).png"),
-           let (body, response) = try? await session.data(from: url),
-           (response as? HTTPURLResponse)?.statusCode == 200, !body.isEmpty {
-            try? body.write(to: local, options: .atomic)
-            data = body
+        await picture(
+            cached: animatedCacheDir.appendingPathComponent("front_\(id)_\(shiny ? "shiny" : "normal").png"),
+            remotePath: "pokemon/\(shiny ? "shiny/" : "")\(id).png"
+        )
+    }
+
+    /// Official artwork without its empty border, for the back of the card on a detail page.
+    /// It is only downloaded when a page is opened, and kept on disk after that.
+    func officialArtwork(species: PokemonSpecies, isShiny: Bool, specialForm: PokemonSpecialForm?) async -> NSImage? {
+        guard let id = specialForm == nil ? species.id : specialForm?.artworkId else { return nil }
+        let art = await picture(
+            cached: artworkCacheDir.appendingPathComponent("\(id)_\(isShiny ? "shiny" : "normal").png"),
+            remotePath: "pokemon/other/official-artwork/\(isShiny ? "shiny/" : "")\(id).png"
+        )
+        return art.map { $0.trimmed() }.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+    }
+
+    /// A PokéAPI picture from the disk, or downloaded and kept if it is a readable image.
+    private func picture(cached local: URL, remotePath: String) async -> CGImage? {
+        func decoded(_ data: Data) -> CGImage? {
+            CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
         }
-        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        if let data = try? Data(contentsOf: local), let image = decoded(data) { return image }
+        guard let url = URL(string: "\(pokeAPISpriteBase)/\(remotePath)"),
+              let (body, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200, let image = decoded(body) else { return nil }
+        try? body.write(to: local, options: .atomic)
+        return image
     }
 
     private func fetchCachedFile(remoteSubpath: String) async -> Data? {

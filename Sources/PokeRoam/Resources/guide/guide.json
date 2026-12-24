@@ -173,6 +173,10 @@
     "en": "Click a Pokédex cell or the **name** of a Pokémon you own. Esc also goes back."
    },
    {
+    "ko": "**그림**을 누르면 카드처럼 뒤집혀서 공식 일러스트가 나와요. 한 번 더 누르면 도트로 돌아와요.",
+    "en": "Click the **picture** to turn it over like a card and see the official artwork. Click again for the pixel art."
+   },
+   {
     "ko": "타입, 도감 설명, 진화 조건, 유리한 탐험지가 나와요. 진화 그림을 누르면 그 포켓몬으로 넘어가요.",
     "en": "See its types, Pokédex entry, evolution conditions, and good expeditions. Click an evolution to jump to it."
    },

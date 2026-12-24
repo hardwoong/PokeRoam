@@ -106,6 +106,7 @@ You can also get Rare Candies and Egg experience. Longer expeditions give more.
 </p>
 
 - **Open:** click a Pokédex cell or the name of a Pokémon you own. `Back` returns to the list.
+- **Official artwork:** the page starts with pixel art. Click the picture to turn it over like a card and see the official artwork. It is downloaded the first time only.
 - **Pokédex:** types, category, height and weight, the original Pokédex entry, evolution conditions, and good expeditions. Click an evolution to jump to its page.
 - **Your Pokémon:** also shows nature, friendship (shown as `Bond`), steps walked together, and the day it hatched.
 - **Not met yet:** only a silhouette, types, and rarity.

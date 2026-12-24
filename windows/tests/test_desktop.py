@@ -722,6 +722,75 @@ class SpecialFormTest(unittest.TestCase):
         shiboken6.delete(old)
         self.drain(lambda: not new.pixmap().isNull())
 
+    def test_flip_card(self):
+        """The picture of a detail page turns over to the official artwork, and every page starts with the pixel art."""
+        from pokeroam.detail_view import FlipCard
+        forms = [f for s in PokemonCatalog.shared().all_species for f in s.special_forms]
+        self.assertTrue(all(f.artwork_id for f in forms))
+        store = GameStore(self.folder/"state.json")
+        with patch.object(GameStore, "publish_my_profile"):
+            overlay = RoamingOverlay(store, Sprites())
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            page, pet = window._detail, store.owned[0]
+            store.discovered_species_ids = {133, 134, pet.species_id}
+            store.discovered_shiny_ids = {133}
+
+            def settle(card, flipped):
+                end = time.monotonic() + 5
+                while (card._animation.state() != card._animation.State.Stopped or self.calls) and time.monotonic() < end:
+                    while self.calls:
+                        self.calls.pop(0)()
+                    self.app.processEvents()
+                    time.sleep(.005)
+                self.assertEqual((card.flipped, card._angle), (flipped, 180.0 if flipped else 0.0))
+
+            def color(card, x):
+                return card.grab().toImage().pixelColor(int(x * card.devicePixelRatioF()), int(46 * card.devicePixelRatioF()))
+
+            page.open(133)
+            self.drain(lambda: page._flip._failed)  # offline: turning it over tells so, and tries again
+            QTest.mouseClick(page._flip, Qt.MouseButton.LeftButton)
+            (self.folder / "artwork" / "133_normal.png").write_bytes(png(picture()))
+            settle(page._flip, True)
+            card = page._flip
+            QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+            settle(card, False)
+            self.assertFalse(card._artwork is None and not card._failed)
+            QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+            settle(card, True)
+            self.drain(lambda: card._artwork is not None)
+            self.assertEqual((card._artwork.width(), card._artwork.height()), (60, 80))
+            self.assertGreater(color(card, 60).blue(), 240)
+            self.assertGreater(color(card, 22).red(), 240)  # the red mark is still on the left side
+
+            page._toggle_shiny()
+            self.assertIsNot(page._flip, card)
+            self.assertTrue(page._flip.flipped)
+            page.open(134)
+            self.assertFalse(page._flip.flipped)
+            page.back()
+            page.open(134)
+            self.assertFalse(page._flip.flipped)
+            page.back()
+
+            # An owned Pokémon keeps its card while the page is rebuilt around it
+            page.open(pet.species_id, pet.id)
+            card, shown = page._flip, page.scroll.widget()
+            card.turn()
+            pet.steps_walked += 1
+            page.refresh()
+            self.assertIsNot(page.scroll.widget(), shown)
+            self.assertIs(page._flip, card)
+            self.assertTrue(page.scroll.widget().isAncestorOf(card))
+            settle(card, True)
+            self.assertFalse(card.isHidden())
+
+            page.back()
+            page.open(6)  # not met yet: only a silhouette, nothing to turn over
+            self.assertEqual(page.findChildren(FlipCard), [])
+            window.close()
+            overlay.close()
+
     def test_guide(self):
         from pokeroam.guide_view import items, picture, sections
         entries = [item for section in sections() for item in items(section)]
@@ -813,8 +882,19 @@ class SpecialFormTest(unittest.TestCase):
             cells = [c for c in page.findChildren(QFrame) if c.objectName() == "cell"]
             self.assertEqual(len(cells), 9)
             QTest.mouseClick(cells[1], Qt.MouseButton.LeftButton)
-            self.assertEqual(len(page.pages), 2)
             self.assertNotEqual(page.pages[-1][0], 133)
+            for _ in range(5):  # going back and forth between evolutions
+                for i in (0, 1):
+                    cells = [c for c in page.scroll.widget().findChildren(QFrame) if c.objectName() == "cell"]
+                    QTest.mouseClick(cells[i], Qt.MouseButton.LeftButton)
+            self.assertNotEqual(page.pages[-1][0], 133)
+            QTest.mouseClick(page.back_btn, Qt.MouseButton.LeftButton)
+            self.assertIs(window._pages.currentWidget(), window._tabs)
+            page.open(pet.species_id, pet.id)
+            for species_id in (134, 135, 134):
+                page.open(species_id)
+            page.back()
+            self.assertEqual(page.pages, [(pet.species_id, pet.id)])  # one step back to the owned Pokémon
             for species_id in (384, 869, 1):
                 page.open(species_id)
                 self.assertFalse(window.grab().isNull())

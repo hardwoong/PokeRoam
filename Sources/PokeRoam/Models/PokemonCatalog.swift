@@ -119,6 +119,8 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     /// PokéAPI id of the battle picture: all Gigantamax forms, and the Mega forms without 8-direction sprites.
     /// Those Mega forms are drawn from `Resources/forms`, and the picture is only a reserve.
     var frontSpriteId: Int?
+    /// PokéAPI id of the official artwork.
+    var artworkId: Int?
 
     var id: String { formId }
     var usesFrontArt: Bool { frontSpriteId != nil }

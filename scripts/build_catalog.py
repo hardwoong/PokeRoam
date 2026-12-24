@@ -222,10 +222,11 @@ def extract_special_forms(dex_id, name_ko, entry):
 
 
 def add_form_pictures(catalog, pokemon_csv):
-    """Stores the PokeAPI id of the battle picture for special forms.
+    """Stores the PokeAPI id of special forms: `artworkId` for the official artwork on detail pages, and
+    `frontSpriteId` for the battle picture.
 
-    All Gigantamax forms use it, Mega forms only when SpriteCollab has no walking sprite. The first match wins
-    when a form has several looks (Single Strike, male Meowstic).
+    All Gigantamax forms use the battle picture, Mega forms only when SpriteCollab has no walking sprite.
+    The first match wins when a form has several looks (Single Strike, male Meowstic).
     """
     ids = {}
     for row in csv.DictReader(io.StringIO(pokemon_csv)):
@@ -234,14 +235,14 @@ def add_form_pictures(catalog, pokemon_csv):
         for form in species["specialForms"]:
             if form["kind"] == "gmax":
                 ending = "-gmax"
-            elif form["hasCustomSprite"]:
-                continue
             elif form["nameKo"].startswith("원시"):
                 ending = "-primal"
             else:
                 version = form["nameKo"].rpartition(" ")[2]
                 ending = f"-mega-{version.lower()}" if version in ("X", "Y", "Z") else "-mega"
-            form["frontSpriteId"] = next((i for name, i in ids[species["id"]] if name.endswith(ending)), None)
+            form["artworkId"] = next((i for name, i in ids[species["id"]] if name.endswith(ending)), None)
+            if form["kind"] == "gmax" or not form["hasCustomSprite"]:
+                form["frontSpriteId"] = form["artworkId"]
 
 
 def build_evolution_edge(cid, evo_rows, items_by_id, child_stage, child_has_further, parent_lvl):

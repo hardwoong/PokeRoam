@@ -156,6 +156,7 @@ class PokemonSpecialForm:
     has_custom_sprite: bool
     # PokeAPI id of the battle picture: all Gigantamax forms, and the Mega forms without a walking sprite
     front_sprite_id: Optional[int] = None
+    artwork_id: Optional[int] = None  # PokeAPI id of the official artwork
 
     def name_en(self, species: "PokemonSpecies") -> str:
         if self.kind == "gmax":
@@ -370,6 +371,7 @@ class PokemonCatalog:
                     shiny_path=sf.get("shinyPath"),
                     has_custom_sprite=bool(sf.get("hasCustomSprite", False)),
                     front_sprite_id=sf.get("frontSpriteId"),
+                    artwork_id=sf.get("artworkId"),
                 )
                 for sf in item.get("specialForms", [])
             )

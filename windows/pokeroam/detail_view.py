@@ -6,8 +6,8 @@ import math
 from html import escape
 from typing import Callable, List, Optional, Tuple
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut, QTransform
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from .catalog import PokedexText, PokemonCatalog, PokemonEvolution, PokemonSpecies
@@ -59,6 +59,94 @@ def on_click(widget: QWidget, action: Callable[[], None]) -> None:
     widget.mouseReleaseEvent = released
 
 
+class FlipCard(PortraitLabel):
+    """The picture of a detail page. It starts with the pixel art, and a click turns it over like a card
+    to show the official artwork on the back."""
+
+    def __init__(self, species: PokemonSpecies, shiny: bool, sprites: QtSpriteManager, form, tint: QColor, flipped: bool) -> None:
+        super().__init__(species, shiny, sprites, size=108, special_form=form, animated=True)
+        self.setStyleSheet("background: transparent; font-size: 11px;")  # the card paints its own, which turns with it
+        self.flipped = flipped
+        self._sprites, self._form, self._tint = sprites, form, tint
+        self._artwork: Optional[QPixmap] = None
+        self._failed = False
+        self._angle = 180.0 if flipped else 0.0
+        self._animation = QVariantAnimation(self)
+        self._animation.setDuration(450)
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._animation.valueChanged.connect(self._turn_to)
+        on_click(self, self.turn)
+        self._load()
+
+    def turn(self) -> None:
+        if self._failed:
+            self._load()
+        self.flipped = not self.flipped
+        self._animation.stop()
+        self._animation.setStartValue(self._angle)
+        self._animation.setEndValue(180.0 if self.flipped else 0.0)
+        self._animation.start()
+
+    def _turn_to(self, angle: float) -> None:
+        self._angle = angle
+        self.update()
+
+    def _load(self) -> None:
+        self._failed = False
+        self._sprites.load_artwork_async(self.species, self.is_shiny, self._on_artwork, special_form=self._form)
+
+    def _on_artwork(self, picture: Optional[QPixmap]) -> None:
+        self._artwork, self._failed = picture, picture is None
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        size, back = self.width(), self._angle > 90
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.save()
+        # Past the middle the back faces the viewer, so it is drawn the right way round.
+        turn = QTransform().translate(size / 2, size / 2)
+        turn.rotate(self._angle - 180 if back else self._angle, Qt.Axis.YAxis)
+        p.setTransform(turn.translate(-size / 2, -size / 2), True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self._tint)
+        p.drawRoundedRect(self.rect(), 10, 10)
+        picture = self._artwork if back else self.pixmap()
+        if picture is None or picture.isNull():
+            p.setPen(QColor(GRAY))
+            p.drawText(self.rect(), CENTER, L("그림이 없거나\n받지 못했어요", "No artwork,\nor no internet") if back and self._failed else "…")
+        elif back:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            sharp = picture.scaled(
+                self.size() * self.devicePixelRatioF() * 0.94, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+            sharp.setDevicePixelRatio(self.devicePixelRatioF())
+            room = sharp.deviceIndependentSize()
+            p.drawPixmap(QPointF((size - room.width()) / 2, (size - room.height()) / 2), sharp)
+        else:
+            p.drawPixmap((size - picture.width()) // 2, (size - picture.height()) // 2, picture)
+        p.restore()
+        self._draw_hint(p, QRectF(size - 17, size - 17, 10, 10))
+        p.end()
+
+    @staticmethod
+    def _draw_hint(p: QPainter, box: QRectF) -> None:
+        """Two arrows chasing each other in the corner: there is another side."""
+        color = QColor(255, 255, 255, 150)
+        p.setPen(QPen(color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+        for start in (20, 200):
+            p.drawArc(box, start * 16, 115 * 16)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        middle, radius = box.center(), box.width() / 2
+        for end in (135, 315):
+            p.save()
+            p.translate(middle)
+            p.rotate(-end)
+            p.drawPolygon(QPolygonF([QPointF(radius - 2.6, 0), QPointF(radius + 2.6, 0), QPointF(radius, -4)]))
+            p.restore()
+
+
 def _text(text: str, size: int = 12, color: str = "#ECEFF4", bold: bool = False) -> QLabel:
     label = QLabel(text)
     label.setTextFormat(Qt.TextFormat.PlainText)
@@ -78,6 +166,8 @@ class PokemonDetailPage(QWidget):
         self.pages: List[Tuple[int, Optional[str]]] = []
         self._shown = None
         self._shiny = False
+        self._flip: Optional[FlipCard] = None
+        self._flip_shows = None  # species, shiny, and form on the card
         self.setStyleSheet("QLabel { background: transparent; }")
 
         root = QVBoxLayout(self)
@@ -103,15 +193,22 @@ class PokemonDetailPage(QWidget):
         return bool(self.pages)
 
     def open(self, species_id: int, pet_id: Optional[str] = None) -> None:
-        self.pages.append((species_id, pet_id))
-        self._shiny = False
+        # Going through evolutions swaps the top page, so one step back leaves them.
+        # Only the page of an owned Pokémon stays underneath.
+        self.pages = [page for page in self.pages if page[1]] + [(species_id, pet_id)]
+        self._start_page()
         self.on_change()
 
     def back(self) -> None:
         if self.pages:
             self.pages.pop()
-            self._shiny = False
+            self._start_page()
             self.on_change()
+
+    def _start_page(self) -> None:
+        """Every page starts with the ordinary colors and the pixel art."""
+        self._shiny = False
+        self._flip = self._shown = None
 
     def _pet(self) -> Optional[OwnedPokemon]:
         return next((p for p in self.store.owned if p.id == self.pages[-1][1]), None)
@@ -175,11 +272,9 @@ class PokemonDetailPage(QWidget):
         row.setSpacing(12)
         if known == "unknown":
             picture = SilhouetteLabel(species, False, self.sprites, size=108)
+            picture.setStyleSheet(f"background: {_rgba(tint, 0.20)}; border-radius: 10px;")
         else:
-            picture = PortraitLabel(
-                species, shiny, self.sprites, size=108, special_form=pet.active_special_form if pet else None, animated=True
-            )
-        picture.setStyleSheet(f"background: {_rgba(tint, 0.20)}; border-radius: 10px;")
+            picture = self._flip_card(species, shiny, pet.active_special_form if pet else None, tint)
         row.addWidget(picture)
 
         info = QVBoxLayout()
@@ -221,6 +316,17 @@ class PokemonDetailPage(QWidget):
         info.addStretch()
         row.addLayout(info, 1)
         return hero
+
+    def _flip_card(self, species: PokemonSpecies, shiny: bool, form, tint: str) -> FlipCard:
+        """The page is rebuilt as an owned Pokémon walks and grows. The same card goes on, so a turn is not cut short."""
+        shows = species.id, shiny, form and form.form_id
+        if self._flip is None or self._flip_shows != shows:
+            color = QColor(tint)
+            color.setAlphaF(0.20)
+            self._flip = FlipCard(species, shiny, self.sprites, form, color, flipped=self._flip is not None and self._flip.flipped)
+            self._flip_shows = shows
+        self._flip.setToolTip(L("눌러서 뒤집기", "Click to turn over"))
+        return self._flip
 
     def _toggle_shiny(self) -> None:
         self._shiny = not self._shiny
