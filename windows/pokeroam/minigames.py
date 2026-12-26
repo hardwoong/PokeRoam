@@ -9,8 +9,11 @@ from datetime import date
 EVENTS = {"visitor": 45, "ditto": 25, "snorlax": 15, "balloon": 15}
 INTERVAL = {"low": (6000, 8400), "normal": (3000, 4200), "high": (1500, 2100)}
 # weight, duration, normal reward before rounding
-VISITORS = {"common": (70, 1.8, 3), "rare": (20, 1.2, 7.5),
-            "shiny": (9, .9, 15), "legendary": (1, .7, 45)}
+VISITORS = {"common": (70, 1.8, 10), "rare": (20, 1.2, 25),
+            "shiny": (9, .9, 50), "legendary": (1, .7, 150)}
+DITTO_REWARDS = {"face": 15, "tint": 21, "glitch": 30}
+SNORLAX_REWARD, BALLOON_REWARD = 20, 25
+BITE_SECONDS = 15  # Long enough to notice the mark on the tray icon and click it
 FISH = {"trash": (15, 0), "commonFish": (55, 1), "rareFish": (20, 3),
         "bigFish": (7, 6), "treasure": (2.5, 20), "rareItem": (.5, 0)}
 STONES = ("fire", "water", "thunder", "leaf", "moon", "sun", "ice")

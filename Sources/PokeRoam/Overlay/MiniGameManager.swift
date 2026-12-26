@@ -14,12 +14,17 @@ final class MiniGameManager: ObservableObject {
     /// App hooks: close the popover before a game, hand focus back afterwards.
     var onGameWillStart: (() -> Void)?
     var restorePreviousApp: (() -> Void)?
+    /// Called with true when a fish bites and with false when it is caught or gone.
+    var onBiteChange: ((Bool) -> Void)?
 
     private weak var stage: RoamingOverlayController?
     private(set) var effects: OverlayEffects?
     private(set) var events: EventManager?
     private(set) var game: OverlaySession?
     private(set) var fishing: FishingActivity?
+    private var isBiting = false {
+        didSet { if isBiting != oldValue { onBiteChange?(isBiting) } }
+    }
     private var startTask: Task<Void, Never>?
     private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -71,9 +76,11 @@ final class MiniGameManager: ObservableObject {
             fishing.step(now: now, dt: dt, mouse: mouse)
             if fishing.isFinished { closePond() }
         }
+        isBiting = fishing?.isBiting == true
         events?.step(now: now, dt: dt, mouse: mouse)
         // Coins still fly to the menu bar for a moment after an event is over
-        let isShowing = events?.current != nil || (stage?.isRaisedForEvent == true && effects?.isIdle == false)
+        let isShowing = events?.current != nil || fishing?.isShowingCatchAbove == true
+            || (stage?.isRaisedForEvent == true && effects?.isIdle == false)
         if stage?.isRaisedForEvent != isShowing { stage?.isRaisedForEvent = isShowing }
     }
 
@@ -153,6 +160,13 @@ final class MiniGameManager: ObservableObject {
         self.fishing = nil
         fishing.tearDown()
         isPondOpen = false
+        isBiting = false
+    }
+
+    /// The user clicked the menu bar. Returns false when nothing is biting.
+    func reelIn() -> Bool {
+        guard let fishing, let stage, game == nil, !isStarting else { return false }
+        return fishing.reelIn(fromMenuBar: true, now: stage.clock())
     }
 
     /// A dragged Pokémon was dropped. Returns true when the pond took it.
@@ -201,5 +215,21 @@ final class MiniGameManager: ObservableObject {
     func keyDown(_ keyCode: UInt16) -> Bool {
         guard let stage, let game else { return false }
         return game.keyDown(keyCode, now: stage.clock())
+    }
+}
+
+/// The sign next to the egg in the menu bar when a click there does something in the overlay.
+struct MenuBarMark {
+    var isEventWaiting = false
+    /// Goes first: a fish is gone in a moment, an event waits.
+    var isBiting = false
+
+    var sign: String? { isBiting ? "🎣" : (isEventWaiting ? "❗" : nil) }
+    /// Takes turns with the sign at first.
+    var blinkSign: String { isBiting ? "❗" : "✨" }
+
+    var hint: String? {
+        if isBiting { return L("입질이 왔어요! 눌러서 낚아 올리세요", "A bite! Click to reel it in") }
+        return isEventWaiting ? L("무언가 나타났어요. 눌러서 확인해 보세요", "Something showed up. Click to take a look") : nil
     }
 }

@@ -124,8 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// App that was in front before the popover opened; gets the focus back after a mini-game.
     private var previousApp: NSRunningApplication?
     private var coinFlashTimer: Timer?
-    private var eventMarkTimer: Timer?
-    private var eventMark: String?
+    private var mark = MenuBarMark()
+    private var markTimer: Timer?
+    private var markSign: String?
     private var eventHandlerRef: EventHandlerRef?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -231,7 +232,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let frame = self?.statusItem?.button?.window?.frame else { return nil }
             return CGPoint(x: frame.midX, y: frame.midY)
         }
-        games.events?.onWaitingChange = { [weak self] in self?.showEventMark($0) }
+        games.events?.onWaitingChange = { [weak self] in
+            self?.mark.isEventWaiting = $0
+            self?.showMark(blinking: $0)
+        }
+        games.onBiteChange = { [weak self] in
+            self?.mark.isBiting = $0
+            self?.showMark(blinking: $0)
+        }
         games.effects?.onCoinsLanded = { [weak self] amount in
             self?.flashCoins(amount)
         }
@@ -250,21 +258,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ❗ stands next to the egg while an event waits for a click. It takes turns with ✨ at first to catch the eye.
-    private func showEventMark(_ isWaiting: Bool) {
-        eventMarkTimer?.invalidate()
-        eventMarkTimer = nil
-        eventMark = isWaiting ? "❗" : nil
-        statusItem?.button?.toolTip = isWaiting ? L("무언가 나타났어요. 눌러서 확인해 보세요", "Something showed up. Click to take a look") : nil
-        if isWaiting {
+    /// The mark stands next to the egg. At first it takes turns with another sign to catch the eye.
+    private func showMark(blinking: Bool) {
+        markTimer?.invalidate()
+        markTimer = nil
+        markSign = mark.sign
+        statusItem?.button?.toolTip = mark.hint
+        if blinking {
             var blinksLeft = 12
-            eventMarkTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] timer in
+            markTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] timer in
                 blinksLeft -= 1
                 let isLast = blinksLeft == 0
                 if isLast { timer.invalidate() }
                 Task { @MainActor in
-                    guard let self, self.eventMark != nil else { return }
-                    self.eventMark = isLast || self.eventMark == "✨" ? "❗" : "✨"
+                    guard let self, self.markSign != nil else { return }
+                    self.markSign = isLast || self.markSign != self.mark.sign ? self.mark.sign : self.mark.blinkSign
                     self.updateStatusItemTitle()
                 }
             }
@@ -317,8 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pct = Int((store.state.egg.progress * 100.0).rounded(.down))
         if store.state.settings.isHiddenByBossKey {
             button.title = "🙈"
-        } else if let eventMark {
-            button.title = "🥚\(eventMark) \(pct)%"
+        } else if let markSign {
+            button.title = "🥚\(markSign) \(pct)%"
         } else if !store.state.pendingEggs.isEmpty {
             button.title = "🥚✨ \(store.state.pendingEggs.count)"
         } else if store.state.settings.manualHatchAndEvo && store.hasAnyReadyEvolution {
@@ -330,7 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func togglePopover(_ sender: AnyObject?) {
         guard let popover, let button = statusItem?.button else { return }
-        if MiniGameManager.shared.events?.startWaiting() == true {
+        if MiniGameManager.shared.reelIn() || MiniGameManager.shared.events?.startWaiting() == true {
             popover.performClose(sender)
         } else if popover.isShown {
             popover.performClose(sender)

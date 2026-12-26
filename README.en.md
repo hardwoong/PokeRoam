@@ -80,7 +80,7 @@ On Windows, choose a player or open game settings from the Home card. Ignoring o
 - **Desktop events** (about once an hour): an exclamation mark appears next to the Egg in the menu bar, or on the tray icon on Windows. Click it whenever you like, and the event shows up above your windows. Click a mystery visitor before it flees, spot the Ditto among your party, wake a sleeping Snorlax, stop Team Rocket's claw.
 - **Mini-games** (Games tab): Berry Catch (drag your Pokémon) and a 1v1 race just below the macOS menu bar or above the Windows taskbar. Press `Space` to jump and `Esc` to quit. Well-timed jumps boost your speed.
 - **Rewards**: drag at least 80 points and catch fruit, or finish a race with at least two jumps. Berry Catch and Race share a daily rate of 100% for the first 60 base coins, 50% for the next 60 and 10% thereafter. Fractions accrue until midnight.
-- **Fishing**: open the pond, drop a Pokémon on it and click when `!` appears.
+- **Fishing**: open the pond and drop a Pokémon on it. When a fish bites, click the pond or the 🎣 in the menu bar (a blue exclamation mark on the tray icon on Windows).
 
 ---
 
@@ -132,6 +132,7 @@ cd PokeRoam\windows
   | **Getting friends' profiles** | When you add a friend, at launch, and every 10 minutes | Same as above *(`api.github.com` for older Gist friends)* | The codes of the friends you added |
   | **Getting pictures** | When a Pokémon or item appears for the first time | `raw.githubusercontent.com` | The address of the picture |
   | **Checking for updates** | At launch and every 10 minutes | `raw.githubusercontent.com` | Nothing. It only downloads `version.json` |
+  | **Installing an update** | When you press `Update` | `api.github.com`, `github.com` | Nothing. It downloads the new version and checks it against the checksum on GitHub |
   | **Cloud Save** | Only when you press it in Settings | `api.github.com` | Your whole save, to your own secret Gist |
 
 - **Who can see a shared profile:** anyone who has your 6-character code. All of the server code is in `server/`.

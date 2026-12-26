@@ -122,10 +122,10 @@ One comes up about once an hour. On macOS, ❗ appears next to the Egg in the me
 
 | | Event | What to do | Coins |
 | :---: | :--- | :--- | :---: |
-| <img src="images/event-visitor.png" width="150" alt="Mysterious Visitor"> | **Mysterious Visitor** | A Pokémon that is not in your party appears for a moment. Click it before it leaves. Shiny and Legendary visitors are rare. | Common 3<br>Rare 8<br>Shiny 15<br>Legendary 45 |
-| <img src="images/event-ditto.png" width="150" alt="Find the Ditto"> | **Find the Ditto** | A fake copy of your Pokémon joins in. Look at the face, color, and movement, then click the fake. | 3 to 6 |
-| <img src="images/event-snorlax.png" width="150" alt="Wake Up Snorlax"> | **Wake Up Snorlax** | Click it several times within 5 seconds to fill the gauge. | 4 |
-| <img src="images/event-balloon.png" width="150" alt="Rocket Balloon"> | **Rocket Balloon** | Click the claw coming down for your Pokémon. If you miss, your Pokémon still comes back. | 5 |
+| <img src="images/event-visitor.png" width="150" alt="Mysterious Visitor"> | **Mysterious Visitor** | A Pokémon that is not in your party appears for a moment. Click it before it leaves. Shiny and Legendary visitors are rare. | Common 10<br>Rare 25<br>Shiny 50<br>Legendary 150 |
+| <img src="images/event-ditto.png" width="150" alt="Find the Ditto"> | **Find the Ditto** | A fake copy of your Pokémon joins in. Look at the face, color, and movement, then click the fake. | 15 to 30 |
+| <img src="images/event-snorlax.png" width="150" alt="Wake Up Snorlax"> | **Wake Up Snorlax** | Click it several times within 5 seconds to fill the gauge. | 20 |
+| <img src="images/event-balloon.png" width="150" alt="Rocket Balloon"> | **Rocket Balloon** | Click the claw coming down for your Pokémon. If you miss, your Pokémon still comes back. | 25 |
 
 In the settings you can turn off each event and change how often they come up (Rare: about 2 hours, Normal: about 1 hour, Often: about 30 minutes) and how hard they are. Hard gives less time but 25% more coins.
 
@@ -158,7 +158,8 @@ Pick your player first. Only Pokémon out on your desktop can play.
 <p align="center"><img src="images/game-fishing.png" width="420" alt="Fishing pond"></p>
 
 - Press `Open Pond`, then drop a Pokémon on the pond.
-- A `!` appears every 2 to 5 minutes. Click within 5 seconds to land the catch. It is easy to leave running while you work.
+- A fish bites every 2 to 5 minutes. A 🎣 appears next to the Egg in the menu bar, or a blue exclamation mark on the tray icon on Windows.
+- Click that mark or the pond within 15 seconds to land the catch. It works even when app windows cover the pond.
 - A treasure chest gives 20 coins. Very rarely you get a Rare Candy or an Evolution Stone.
 
 **Daily rewards:** Berry Catch and Race together pay in full for the first 60 coins of the day, half for the next 60, and 10% after that. This resets at midnight. Fishing and desktop events have no such limit.
@@ -227,9 +228,11 @@ Pokémon you first see in a friend's party are marked with a faded Poké Ball in
 ## FAQ
 
 **How do I update?**
-When a new version is out, `⬆️ v… pull` appears at the top of the window. The app does not update itself, so follow the steps below. Your save data stays.
+When a new version is out, a green row appears at the top of the window. Press `Update`, and the app downloads the new version and restarts. Your save data stays.
 
-- **macOS:** download the zip from [Releases](https://github.com/hardwoong/PokeRoam/releases/latest), replace the app, and open it again.
+Up to v2.0.2 there is no such button. In that case, or when the update did not work, download it yourself.
+
+- **macOS:** download the zip from [Releases](https://github.com/hardwoong/PokeRoam/releases/latest), replace the app, and open it again. The button cannot replace an app that is still in your `Downloads` folder, so move it to the Applications folder.
 - **Windows:** download the new exe from [Releases](https://github.com/hardwoong/PokeRoam/releases/latest), replace the old one, and open it again. If you run it from a cloned folder, run `git pull` and restart the app.
 
 **Does an expedition reset if I turn off my computer?**

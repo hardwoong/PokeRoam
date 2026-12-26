@@ -94,8 +94,8 @@ enum EventFrequency: String, Codable, CaseIterable, Identifiable {
 /// Reward basis (measured on a real save, 2026-12-22): 2,711 coins in 191 hours = 14.2 coins/hour from
 /// time, tokens, hatching, evolution and expeditions. Shop prices are 250 to 1,200 coins, a full 1-hour
 /// expedition paid about 60 at that time and pays about 35 since 2.0. Targets derived from that:
-/// - desktop events: about 2.6 coins each, 1 to 5 coins/hour (a small surprise, not an income)
-/// - fishing: about 2.1 coins per catch, 12 to 25 coins/hour while a pond is open
+/// - desktop events: one an hour, about 20 coins when it works out, so roughly another hour of that income
+/// - fishing: about 2.1 coins per catch, up to 35 coins/hour while a pond is open
 /// - active games: 5 to 10 coins per 15 to 30 second round, with soft daily diminishing returns
 enum MiniGameConfig {
     // MARK: Scheduling
@@ -148,7 +148,7 @@ enum MiniGameConfig {
         VisitorTierRule(tier: .shiny, weight: 9, seconds: 0.9, rewardMultiplier: 5),
         VisitorTierRule(tier: .legendary, weight: 1, seconds: 0.7, rewardMultiplier: 15),
     ]
-    static let visitorBaseReward: Double = 3
+    static let visitorBaseReward: Double = 10
     /// The visitor appears this far from the cursor when possible.
     static let visitorCursorDistance: ClosedRange<Double> = 180...760
     /// Extra time for long mouse travel: seconds per 1,000pt beyond the reference distance.
@@ -163,7 +163,7 @@ enum MiniGameConfig {
     // MARK: Find the Ditto
 
     static let dittoSeconds: ClosedRange<Double> = 5...8
-    static let dittoBaseReward: Double = 3
+    static let dittoBaseReward: Double = 15
 
     static func dittoRewardMultiplier(_ tell: DittoTell) -> Double {
         switch tell {
@@ -190,14 +190,14 @@ enum MiniGameConfig {
     static let snorlaxSeconds: Double = 5
     static let snorlaxClicks: Double = 8
     static let snorlaxFriendshipBonus: Double = 0.25
-    static let snorlaxReward: Double = 4
+    static let snorlaxReward: Double = 20
     static let snorlaxSizeBoost: Double = 1.7
 
     // MARK: Rocket balloon
 
     static let balloonArriveSeconds: Double = 0.9
     static let balloonClawSeconds: Double = 2.6
-    static let balloonReward: Double = 5
+    static let balloonReward: Double = 25
 
     // MARK: Active games, shared
 
@@ -264,7 +264,8 @@ enum MiniGameConfig {
         FishingRule(result: .rareItem, weight: 0.5, coins: 0),
     ]
     static let fishingBiteDelay: ClosedRange<Double> = 120...300
-    static let fishingBiteSeconds: Double = 5
+    /// Long enough to notice the mark in the menu bar and click it.
+    static let fishingBiteSeconds: Double = 15
     static let fishingRareCandyShare: Double = 0.5
     static let fishingRareItems = [
         "fire-stone", "water-stone", "thunder-stone", "leaf-stone", "moon-stone", "sun-stone", "ice-stone",

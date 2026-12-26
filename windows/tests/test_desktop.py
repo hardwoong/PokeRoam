@@ -68,7 +68,7 @@ class DesktopTest(unittest.TestCase):
         self.app.processEvents()
 
     def test_events(self):
-        for kind, coins in [("visitor",3), ("ditto",4), ("snorlax",4), ("balloon",5)]:
+        for kind, coins in [("visitor",10), ("ditto",21), ("snorlax",20), ("balloon",25)]:
             self.games.prepare(kind,time.monotonic(),"common")
             self.assertIsNone(self.games.event)
             self.assertTrue(self.games.start_waiting())
@@ -89,8 +89,9 @@ class DesktopTest(unittest.TestCase):
         tray.toggle_dashboard = lambda: opened.append(1)
         self.addCleanup(tray.tray.hide)
         click = lambda: tray._on_activated(QSystemTrayIcon.ActivationReason.Trigger)
-        plain, marked = (icon.cacheKey() for icon in tray._icons)
-        self.assertNotEqual(tray._icons[0].pixmap(64).toImage(), tray._icons[1].pixmap(64).toImage())
+        plain, marked = (tray._icons[mark].cacheKey() for mark in (None, "event"))
+        pictures = [icon.pixmap(64).toImage() for icon in tray._icons.values()]
+        self.assertTrue(all(a != b for a, b in itertools.combinations(pictures, 2)))
         now = time.monotonic()
         self.assertTrue(3000 <= g.due-now <= 4201)
         g.step(now, .033)
@@ -133,6 +134,113 @@ class DesktopTest(unittest.TestCase):
         g.cancel_event()
         click()
         self.assertEqual(len(opened), 3)
+
+    def test_bite_on_the_tray_icon(self):
+        """A bite marks the tray icon, and a click there lands the catch above the other windows."""
+        from PySide6.QtWidgets import QSystemTrayIcon
+        from pokeroam.tray_ui import TrayController
+        opened, g, o = [], self.games, self.overlay
+        tray = TrayController(self.store, self.host, lambda: None, g)
+        tray.toggle_dashboard = lambda: opened.append(1)
+        self.addCleanup(tray.tray.hide)
+        click = lambda: tray._on_activated(QSystemTrayIcon.ActivationReason.Trigger)
+        shown = lambda: next(k for k, icon in tray._icons.items() if icon.cacheKey() == tray.tray.icon().cacheKey())
+
+        def bite():
+            g.bite_at = time.monotonic()-1
+            g.step(time.monotonic(), .033)
+            self.assertEqual((g.mark, shown()), ("bite", "bite"))
+
+        g.launch("pond", None, self.host)
+        self.actor.x, self.actor.y = g.pond.center().x(), g.pond.center().y()
+        g.drop(self.actor)
+        self.assertIsNone(shown())
+        g.due = 0  # An event waits as well
+        g.step(time.monotonic(), .033)
+        self.assertEqual(shown(), "event")
+        bite()
+        self.assertTrue(tray._mark_timer.isActive())
+        self.assertGreater(g.bite_end-time.monotonic(), 14)
+        tray._blink()
+        self.assertIsNone(shown())
+        o._step_frame()
+        self.assertFalse(o.raised)
+        with patch("pokeroam.desktop_games.weighted", return_value="treasure"):
+            click()
+        tray._on_activated(QSystemTrayIcon.ActivationReason.DoubleClick)
+        self.assertEqual((self.store.coins, opened, g.event), (20, [], None))
+        self.assertEqual((shown(), tray._mark_timer.isActive()), ("event", False))
+        o._step_frame()
+        self.assertTrue(o.raised and g.notice)
+        g.notice = None
+        o._step_frame()
+        self.assertFalse(o.raised)
+
+        bite()  # On the desktop itself the windows stay where they are
+        g.click(g.pond.center())
+        o._step_frame()
+        self.assertTrue(g.notice and not o.raised)
+        g.notice = None
+        bite()  # Too late: the mark goes, and the click is for the event again
+        g.bite_end = 0
+        g.step(time.monotonic(), .033)
+        self.assertEqual(shown(), "event")
+        click()
+        self.assertTrue(g.event)
+        self.assertEqual(opened, [])
+
+    def test_update_button(self):
+        from pokeroam import tray_ui
+        from pokeroam.friend_sync import AppVersionInfo
+        ended, opened, started = [], [], []
+        calls = []
+        sprites = QtSpriteManager(calls.append)
+        self.addCleanup(sprites.shutdown)
+        ui = DashboardWindow(store=self.store, sprites=sprites, games=self.games,
+                             on_refresh_tokens=lambda: None, on_quit=lambda: ended.append(1))
+        self.addCleanup(ui.deleteLater)
+        button, up = ui._update_btn, tray_ui.updater
+        ui.refresh_ui()
+        self.assertTrue(ui._update_bar.isHidden())
+        self.store.available_update = AppVersionInfo("9.9.9", "새 기능")
+        ui.refresh_ui()
+        title = ui._update_title
+        self.assertIn("9.9.9", title.text())
+        self.assertFalse(ui._update_bar.isHidden() or button.isHidden())
+
+        def click(**mocks):
+            with patch.object(up, "is_exe", lambda: mocks.pop("exe", True)), patch.object(up, "install", mocks["install"]), \
+                    patch.object(up, "restart", started.append), patch.object(tray_ui.webbrowser, "open", opened.append), \
+                    patch.object(tray_ui.threading, "Thread", Now):
+                button.click()
+
+        class Now:  # Runs the download right away
+            def __init__(self, target, **_):
+                self.start = target
+
+        def fail(*_):
+            raise OSError("offline")
+
+        texts = []
+
+        def install(version, progress):
+            progress(41)
+            texts.append(title.text())
+            self.assertTrue(button.isHidden())
+            ui._update_app()  # A second click during the download would do nothing
+            return "new.exe"
+
+        click(exe=False, install=fail)  # From the source folder: only the page
+        self.assertEqual((len(opened), started, ended), (1, [], []))
+        click(install=fail)
+        self.assertEqual((len(opened), started, ended), (1, [], []))
+        self.assertIn(button.text(), ("직접 받기", "Download"))
+        click(install=fail)  # After an error the button opens the page, and the next click tries again
+        self.assertEqual(len(opened), 2)
+        self.assertIn("9.9.9", title.text())
+        click(install=install)
+        self.assertEqual((len(opened), started, ended), (2, ["new.exe"], [1]))
+        self.assertIn("41%", texts[0])
 
     def test_waiting_kind_switched_off(self):
         g, settings = self.games, self.store.settings.mini_games

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import threading
 import webbrowser
 from typing import Dict, List, Optional
 
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import updater
 from .catalog import (
     ALL_EVO_ITEMS,
     EVO_ITEM_BY_ID,
@@ -117,10 +119,10 @@ MARK_GRID = (
 )
 
 
-def build_event_icon(size: int = 64) -> QIcon:
-    """The tray icon with an exclamation mark, shown while an event waits for a click."""
+def build_marked_icon(color: QColor, size: int = 64) -> QIcon:
+    """The tray icon with an exclamation mark, shown while a click on it does something in the overlay."""
     pm = build_pokeball_icon(size).pixmap(size, size)
-    colors = {"k": QColor(30, 32, 42), "y": QColor(255, 206, 46)}
+    colors = {"k": QColor(30, 32, 42), "y": color}
     cell = size * 13 / 16 / len(MARK_GRID)
     p = QPainter(pm)
     for gy, row in enumerate(MARK_GRID):
@@ -408,13 +410,6 @@ class DashboardWindow(QWidget):
         self._guide_btn.setAccessibleName(L("가이드", "Guide"))
         self._guide_btn.clicked.connect(lambda: self._guide.toggle())
         title_row.addWidget(self._guide_btn)
-        self._update_btn = QPushButton("")
-        self._update_btn.setStyleSheet(
-            "background-color: rgba(34,197,94,0.22); color: #4ADE80; font-size: 10px; font-weight: bold; padding: 2px 7px; border-radius: 8px;"
-        )
-        self._update_btn.clicked.connect(lambda: webbrowser.open("https://github.com/hardwoong/PokeRoam"))
-        self._update_btn.setVisible(False)
-        title_row.addWidget(self._update_btn)
         title_row.addStretch()
         self._sub_lbl = QLabel("")
         self._sub_lbl.setStyleSheet("font-size: 11px; color: #9AA4B2;")
@@ -448,6 +443,28 @@ class DashboardWindow(QWidget):
         self._boss_btn.clicked.connect(self.store.toggle_boss_key)
         hdr.addWidget(self._boss_btn)
         root.addLayout(hdr)
+
+        # A row of its own while a newer version is out
+        self._update_step = None  # percent of the download while it runs, "failed" after an error
+        self._update_bar = QFrame()
+        self._update_bar.setObjectName("updateBar")
+        self._update_bar.setStyleSheet("QFrame#updateBar { background-color: #1D3A2B; border-radius: 8px; }")
+        ubl = QHBoxLayout(self._update_bar)
+        ubl.setContentsMargins(10, 6, 8, 6)
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        self._update_title, self._update_detail = QLabel(""), QLabel("")
+        self._update_title.setStyleSheet("font-size: 12px; font-weight: bold;")
+        self._update_detail.setStyleSheet("font-size: 11px; color: #A7B8AE;")
+        words.addWidget(self._update_title)
+        words.addWidget(self._update_detail)
+        ubl.addLayout(words, 1)
+        self._update_btn = QPushButton("")
+        self._update_btn.setStyleSheet("background-color: #22C55E; color: #0B1F13; font-weight: bold;")
+        self._update_btn.clicked.connect(self._update_app)
+        ubl.addWidget(self._update_btn)
+        self._update_bar.setVisible(False)
+        root.addWidget(self._update_bar)
 
         # Tabs
         self._tabs = QTabWidget()
@@ -594,6 +611,63 @@ class DashboardWindow(QWidget):
         # Minimize to tray instead of quitting
         event.ignore()
         self.hide()
+
+    def _refresh_update_bar(self) -> None:
+        upd, step = self.store.available_update, self._update_step
+        self._update_bar.setVisible(upd is not None)
+        if upd is None:
+            return
+        title = L(f"새 버전이 나왔어요: v{upd.version}", f"A new version is out: v{upd.version}")
+        button = L("업데이트", "Update")
+        if isinstance(step, int):
+            title = L(f"v{upd.version} 받는 중 {step}%", f"Downloading v{upd.version}: {step}%")
+            detail = L("다 받으면 앱이 다시 켜져요.", "The app restarts when it is done.")
+        elif step == "failed":
+            title, button = L("업데이트하지 못했어요", "The update did not work"), L("직접 받기", "Download")
+            detail = L("지금 앱은 그대로예요. 직접 받아 주세요.", "Nothing was changed. Please download it.")
+        elif updater.is_exe():
+            detail = L("받아서 앱을 다시 켜요. 저장 데이터는 그대로예요.", "Downloads it and restarts. Your save stays.")
+        else:
+            button = "GitHub"
+            detail = L("받은 폴더에서 git pull을 하고 다시 켜 주세요.", "Run git pull in the folder and restart.")
+        self._update_title.setText(title)
+        self._update_detail.setText(detail)
+        self._update_bar.setToolTip(upd.notes)
+        self._update_btn.setText(button)
+        self._update_btn.setVisible(not isinstance(step, int))
+
+    def _update_app(self) -> None:
+        """Downloads the new exe, takes its place and restarts. When that is not possible the download page opens."""
+        upd = self.store.available_update
+        if upd is None or isinstance(self._update_step, int):
+            return
+        if not updater.is_exe() or self._update_step == "failed":
+            self._show_update_step(None)
+            webbrowser.open(updater.RELEASE_PAGE)
+            return
+        self._show_update_step(0)
+
+        def worker() -> None:
+            try:
+                exe = updater.install(upd.version, lambda p: self.store.main_thread_invoke(lambda: self._show_update_step(p)))
+            except Exception:
+                self.store.main_thread_invoke(lambda: self._show_update_step("failed"))
+            else:
+                self.store.main_thread_invoke(lambda: self._restart_updated(exe))
+
+        threading.Thread(target=worker, daemon=True, name="pokeroam-update").start()
+
+    def _restart_updated(self, exe) -> None:
+        try:
+            updater.restart(exe)
+        except OSError:
+            self._show_update_step("failed")
+        else:
+            self.on_quit()
+
+    def _show_update_step(self, step) -> None:
+        self._update_step = step
+        self.refresh_ui()
 
     # MARK: - Tab Skeletons
 
@@ -980,18 +1054,7 @@ class DashboardWindow(QWidget):
             f"Dex {len(self.store.discovered_species_ids)} / {len(cat.all_species)} · "
             f"Roaming {len(self.store.roaming_pokemon) + len(self.store.visiting_guests)}",
         ))
-        upd = self.store.available_update
-        if upd is not None:
-            self._update_btn.setText(f"⬆️ v{upd.version} pull")
-            self._update_btn.setToolTip(L(
-                f"새 업데이트 있음 (현재 v{self.store.local_app_version} → v{upd.version})\n"
-                f"{upd.notes}\n클릭해서 GitHub 열기 (git pull 후 재실행)",
-                f"Update available (v{self.store.local_app_version} → v{upd.version})\n"
-                f"{upd.notes}\nClick to open GitHub",
-            ))
-            self._update_btn.setVisible(True)
-        else:
-            self._update_btn.setVisible(False)
+        self._refresh_update_bar()
         if self.store.settings.is_hidden_by_boss_key:
             self._boss_btn.setText(L("🙈 숨김 중", "🙈 Hidden"))
             self._boss_btn.setStyleSheet("background-color: #B45309; color: white; font-weight: bold;")
@@ -2578,14 +2641,15 @@ class TrayController:
         self.store = store
         self.dashboard = dashboard
         self.games = games
-        games.on_waiting = self.show_event_mark
+        games.on_mark = self.show_mark
         self._blinks_left = 0
-        self._icons = (build_pokeball_icon(64), build_event_icon(64))
-        self._mark_shown = False
+        self._icons = {None: build_pokeball_icon(64), "event": build_marked_icon(QColor(255, 206, 46)),
+                       "bite": build_marked_icon(QColor(92, 214, 255))}
+        self._mark = self._shown = None
         self._mark_timer = QTimer()
         self._mark_timer.setInterval(400)
         self._mark_timer.timeout.connect(self._blink)
-        self.tray = QSystemTrayIcon(self._icons[0])
+        self.tray = QSystemTrayIcon(self._icons[None])
         self.tray.setToolTip("PokeRoam")
 
         menu = QMenu()
@@ -2611,7 +2675,9 @@ class TrayController:
         pct = int(self.store.egg.progress * 100.0)
         if self.store.settings.is_hidden_by_boss_key:
             self.tray.setToolTip(L(f"PokeRoam (숨김 중 · 알 {pct}%)", f"PokeRoam (Hidden · Egg {pct}%)"))
-        elif self.games.plan:
+        elif self.games.mark == "bite":
+            self.tray.setToolTip(L("입질이 왔어요! 눌러서 낚아 올리세요", "A bite! Click to reel it in"))
+        elif self.games.mark:
             self.tray.setToolTip(L("무언가 나타났어요. 눌러서 확인해 보세요", "Something showed up. Click to take a look"))
         else:
             self.tray.setToolTip(L(
@@ -2619,26 +2685,28 @@ class TrayController:
                 f"PokeRoam · Egg {pct}% · Roaming {len(self.store.roaming_pokemon)}",
             ))
 
-    def show_event_mark(self, waiting: bool) -> None:
-        """The icon has an exclamation mark while an event waits. It blinks at first to catch the eye."""
-        self._mark_timer.start() if waiting else self._mark_timer.stop()
+    def show_mark(self, mark) -> None:
+        """Yellow while an event waits, blue while a fish bites. It blinks at first to catch the eye."""
+        is_new = mark and self._mark != "bite"  # Back to an event that waited behind a bite
+        self._mark_timer.start() if is_new else self._mark_timer.stop()
         self._blinks_left = 12
-        self._mark_shown = waiting
-        self.tray.setIcon(self._icons[waiting])
+        self._mark = self._shown = mark
+        self.tray.setIcon(self._icons[mark])
         self.update_tooltip()
 
     def _blink(self) -> None:
         self._blinks_left -= 1
         if self._blinks_left <= 0:
             self._mark_timer.stop()
-        self._mark_shown = not self._mark_shown or self._blinks_left <= 0
-        self.tray.setIcon(self._icons[self._mark_shown])
+        self._shown = None if self._shown and self._blinks_left > 0 else self._mark
+        self.tray.setIcon(self._icons[self._shown])
 
     def _on_activated(self, reason) -> None:
         single = reason == QSystemTrayIcon.ActivationReason.Trigger
         if single and self.games.start_waiting():
             self.dashboard.hide()
-        elif single or (reason == QSystemTrayIcon.ActivationReason.DoubleClick and not self.games.event):
+        elif single or (reason == QSystemTrayIcon.ActivationReason.DoubleClick
+                        and not self.games.event and not self.games.notice):
             self.toggle_dashboard()
 
     def toggle_dashboard(self) -> None:

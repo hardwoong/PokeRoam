@@ -29,6 +29,7 @@ final class FishingActivity: OverlaySession {
     private var hintUntil: TimeInterval
     private var isBobberDown = false
     private var pondFrameIndex = 0
+    private var isCaughtFromMenuBar = false
     /// Forces the next result (debug panel only).
     var forcedCatch: FishingCatch?
 
@@ -88,6 +89,12 @@ final class FishingActivity: OverlaySession {
 
     var isWaiting: Bool {
         if case .waiting = phase { return true }
+        return false
+    }
+
+    /// A catch made from the menu bar is shown above app windows, which may cover the pond.
+    var isShowingCatchAbove: Bool {
+        if case .showing = phase { return isCaughtFromMenuBar }
         return false
     }
 
@@ -229,11 +236,17 @@ final class FishingActivity: OverlaySession {
             phase = .done
             return .consumed
         }
-        guard wantsMouse(at: point), case .biting(let until, let ticket) = phase else { return .ignored }
+        return wantsMouse(at: point) && reelIn(fromMenuBar: false, now: now) ? .consumed : .ignored
+    }
+
+    /// Returns false when nothing is biting.
+    func reelIn(fromMenuBar: Bool, now: TimeInterval) -> Bool {
+        guard case .biting(let until, let ticket) = phase else { return false }
         let reaction = MiniGameConfig.fishingBiteSeconds
             * MiniGameConfig.timeScale(GameStore.shared.state.settings.miniGames.difficulty) - (until - now)
+        isCaughtFromMenuBar = fromMenuBar
         reelIn(ticket: ticket, reaction: max(0, reaction), now: now)
-        return .consumed
+        return true
     }
 
     private func reelIn(ticket: RewardTicket, reaction: Double, now: TimeInterval) {

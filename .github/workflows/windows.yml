@@ -48,6 +48,9 @@ jobs:
         run: |
           $app = Start-Process dist/PokeRoam.exe -ArgumentList '--self-test' -Wait -PassThru
           exit $app.ExitCode
+      # The exe replaces itself with a file from a local server and starts again, as the update button does
+      - if: ${{ !cancelled() }}
+        run: python tests/update_exe.py dist/PokeRoam.exe
       # Attach this file to the GitHub Release
       - shell: pwsh
         run: |

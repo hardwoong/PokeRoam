@@ -215,29 +215,29 @@
    {
     "ko": "수상한 방문객",
     "en": "Mysterious Visitor",
-    "valueKo": "잠깐 나타난 포켓몬이 사라지기 전에 눌러요.\n코인 3 / 희귀 8 / 이로치 15 / 전설 45",
-    "valueEn": "Click the Pokémon before it leaves.\nCoins: 3 / Rare 8 / Shiny 15 / Legendary 45",
+    "valueKo": "잠깐 나타난 포켓몬이 사라지기 전에 눌러요.\n코인 10 / 희귀 25 / 이로치 50 / 전설 150",
+    "valueEn": "Click the Pokémon before it leaves.\nCoins: 10 / Rare 25 / Shiny 50 / Legendary 150",
     "image": "event-visitor"
    },
    {
     "ko": "메타몽을 찾아라",
     "en": "Find the Ditto",
-    "valueKo": "똑같이 생긴 둘 중 가짜를 눌러요. 얼굴, 색, 움직임이 조금 달라요.\n코인 3~6",
-    "valueEn": "Click the fake one of the two. Its face, color, or movement is a bit off.\nCoins: 3 to 6",
+    "valueKo": "똑같이 생긴 둘 중 가짜를 눌러요. 얼굴, 색, 움직임이 조금 달라요.\n코인 15~30",
+    "valueEn": "Click the fake one of the two. Its face, color, or movement is a bit off.\nCoins: 15 to 30",
     "image": "event-ditto"
    },
    {
     "ko": "잠만보 깨우기",
     "en": "Wake Up Snorlax",
-    "valueKo": "5초 안에 여러 번 눌러 게이지를 채워요.\n코인 4",
-    "valueEn": "Click several times within 5 seconds to fill the gauge.\nCoins: 4",
+    "valueKo": "5초 안에 여러 번 눌러 게이지를 채워요.\n코인 20",
+    "valueEn": "Click several times within 5 seconds to fill the gauge.\nCoins: 20",
     "image": "event-snorlax"
    },
    {
     "ko": "로켓단 습격",
     "en": "Rocket Balloon",
-    "valueKo": "내려오는 집게를 눌러요. 놓쳐도 포켓몬은 돌아와요.\n코인 5",
-    "valueEn": "Click the claw. Your Pokémon comes back even if you miss.\nCoins: 5",
+    "valueKo": "내려오는 집게를 눌러요. 놓쳐도 포켓몬은 돌아와요.\n코인 25",
+    "valueEn": "Click the claw. Your Pokémon comes back even if you miss.\nCoins: 25",
     "image": "event-balloon"
    },
    {
@@ -288,8 +288,16 @@
    {
     "ko": "낚시 (0~20코인)",
     "en": "Fishing (0 to 20 coins)",
-    "valueKo": "연못을 열고 포켓몬을 끌어다 놓아요. 2~5분마다 !가 뜨면 5초 안에 눌러요. 드물게 아이템도 나와요.",
-    "valueEn": "Open the pond and drop a Pokémon on it. A ! appears every 2 to 5 minutes. Click within 5 seconds. Items are rare finds."
+    "valueKo": "연못을 열고 포켓몬을 끌어다 놓아요. 2~5분마다 입질이 오면 15초 안에 연못이나 알 옆의 🎣를 눌러요. 드물게 아이템도 나와요.",
+    "valueEn": "Open the pond and drop a Pokémon on it. A fish bites every 2 to 5 minutes. Click the pond or the 🎣 next to the Egg within 15 seconds. Items are rare finds.",
+    "os": "mac"
+   },
+   {
+    "ko": "낚시 (0~20코인)",
+    "en": "Fishing (0 to 20 coins)",
+    "valueKo": "연못을 열고 포켓몬을 끌어다 놓아요. 2~5분마다 입질이 오면 15초 안에 연못이나 트레이의 몬스터볼을 눌러요. 드물게 아이템도 나와요.",
+    "valueEn": "Open the pond and drop a Pokémon on it. A fish bites every 2 to 5 minutes. Click the pond or the Poké Ball in the system tray within 15 seconds. Items are rare finds.",
+    "os": "windows"
    },
    {
     "ko": "나무열매와 경주는 합쳐서 하루 **60코인**까지 전부, 다음 60코인은 절반, 이후는 10%를 받아요. 자정에 초기화돼요.",
@@ -435,15 +443,15 @@
    {
     "ko": "업데이트는 어떻게 하나요?",
     "en": "How do I update?",
-    "valueKo": "위쪽에 ⬆️ 표시가 뜨면 GitHub Releases에서 새 zip을 받아 앱을 바꿔요. 저장 데이터는 그대로예요.",
-    "valueEn": "When ⬆️ appears at the top, download the new zip from GitHub Releases and replace the app. Your save stays.",
+    "valueKo": "새 버전이 나오면 위쪽에 초록색 줄이 생겨요. 업데이트를 누르면 받아서 앱을 다시 켜요. 저장 데이터는 그대로예요.",
+    "valueEn": "When a new version is out, a green row appears at the top. Press Update, and the app downloads it and restarts. Your save stays.",
     "os": "mac"
    },
    {
     "ko": "업데이트는 어떻게 하나요?",
     "en": "How do I update?",
-    "valueKo": "위쪽에 ⬆️ 표시가 뜨면 GitHub Releases에서 새 exe를 받아 바꿔요. 폴더로 쓰면 git pull을 하고 앱을 다시 켜요. 저장 데이터는 그대로예요.",
-    "valueEn": "When ⬆️ appears at the top, download the new exe from GitHub Releases and replace the old one. If you run it from a folder, run git pull and restart. Your save stays.",
+    "valueKo": "새 버전이 나오면 위쪽에 초록색 줄이 생겨요. 업데이트를 누르면 받아서 앱을 다시 켜요. 소스 폴더로 쓰면 git pull을 하고 다시 켜요. 저장 데이터는 그대로예요.",
+    "valueEn": "When a new version is out, a green row appears at the top. Press Update, and the app downloads it and restarts. If you run it from the source folder, run git pull and restart. Your save stays.",
     "os": "windows"
    },
    {

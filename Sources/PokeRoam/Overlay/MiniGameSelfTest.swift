@@ -122,6 +122,7 @@ enum MiniGameSelfTest {
     // MARK: Run
 
     /// MINIGAME_TEST_PART=events|games|forms|soak|share runs one part, so the parts can run side by side on separate saves.
+    /// The part "update" is started by scripts/test_update.sh.
     private static func run() async {
         let part = ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] ?? "all"
         func includes(_ name: String) -> Bool { part == "all" || part == name }
@@ -131,6 +132,7 @@ enum MiniGameSelfTest {
             await snapshotSharing()
             return
         }
+        if part == "update" { return await testUpdater() }
         store.onOverlayConfigChanged = { stage.syncActorsWithStore() }
         stage.startHeadless(clock: { now })
         check(!store.roamingPokemon.isEmpty, "test save has roaming Pokémon")
@@ -450,6 +452,21 @@ enum MiniGameSelfTest {
             ui.selectedTab = tab
             await draw("ui_tab_\(tab.rawValue)", MenuBarPopoverView(store: store, uiState: ui))
         }
+        let spoken = store.state.settings.language, coins = store.state.coins
+        for lang in [AppLanguage.ko, .en] {
+            store.updateSettings { $0.language = lang }
+            store.state.coins = 12_345
+            store.availableUpdate = AppVersionInfo(version: "2.10.0", notes: "")
+            for step in [AppUpdater.Step.idle, .working, .failed(.badDownload), .failed(.wrongPlace)] {
+                AppUpdater.shared.step = step
+                let name = "\(step)".prefix { $0.isLetter } + (step == .failed(.wrongPlace) ? "_place" : "")
+                await draw("ui_update_\(name)_\(lang)", MenuBarPopoverView(store: store, uiState: ui).frame(height: 200, alignment: .top))
+            }
+            AppUpdater.shared.step = .idle
+        }
+        store.updateSettings { $0.language = spoken }
+        store.state.coins = coins
+        store.availableUpdate = nil
         ui.toggleSettings()
         check(ui.selectedTab == .games, "gear button returns to the previous tab")
         ui.toggleSettings()
@@ -501,6 +518,76 @@ enum MiniGameSelfTest {
         }
         await draw("ui_settings", MiniGameSettingsCard(store: store).frame(width: 366))
         await draw("ui_debug", MiniGameDebugCard(store: store))
+    }
+
+    // MARK: Updating
+
+    /// Works on throwaway apps next to the releases that scripts/test_update.sh serves.
+    private static func testUpdater() async {
+        let env = ProcessInfo.processInfo.environment, files = FileManager.default
+        guard let api = env["UPDATE_TEST_API"].flatMap(URL.init(string:)), let folder = env["UPDATE_TEST_DIR"] else {
+            return check(false, "run scripts/test_update.sh")
+        }
+        AppUpdater.testAPI = api
+        if env["UPDATE_TEST_SELF"] != nil {
+            // This app replaces itself, ends and opens the new one, which leaves a note for the script
+            AppUpdater.shared.update(to: "9.9.9")
+            _ = await waitFor("the app to end") { AppUpdater.shared.step != .working }
+            return check(false, "the app could not replace itself")
+        }
+        let dir = URL(fileURLWithPath: folder)
+        let place = dir.appendingPathComponent("place"), app = place.appendingPathComponent("PokeRoam.app")
+        func version(_ app: URL) -> String? {
+            (try? Data(contentsOf: app.appendingPathComponent("Contents/Resources/version.json")))
+                .flatMap { try? JSONDecoder().decode(AppVersionInfo.self, from: $0) }?.version
+        }
+        func reset() {
+            try? files.removeItem(at: place)
+            try? files.createDirectory(at: place, withIntermediateDirectories: true)
+            try? files.copyItem(at: dir.appendingPathComponent("old/PokeRoam.app"), to: app)
+        }
+        let bad: [(version: String, why: String, failure: AppUpdater.Failure)] = [
+            ("9.9.1", "wrong checksum", .badDownload), ("9.9.2", "another version inside", .badApp),
+            ("9.9.3", "changed after signing", .badApp), ("9.9.4", "another app inside", .badApp),
+            ("9.9.5", "no file for macOS", .noRelease), ("9.9.6", "no such release", .noRelease),
+            ("9.9.7", "file on another server", .noRelease), ("9.9.8", "no checksum", .noRelease),
+        ]
+        reset()
+        for (release, why, expected) in bad {
+            do {
+                _ = try await AppUpdater.replace(app, with: release)
+                check(false, "\(why) is refused")
+            } catch {
+                check(error as? AppUpdater.Failure == expected, "\(why): \(error)")
+            }
+            check(version(app) == "1.0.0", "\(why) leaves the app alone")
+        }
+        for release in ["9.9.9", "2.0.2"] where release == "9.9.9" || env["UPDATE_TEST_REAL"] != nil {
+            reset()
+            do {
+                let old = try await AppUpdater.replace(app, with: release)
+                check(version(app) == release && version(old) == "1.0.0", "\(release) takes the place of the old app")
+                check(getxattr(app.path, "com.apple.quarantine", nil, 0, 0, 0) < 0, "\(release) opens without the first launch warning")
+                try? files.removeItem(at: old.deletingLastPathComponent())
+            } catch {
+                check(false, "\(release): \(error)")
+            }
+        }
+
+        check((try? AppUpdater.replaceableApp(app)) == app, "an app in a normal folder can be replaced")
+        for path in ["/private/var/folders/x/AppTranslocation/1/d/PokeRoam.app", "/usr/bin", "/System/Applications/Chess.app"] {
+            check((try? AppUpdater.replaceableApp(URL(fileURLWithPath: path))) == nil, "\(path) cannot be replaced")
+        }
+
+        // An app that macOS cannot open: the old one comes back and opens
+        reset()
+        let old = dir.appendingPathComponent("aside/PokeRoam.app"), note = dir.appendingPathComponent("opened-1.0.0")
+        try? files.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? files.moveItem(at: app, to: old)
+        try? files.copyItem(at: dir.appendingPathComponent("broken/PokeRoam.app"), to: app)
+        try? AppUpdater.reopen(app, old: old, after: 99_999_999)
+        for _ in 0..<150 where !files.fileExists(atPath: note.path) { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(files.fileExists(atPath: note.path) && version(app) == "1.0.0", "the old app comes back when the new one cannot open")
     }
 
     /// Both sides of the picture on a detail page, and steps of the turn.
@@ -1092,7 +1179,7 @@ enum MiniGameSelfTest {
             if clicks == 4 { snapshot("snorlax_gauge", crop: box(event.position)) }
         }
         check((6...8).contains(clicks), "snorlax wakes after \(clicks) clicks")
-        check(store.state.coins - before == 4, "snorlax paid \(store.state.coins - before)")
+        check(store.state.coins - before == 20, "snorlax paid \(store.state.coins - before)")
         snapshot("snorlax_awake", crop: box(event.position))
         pump(4)
         check(games.events?.isActive == false, "snorlax leaves")
@@ -1118,7 +1205,7 @@ enum MiniGameSelfTest {
             if catches {
                 check(games.mouseDown(at: event.clawPosition) == .consumed, "claw can be clicked")
                 _ = games.mouseDown(at: event.clawPosition)
-                check(store.state.coins - before == 5, "balloon paid \(store.state.coins - before)")
+                check(store.state.coins - before == 25, "balloon paid \(store.state.coins - before)")
                 pump(0.4)
                 snapshot("balloon_escape", crop: box(CGPoint(x: home.x, y: home.y + 130), 460, 480))
             } else {
@@ -1161,7 +1248,8 @@ enum MiniGameSelfTest {
             check(!events.startWaiting(), "nothing to start before the mark")
             await passTime()
             check(events.isWaiting && !events.isActive, "round \(round): an event waits")
-            waits.append((now - begin) / 60)
+            // The first wait began during the tests before this one
+            if round > 0 { waits.append((now - begin) / 60) }
             if round == 0 {
                 pump(1_800)
                 check(events.isWaiting && !events.isActive && marks == [true], "it waits as long as the user likes")
@@ -1241,6 +1329,16 @@ enum MiniGameSelfTest {
         pump(1)
         snapshot("pond_waiting", crop: box(center, 520, 280))
 
+        for (base, coins) in [
+            (MiniGameConfig.visitorBaseReward, [10, 25, 50, 150]), (MiniGameConfig.dittoBaseReward, [15, 21, 30]),
+            (MiniGameConfig.snorlaxReward, [20]), (MiniGameConfig.balloonReward, [25]),
+        ] {
+            let factors = coins.count == 4 ? MiniGameConfig.visitorTiers.map(\.rewardMultiplier)
+                : (coins.count == 3 ? [DittoTell.face, .tint, .glitch].map(MiniGameConfig.dittoRewardMultiplier) : [1])
+            let paid = factors.map { MiniGameConfig.eventReward(base, multiplier: $0, difficulty: .normal) }
+            check(paid == coins, "event rewards \(paid), the guide says \(coins)")
+        }
+
         for result in FishingCatch.allCases {
             let rule = MiniGameConfig.fishingTable.first { $0.result == result }!
             pond.forceBite(now: now, result: result)
@@ -1266,6 +1364,7 @@ enum MiniGameSelfTest {
         let coins = store.state.coins
         pump(MiniGameConfig.fishingBiteSeconds + 1)
         check(pond.isWaiting && store.state.coins == coins, "missed bite has no penalty")
+        testBiteInMenuBar(pond, at: center)
 
         // Lift the fisher out, then close the pond while another one fishes
         check(stage.handleMouseDown(at: stage.actor(dragged)?.position ?? .zero) == .drag, "lift the fisher out")
@@ -1276,6 +1375,45 @@ enum MiniGameSelfTest {
         games.closePond()
         check(games.fishing == nil && stage.scriptedPetIds.isEmpty, "closing the pond releases the fisher")
         pump(3)
+    }
+
+    /// The menu bar shows a mark during a bite, and a click there lands the catch above the app windows.
+    private static func testBiteInMenuBar(_ pond: FishingActivity, at center: CGPoint) {
+        var marks: [Bool] = []
+        games.onBiteChange = { marks.append($0) }
+        defer { games.onBiteChange = nil }
+        check(!games.reelIn(), "nothing to reel in before a bite")
+        pond.forceBite(now: now, result: .bigFish)
+        pump(MiniGameConfig.fishingBiteSeconds - 1)
+        check(pond.isBiting && marks == [true], "the mark stays up for the whole bite")
+        check(!stage.isRaisedForEvent, "a bite alone does not cover app windows")
+        check(games.events?.startWaiting() == false, "a waiting event does not start over a bite")
+        let coins = store.state.coins
+        check(games.reelIn() && !games.reelIn(), "a click in the menu bar reels in once")
+        check(store.state.coins - coins == 6, "the catch pays as usual: \(store.state.coins - coins)")
+        pump(0.1)
+        check(marks == [true, false], "the mark goes away with the catch")
+        check(stage.isRaisedForEvent && stage.windowLevel == .floating, "the catch is above app windows")
+        pump(6)
+        check(pond.isWaiting && !stage.isRaisedForEvent && stage.windowLevel != .floating, "back on the desktop")
+
+        // A click on the pond itself leaves the windows alone
+        pond.forceBite(now: now, result: .trash)
+        pump(0.2)
+        check(games.mouseDown(at: center) == .consumed, "reel in on the desktop")
+        pump(0.1)
+        check(!stage.isRaisedForEvent, "a catch on the desktop stays there")
+        pump(3)
+        pond.forceBite(now: now, result: nil)
+        pump(MiniGameConfig.fishingBiteSeconds + 1)
+        check(marks == [true, false, true, false, true, false], "a missed bite takes its mark away")
+
+        var mark = MenuBarMark()
+        check(mark.sign == nil && mark.hint == nil, "no mark by default")
+        mark.isEventWaiting = true
+        check(mark.sign == "❗", "event mark")
+        mark.isBiting = true
+        check(mark.sign == "🎣" && mark.blinkSign == "❗" && mark.hint != nil, "a bite goes before a waiting event")
     }
 
     // MARK: Games
@@ -1462,7 +1600,7 @@ enum MiniGameSelfTest {
         if let event = await start(.visitor, tier: .common) as? VisitorEvent {
             let before = store.state.coins
             _ = games.mouseDown(at: event.position)
-            check(store.state.coins - before == 3, "reward without effects")
+            check(store.state.coins - before == 10, "reward without effects")
         }
         pump(4)
         store.updateSettings { $0.miniGames.effectsEnabled = true }

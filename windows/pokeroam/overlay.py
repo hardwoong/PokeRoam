@@ -733,7 +733,8 @@ class RoamingOverlay(QObject):
         # Dynamic click-through: accept mouse ONLY when dragging or hovering directly over a Pokémon
         self.games.step(now, dt)
         # The reward is still shown for a moment after an event
-        self._raise(self.games.event is not None or (self.raised and self.games.notice is not None))
+        self._raise(self.games.event is not None
+                    or ((self.raised or self.games.above) and self.games.notice is not None))
         should_accept = (self.dragged_id is not None or self._hit_test(mx, my) is not None
                          or self.games.hit(cursor) is not None or self.games.shields(cursor) or bool(
                              self.games.fisher and self.games.pond.contains(cursor)))

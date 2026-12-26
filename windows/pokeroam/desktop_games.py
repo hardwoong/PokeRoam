@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QApplication
 from .catalog import PokemonCatalog
 from .game_window import EdgeRace, Playfield, sprite, label, GOLD, MINT, WHITE
 from .l10n import L
-from .minigames import (EVENTS, VISITORS, DIFFICULTY, INTERVAL, FISH, STONES,
-                        Ticket, enabled, visitor_pool, weighted)
+from .minigames import (BALLOON_REWARD, BITE_SECONDS, DIFFICULTY, DITTO_REWARDS, EVENTS, FISH, INTERVAL,
+                        SNORLAX_REWARD, STONES, VISITORS, Ticket, enabled, visitor_pool, weighted)
 
 
 Part = namedtuple("Part", "key bounds")  # The key is different whenever the picture is
@@ -42,8 +42,9 @@ def _build_pond_frames():
 
 
 class DesktopGames:
-    _plan = None
-    on_waiting = None  # called with True when an event waits for a click on the tray icon and False afterwards
+    _plan = _bite = None
+    on_mark = None  # called with the new mark when it changes
+    above = False  # True while the notice belongs to a catch made from the tray icon, the pond may be covered
 
     def __init__(self, overlay):
         self.overlay, self.store = overlay, overlay.store
@@ -59,10 +60,27 @@ class DesktopGames:
 
     @plan.setter
     def plan(self, plan):
-        changed = (plan is None) != (self._plan is None)
-        self._plan = plan
-        if changed and self.on_waiting:
-            self.on_waiting(plan is not None)
+        self._set("_plan", plan)
+
+    @property
+    def bite(self):
+        """The reward ticket of the fish on the hook."""
+        return self._bite
+
+    @bite.setter
+    def bite(self, ticket):
+        self._set("_bite", ticket)
+
+    @property
+    def mark(self):
+        """What a click on the tray icon is for: "bite", "event" or None. A fish is gone in a moment, so it goes first."""
+        return "bite" if self._bite else "event" if self._plan else None
+
+    def _set(self, name, value):
+        before = self.mark
+        setattr(self, name, value)
+        if self.mark != before and self.on_mark:
+            self.on_mark(self.mark)
 
     @property
     def settings(self):
@@ -184,11 +202,11 @@ class DesktopGames:
         self.bite = None
         self.bite_at = now + random.uniform(120, 300)
 
-    def show(self, text, pos, now, reveal=None):
-        self.notice = (text, pos, now, reveal)
+    def show(self, text, pos, now, reveal=None, above=False):
+        self.notice, self.above = (text, pos, now, reveal), above
         self.sound()
 
-    def catch(self, now):
+    def catch(self, now, above=False):
         result = weighted(FISH)
         coins = FISH[result][1]
         item = None
@@ -201,7 +219,7 @@ class DesktopGames:
         record["shown"] = record.get("shown", 0)+1
         self.bite.settle(coins, seconds=now-self.bite_at, item=item)
         self.next_bite(now)
-        self.show(f"{names[result]}  +{coins}", self.pond.center(), now)
+        self.show(f"{names[result]}  +{coins}", self.pond.center(), now, above=above)
 
     def step(self, now, dt):
         if now-self.last > 10:
@@ -229,7 +247,7 @@ class DesktopGames:
             if not self.bite:
                 self.bite = Ticket(self.store, "fishing.bite")
                 self.bite_at = now
-                self.bite_end = now+5*DIFFICULTY[self.difficulty][0]
+                self.bite_end = now+BITE_SECONDS*DIFFICULTY[self.difficulty][0]
                 self.sound()
             elif now >= self.bite_end:
                 self.next_bite(now)
@@ -288,9 +306,14 @@ class DesktopGames:
             self.overlay.sprites.load_async(cat.species(132 if kind == "ditto" else 143), False, ready)
 
     def start_waiting(self):
-        """A click on the tray icon. Returns False if no event waits or it cannot be shown right now."""
-        if (not self.plan or self.event or self.play or self.bite or self.overlay.dragged_id
-                or self.store.settings.is_hidden_by_boss_key):
+        """A click on the tray icon. Returns False if nothing waits or it cannot be shown right now."""
+        if self.event or self.play or self.overlay.dragged_id or self.store.settings.is_hidden_by_boss_key:
+            return False
+        now = time.monotonic()
+        if self.bite and now <= self.bite_end:
+            self.catch(now, above=True)
+            return True
+        if self.bite or not self.plan:
             return False
         plan, self.plan = self.plan, None
         return self.begin(*plan)
@@ -348,15 +371,15 @@ class DesktopGames:
             self.tell = {"easy": "face", "normal": "tint", "hard": "glitch" if art else "tint"}[self.difficulty]
             key += "."+self.tell
             duration = random.uniform(5, 8)*scale
-            reward = {"face": 3, "tint": 4.2, "glitch": 6}[self.tell]
+            reward = DITTO_REWARDS[self.tell]
         elif kind == "snorlax":
-            duration, reward = 5*scale, 4
+            duration, reward = 5*scale, SNORLAX_REWARD
             party = self.store.roaming_pokemon
             bond = sum(p.friendship for p in party) / max(1, len(party))
             self.needed = math.ceil(8/(1+min(100, bond)*.0025))
             self.hits = 0
         else:
-            duration, reward = 3.5*scale, 5
+            duration, reward = 3.5*scale, BALLOON_REWARD
             self.pos = self.anchor-QPoint(0, 130)
         self.reward = int(reward*bonus+.5)
         self.started = time.monotonic()

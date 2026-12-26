@@ -383,10 +383,15 @@ struct PokemonThumbnailView: View {
 struct MenuBarPopoverView: View {
     @ObservedObject var store: GameStore
     @ObservedObject var uiState: PopoverUIState
+    @ObservedObject private var updater = AppUpdater.shared
 
     var body: some View {
         VStack(spacing: 0) {
             headerBar
+            if let update = store.availableUpdate {
+                updateBar(update.version)
+                    .help(update.notes)
+            }
             Divider()
 
             ZStack {
@@ -453,6 +458,47 @@ struct MenuBarPopoverView: View {
 
     // MARK: - Header
 
+    /// A row of its own under the header while a newer version is out.
+    private func updateBar(_ version: String) -> some View {
+        let title, detail: String
+        switch updater.step {
+        case .idle:
+            title = L("새 버전이 나왔어요: v\(version)", "A new version is out: v\(version)")
+            detail = L("받아서 앱을 다시 켜요. 저장 데이터는 그대로예요.", "Downloads it and restarts. Your save stays.")
+        case .working:
+            title = L("v\(version) 받는 중", "Downloading v\(version)")
+            detail = L("다 받으면 앱이 다시 켜져요.", "The app restarts when it is done.")
+        case .failed(.wrongPlace):
+            title = L("앱을 응용 프로그램 폴더로 옮겨 주세요", "Move the app to the Applications folder")
+            detail = L("옮긴 뒤 다시 켜면 버튼으로 업데이트돼요.", "Open it from there, and this button works.")
+        case .failed:
+            title = L("업데이트하지 못했어요", "The update did not work")
+            detail = L("지금 앱은 그대로예요. 직접 받아 주세요.", "Nothing was changed. Please download it.")
+        }
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.caption.weight(.semibold))
+                Text(detail).font(.caption2).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            Spacer()
+            if updater.step == .working {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(updater.step == .idle ? L("업데이트", "Update") : L("직접 받기", "Download")) {
+                    updater.update(to: version)
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(.green)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color.green.opacity(0.14))
+    }
+
     private var headerBar: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
@@ -471,26 +517,6 @@ struct MenuBarPopoverView: View {
                     .buttonStyle(.borderless)
                     .help(L("가이드 보기", "Open the guide"))
                     .accessibilityLabel(L("가이드", "Guide"))
-                    if let upd = store.availableUpdate {
-                        Button {
-                            if let url = URL(string: "https://github.com/hardwoong/PokeRoam") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        } label: {
-                            Text("⬆️ v\(upd.version) pull")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.green.opacity(0.22))
-                                .foregroundStyle(.green)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help(L(
-                            "새 업데이트 있음 (현재 v\(store.localAppVersion) → v\(upd.version))\n\(upd.notes)\n클릭해서 GitHub 열기 (git pull 후 재실행)",
-                            "Update available (v\(store.localAppVersion) → v\(upd.version))\n\(upd.notes)\nClick to open GitHub"
-                        ))
-                    }
                 }
                 Text(L(
                     "도감 \(store.state.discoveredSpeciesIds.count) / \(PokemonCatalog.shared.allSpecies.count) · 바탕화면 \(store.roamingPokemon.count + store.visitingGuests.count)마리",

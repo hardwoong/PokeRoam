@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from . import updater
 from .catalog import ALL_EVO_ITEMS, PokemonCatalog
 from .friend_sync import extract_gist_id
 from .game_state import GameStore, ProgressionConfig
@@ -200,6 +201,9 @@ def run_gui() -> int:
 
 
 def main() -> int:
+    updater.finish(sys.argv)
+    if updater.TEST in sys.argv:
+        return updater.run_test(sys.argv)
     if "--self-test" in sys.argv:
         return run_self_test()
     return run_gui()
