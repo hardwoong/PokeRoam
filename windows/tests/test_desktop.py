@@ -834,6 +834,36 @@ class SpecialFormTest(unittest.TestCase):
         shiboken6.delete(old)
         self.drain(lambda: not new.pixmap().isNull())
 
+    def test_hidden_pictures_stand_still(self):
+        species = PokemonCatalog.shared().species(6)
+        window = QWidget()
+        self.addCleanup(window.deleteLater)
+        label = PokemonThumbLabel(species, False, self.sprites, animated=True)
+        label.setParent(window)
+        label._on_anim_loaded(([QPixmap(8, 8) for _ in range(3)], [10, 10, 10]))
+        self.assertFalse(label._anim_timer.isActive())  # not on the screen yet
+
+        def frames_shown():
+            seen, end = 0, time.monotonic() + .2
+            while time.monotonic() < end:
+                before = label._anim_idx
+                self.app.processEvents()
+                seen += label._anim_idx != before
+                time.sleep(.002)
+            return seen
+
+        window.show()
+        self.assertGreater(frames_shown(), 3)
+        window.hide()
+        self.assertEqual(frames_shown(), 0)
+        window.show()
+        self.assertGreater(frames_shown(), 3)
+        still = PokemonThumbLabel(species, False, self.sprites, animated=True, still=True)
+        still.setParent(window)
+        still._on_anim_loaded(([QPixmap(8, 8) for _ in range(3)], [10, 10, 10]))
+        still.show()
+        self.assertIsNone(still._anim_timer)
+
     def test_flip_card(self):
         """The picture of a detail page turns over to the official artwork, and every page starts with the pixel art."""
         from pokeroam.detail_view import FlipCard

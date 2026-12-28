@@ -42,6 +42,16 @@ enum ShopSubTab: String, CaseIterable {
 
 @MainActor
 final class PopoverUIState: ObservableObject {
+    /// SwiftUI keeps drawing a closed popover, so its moving pictures stand still until it opens again.
+    @Published private(set) var isOpen = true
+
+    func follow(_ popover: NSPopover) {
+        let center = NotificationCenter.default
+        center.publisher(for: NSPopover.willShowNotification, object: popover).map { _ in true }
+            .merge(with: center.publisher(for: NSPopover.didCloseNotification, object: popover).map { _ in false })
+            .assign(to: &$isOpen)
+    }
+
     @Published var selectedTab: MainTab = .home {
         didSet {
             if oldValue != .settings { tabBeforeSettings = oldValue }
@@ -338,6 +348,33 @@ struct EvoItemSpriteView: View {
     }
 }
 
+private struct PopoverIsOpenKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var popoverIsOpen: Bool {
+        get { self[PopoverIsOpenKey.self] }
+        set { self[PopoverIsOpenKey.self] = newValue }
+    }
+}
+
+/// Draws its content again every `interval` seconds, as long as the popover is open.
+struct OpenTimeline<Content: View>: View {
+    let interval: TimeInterval
+    @ViewBuilder let content: (Date) -> Content
+
+    @Environment(\.popoverIsOpen) private var isOpen
+
+    var body: some View {
+        if isOpen {
+            TimelineView(.periodic(from: .now, by: interval)) { content($0.date) }
+        } else {
+            content(.now)
+        }
+    }
+}
+
 struct PokemonThumbnailView: View {
     let species: PokemonSpecies
     let isShiny: Bool
@@ -356,8 +393,8 @@ struct PokemonThumbnailView: View {
                 if still {
                     picture(anim.frame(at: 0))
                 } else {
-                    TimelineView(.periodic(from: .now, by: 0.08)) { context in
-                        picture(anim.frame(at: context.date.timeIntervalSinceReferenceDate))
+                    OpenTimeline(interval: 0.08) { date in
+                        picture(anim.frame(at: date.timeIntervalSinceReferenceDate))
                     }
                 }
             } else if !dimmed, let image = cache.image(for: species, isShiny: isShiny, specialForm: specialForm) {
@@ -438,6 +475,7 @@ struct MenuBarPopoverView: View {
                 }
             }
         }
+        .environment(\.popoverIsOpen, uiState.isOpen)
     }
 
     private var openFriend: FriendEntry? { store.state.friends.first { $0.id == uiState.friendBoxId } }
@@ -1027,8 +1065,8 @@ struct MenuBarPopoverView: View {
             }
 
             if let exp = store.state.activeExpedition, let dest = exp.destination {
-                TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                    let nowTs = context.date.timeIntervalSince1970
+                OpenTimeline(interval: 1.0) { date in
+                    let nowTs = date.timeIntervalSince1970
                     let prog = exp.progress(now: nowTs)
                     let done = exp.isComplete(now: nowTs)
                     let rem = Int(exp.remainingSeconds(now: nowTs))

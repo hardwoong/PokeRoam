@@ -121,7 +121,7 @@ enum MiniGameSelfTest {
 
     // MARK: Run
 
-    /// MINIGAME_TEST_PART=events|games|forms|soak|share|upload|trade runs one part, so the parts can run side by side on separate saves.
+    /// MINIGAME_TEST_PART=events|games|forms|soak|share|upload|trade|popover runs one part, so the parts can run side by side on separate saves.
     /// The part "update" is started by scripts/test_update.sh.
     private static func run() async {
         let part = ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] ?? "all"
@@ -136,6 +136,7 @@ enum MiniGameSelfTest {
         }
         if part == "update" { return await testUpdater() }
         if part == "upload" { return await testAutoUpload() }
+        if part == "popover" { return await testClosedPopover() }
         if part == "trade" {
             await testTrades()
             await testTradesWithBadConnection()
@@ -451,6 +452,53 @@ enum MiniGameSelfTest {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+    }
+
+    /// A closed popover must not keep the processor busy with its moving pictures. Nothing shows on the screen.
+    private static func testClosedPopover() async {
+        let anchor = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 40, height: 20), styleMask: .borderless, backing: .buffered, defer: false)
+        anchor.alphaValue = 0
+        anchor.ignoresMouseEvents = true
+        anchor.orderFrontRegardless()
+        let ui = PopoverUIState(), popover = NSPopover()
+        popover.animates = false
+        popover.behavior = .applicationDefined
+        popover.contentViewController = NSHostingController(rootView: MenuBarPopoverView(store: store, uiState: ui))
+        ui.follow(popover)
+        func open() {
+            popover.show(relativeTo: anchor.contentView!.bounds, of: anchor.contentView!, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.alphaValue = 0
+            popover.contentViewController?.view.window?.ignoresMouseEvents = true
+        }
+        /// Share of one processor core used in the next two seconds.
+        func load() async -> Double {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let start = clock()
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            return Double(clock() - start) / Double(CLOCKS_PER_SEC) / 2
+        }
+        for detail in [false, true] {
+            if detail, let pet = store.roamingPokemon.first { ui.openDetail(PokemonDetail(speciesId: pet.speciesId, petId: pet.id)) }
+            open()
+            check(popover.isShown && ui.isOpen, "the popover opens")
+            if !detail {
+                _ = await waitFor("moving pictures") { ThumbnailCache.shared.animatedThumbs.count >= Set(store.roamingPokemon.map(\.speciesId)).count }
+            }
+            let opened = await load()
+            popover.performClose(nil)
+            if popover.isShown { popover.close() }
+            _ = await waitFor("the popover to close") { !ui.isOpen }
+            let closed = await load()
+            print(String(format: "[INFO] %@: open %.1f%%, closed %.1f%%", detail ? "detail page" : "home", opened * 100, closed * 100))
+            check(opened > 0.02, "pictures move while the popover is open")
+            check(closed < opened / 5, "pictures stand still in the closed popover")
+            open()
+            check(ui.isOpen, "the popover opens again")
+            let again = await load()
+            check(again > opened / 3, "pictures move again")
+            popover.close()
+        }
+        anchor.orderOut(nil)
     }
 
     private static func snapshotUI() async {

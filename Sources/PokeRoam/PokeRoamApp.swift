@@ -320,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pop.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(store: GameStore.shared, uiState: popoverUIState)
         )
+        popoverUIState.follow(pop)
         self.popover = pop
     }
 

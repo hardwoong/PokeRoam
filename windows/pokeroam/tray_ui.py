@@ -297,7 +297,19 @@ class PokemonThumbLabel(QLabel):
             self._anim_timer = QTimer(self)
             self._anim_timer.setSingleShot(True)
             self._anim_timer.timeout.connect(self._advance_anim)
-            self._anim_timer.start(self._anim_delays[0])
+            if self.isVisible():
+                self._anim_timer.start(self._anim_delays[0])
+
+    # The picture stands still while nobody can see it: on another tab or in the closed window.
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._anim_timer is not None:
+            self._anim_timer.start(self._anim_delays[self._anim_idx])
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if self._anim_timer is not None:
+            self._anim_timer.stop()
 
     def _advance_anim(self) -> None:
         if not self._anim_frames or self._anim_timer is None:

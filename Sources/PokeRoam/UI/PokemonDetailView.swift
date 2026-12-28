@@ -441,8 +441,8 @@ struct PokemonPortraitView: View {
     var body: some View {
         Group {
             if let anim = cache.portrait(for: species, isShiny: isShiny, specialForm: specialForm) {
-                TimelineView(.periodic(from: .now, by: 0.08)) { context in
-                    if let frame = anim.frame(at: context.date.timeIntervalSinceReferenceDate) {
+                OpenTimeline(interval: 0.08) { date in
+                    if let frame = anim.frame(at: date.timeIntervalSinceReferenceDate) {
                         Image(nsImage: frame)
                             .interpolation(.none)
                             .resizable()
