@@ -8,12 +8,13 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import QBuffer, Qt, QPoint, QPointF, QRect
+    from PySide6.QtCore import QBuffer, QEvent, Qt, QPoint, QPointF, QRect
     from PySide6.QtTest import QTest
     from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPixmap
     from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QWidget
@@ -22,14 +23,16 @@ except ModuleNotFoundError as exc:
         raise
     raise unittest.SkipTest("Install PySide6 to run Qt integration tests")
 
-from pokeroam import desktop_games, game_window, overlay as overlay_module, sprite_manager
+from pokeroam import desktop_games, game_window, overlay as overlay_module, sprite_manager, trades, tray_ui
 from pokeroam.catalog import PokemonCatalog
 from pokeroam.front_art import build_clips, bundled_form, opaque_rect
 from pokeroam.friend_sync import FriendEntry, FriendProfile, FriendRoamingPet, hidden_note
 from pokeroam.game_state import GameStore
 from pokeroam.game_window import game_card
+from pokeroam.l10n import L
 from pokeroam.overlay import Monitor, OverlayPane, RoamingOverlay, merged
 from pokeroam.sprite_manager import ParsedAnimClip, PokemonSpriteSet, QtSpriteManager
+from pokeroam.trades import TradeOffer
 from pokeroam.tray_ui import DashboardWindow, PokemonThumbLabel
 
 
@@ -962,6 +965,77 @@ class SpecialFormTest(unittest.TestCase):
             window.close()
         store.save_now()
         self.assertEqual(GameStore(path).settings.growth_pace, 2.5)
+
+    def test_trade_pages(self):
+        store = GameStore(self.folder/"state.json")
+        wanted = FriendRoamingPet(93, 28, "male")
+        profile = FriendProfile("그린", "macos", 1_766_000_000, 9, 1, 1, [wanted])
+        store.friends = [FriendEntry("a", "", friend_code="RVL234", cached_profile=profile)]
+        store.owned = [replace(store.owned[0], id=str(i), species_id=s, gender="male", growth_ep=0.0) for i, s in enumerate((25, 64, 133))]
+        with patch.object(GameStore, "publish_my_profile"), patch.object(GameStore, "refresh_all_friends"), \
+                patch.object(GameStore, "sync_trades") as sync:
+            overlay = RoamingOverlay(store, Sprites())
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            tray = tray_ui.TrayController(store, window, lambda: None, overlay.games)
+
+            def press(widget, text):
+                next(b for b in widget.findChildren(QPushButton) if text in b.text() and not b.isHidden()).click()
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+            def cells(widget):
+                return [c for c in widget.findChildren(QFrame) if c.objectName() == "friendPet"]
+
+            # Without sharing, or with a friend whose app is older, there is only a hint
+            window._tabs.setCurrentIndex(3)
+            QTest.mouseClick(cells(window._friends_content)[0], Qt.MouseButton.LeftButton)
+            self.assertIs(window._pages.currentWidget(), window._detail)
+            page = window._detail.scroll
+            self.assertEqual([b for b in page.widget().findChildren(QPushButton) if "🔁" in b.text()], [])
+            store.friend_share.sharing_enabled = True
+            window.refresh_ui()
+            self.assertEqual([b for b in page.widget().findChildren(QPushButton) if "🔁" in b.text()], [])
+            profile.can_trade = True
+            window.refresh_ui()
+            press(page.widget(), "🔁")
+            pick = window._trade_pick
+            self.assertIs(window._pages.currentWidget(), pick)
+            pick.back()
+            self.assertIs(window._pages.currentWidget(), window._detail)
+            press(page.widget(), "🔁")
+            QTest.mouseClick(cells(pick.scroll.widget())[1], Qt.MouseButton.LeftButton)
+            self.assertEqual(pick.pet_id, "1" if store.owned[1].species_id == 64 else pick.pet_id)
+            press(pick, L("이대로 교환 신청", "Send this offer"))
+            self.assertIs(window._pages.currentWidget(), window._tabs)
+            trade = store.open_trades[0]
+            self.assertEqual((trade.friend_code, trade.wanted, trade.step), ("RVL234", wanted, "sending"))
+            self.assertTrue(sync.called and store.is_in_trade(trade.pet.id))
+            press(window._friends_content, L("신청 취소", "Cancel offer"))
+            self.assertEqual(trade.step, "cancelling")
+            store.trades = []
+
+            # A friend asks. The tray icon says so until the Friends tab is open
+            offer = TradeOffer("x", "RVL234", replace(store.owned[0], id="y", species_id=143), trades.looks(store.owned[2]))
+            store.trade_offers, store.has_new_trade_offer = [offer], True
+            tray.refresh_trade_mark()
+            self.assertEqual(tray._mark, "trade")
+            tray.show_mark("bite")  # a fish goes first
+            self.assertEqual(tray._mark, "bite")
+            tray.show_mark(None)
+            self.assertEqual(tray._mark, "trade")
+            window._tabs.setCurrentIndex(0)
+            window.hide()
+            tray.toggle_dashboard()
+            tray.refresh_trade_mark()
+            self.assertEqual((window._tabs.currentIndex(), tray._mark, store.has_new_trade_offer), (3, None, False))
+            press(window._friends_content, L("교환하기", "Trade"))
+            self.assertEqual(store.open_trades, [])  # asks once more
+            press(window._friends_content, L("네, 교환할게요", "Yes, trade"))
+            self.assertEqual((store.open_trades[0].step, store.open_trades[0].pet.id, store.trade_offers), ("accepting", "2", []))
+            window._tabs.setCurrentIndex(1)
+            self.assertTrue(any("그린" in x.text() for x in window._box_content.findChildren(QLabel)))
+            tray.tray.hide()
+            window.close()
+            overlay.close()
 
     def test_friend_box_page(self):
         store = GameStore(self.folder/"state.json")

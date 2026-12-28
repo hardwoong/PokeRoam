@@ -216,9 +216,19 @@ To use `Send to Professor`, right-click a Pokémon on the Party tab on macOS, or
 3. Press `See all Pokémon` on a friend's card to see everything they own. Press a Pokémon to open its page.
 4. Press `Invite` to bring a friend's Lead Pokémon to your desktop. Up to three can visit at once.
 
+### Trading Pokémon
+
+1. Press the Pokémon you want on a friend's card or in `See all Pokémon`, then `Ask for a trade`.
+2. Pick the one to give and press `Send this offer`. Until your friend answers, it cannot evolve, go on an expedition, or be sent to the Professor. You can cancel at any time.
+3. When an offer arrives, a 🔁 appears next to the Egg in the menu bar on macOS, or a violet exclamation mark on the tray icon on Windows. Press `Trade` on the Friends tab and confirm, and the two change places.
+
+- Both of you need to share your profile, have each other as friends, and use a version that can trade. You don't have to be online together. An offer ends after 7 days without an answer.
+- Level, nature, shiny color, forms, and a held Everstone stay the same. Bond starts over.
+- Haunter, Kadabra, Machoke, Graveler, Boldore, Gurdurr, Phantump, and Pumpkaboo evolve as soon as they are traded, unless they hold an Everstone. Without anyone to trade with, a `Linking Cord` still evolves them.
+
 **What others can see:** your name, operating system, roaming party and other Pokémon you own (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Turn off `Show all my Pokémon` to show your roaming party only. Anyone with your code can see it, and it updates by itself while sharing is on. Token counts are shown only if you turn them on.
 
-**To stop:** press `Stop Sharing`. Updates stop and your profile on the server is emptied. If that fails, a `Clear Server Profile` button stays there, so press it again when you are online. Friends may see the old profile until their app refreshes.
+**To stop:** press `Stop Sharing`. Updates stop, your profile on the server is emptied, and your open trade offers are cancelled. If that fails, a `Clear Server Profile` button stays there, so press it again when you are online. Friends may see the old profile until their app refreshes.
 
 **Changing your name:** type it in the `Name` field, then press `Enter` on macOS or `Save` on Windows. While you are sharing on macOS, press `Setup` to show the field. If sharing is on, friends get the new name right away.
 

@@ -49,7 +49,7 @@ struct FriendBoxView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                     ForEach(Array(pets.enumerated()), id: \.offset) { _, pet in
                         Button {
-                            uiState.openDetail(PokemonDetail(speciesId: pet.speciesId, friendPet: pet))
+                            uiState.openDetail(PokemonDetail(speciesId: pet.speciesId, friendPet: pet, friendId: friend.id))
                         } label: {
                             FriendPetCell(pet: pet, still: still)
                                 .frame(maxWidth: .infinity)

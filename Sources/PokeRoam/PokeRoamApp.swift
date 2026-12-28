@@ -163,9 +163,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Apply offline catch-up time & start wall-clock timer (every 10s)
         store.applyTimeTick()
-        timeTickTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { _ in
+        timeTickTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 GameStore.shared.applyTimeTick()
+                self?.keepFriendsTabCurrent()
             }
         }
 
@@ -193,6 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Keep menu bar text live with egg progress / boss key state
+        store.$hasNewTradeOffer
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateStatusItemTitle() }
+            .store(in: &cancellables)
         store.$state
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -327,6 +332,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.title = "🙈"
         } else if let markSign {
             button.title = "🥚\(markSign) \(pct)%"
+        } else if store.hasNewTradeOffer {
+            button.title = "🥚🔁 \(pct)%"
         } else if !store.state.pendingEggs.isEmpty {
             button.title = "🥚✨ \(store.state.pendingEggs.count)"
         } else if store.state.settings.manualHatchAndEvo && store.hasAnyReadyEvolution {
@@ -334,6 +341,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             button.title = "🥚 \(pct)%"
         }
+    }
+
+    /// Friends who trade are often there at the same time, so the open tab shows their answer soon.
+    private func keepFriendsTabCurrent() {
+        guard popover?.isShown == true, popoverUIState.selectedTab == .friends else { return }
+        GameStore.shared.markTradeOffersSeen()
+        GameStore.shared.refreshTradesIfStale()
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
@@ -347,7 +361,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
                 previousApp = front
             }
-            if popoverUIState.selectedTab == .friends { GameStore.shared.refreshFriendsIfStale() }
+            if GameStore.shared.hasNewTradeOffer { popoverUIState.selectedTab = .friends }
+            if popoverUIState.selectedTab == .friends { GameStore.shared.friendsCameIntoView() }
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()

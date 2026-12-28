@@ -6,6 +6,7 @@ struct PokemonDetail: Hashable {
     let speciesId: Int
     var petId: UUID? = nil
     var friendPet: FriendRoamingPet? = nil
+    var friendId: UUID? = nil
 }
 
 struct PokemonDetailView: View {
@@ -39,6 +40,9 @@ struct PokemonDetailView: View {
                     VStack(spacing: 10) {
                         hero(species)
                         if let pet { petCard(pet) }
+                        if let want = detail.friendPet, let friend = store.state.friends.first(where: { $0.id == detail.friendId }) {
+                            TradeRequestButton(store: store, uiState: uiState, friend: friend, want: want)
+                        }
                         entryCard(species)
                         evolutionCard(species)
                         expeditionCard(species)
@@ -241,7 +245,7 @@ struct PokemonDetailView: View {
                 Text(known == .unknown ? "???" : species.displayName)
                     .font(.caption2.weight(isCurrent ? .bold : .medium))
                 if let condition {
-                    Text(condition)
+                    Text(species.evolvesFrom.map(GameStore.evolvesWhenTraded.contains) == true ? L("교환, 연결의 끈", "Trade, Linking Cord") : condition)
                         .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
                 }

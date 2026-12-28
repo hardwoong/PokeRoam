@@ -7,7 +7,7 @@ const MAX_BATCH_CODES = 20;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
@@ -37,6 +37,161 @@ function normalizeCode(raw) {
     .replace(/[^A-Z0-9]/g, "");
 }
 
+// Trades. A Pokémon must never get lost or doubled, so every change of a trade is one conditional UPDATE, the answer
+// is read back from the table, and any request may be sent again after a lost answer.
+
+const TRADE_ID_RE = /^[a-f0-9-]{36}$/;
+const TRADE_SECONDS = 7 * 86400;
+const KEEP_SECONDS = 90 * 86400;
+const MAX_OFFERS_SENT = 5;
+const MAX_OFFERS_RECEIVED = 20;
+const MAX_PET_CHARS = 1500;
+
+/** `reason` tells the app that the answer is final. Without it, the app tries again later. */
+const refuse = (reason, status) => jsonResp({ error: "Trade refused", reason }, status);
+
+function validPet(pet) {
+  return Boolean(
+    pet &&
+      typeof pet === "object" &&
+      Number.isInteger(pet.speciesId) &&
+      pet.speciesId > 0 &&
+      typeof pet.isShiny === "boolean" &&
+      ["male", "female", "genderless"].includes(pet.gender) &&
+      Number.isInteger(pet.level) &&
+      pet.level >= 1 &&
+      pet.level <= 100 &&
+      JSON.stringify(pet).length <= MAX_PET_CHARS
+  );
+}
+
+/** The Pokémon given must be the one asked for. It may have grown meanwhile. */
+function matches(pet, want) {
+  return (
+    pet.speciesId === want.speciesId &&
+    pet.isShiny === want.isShiny &&
+    pet.gender === want.gender &&
+    pet.level >= want.level &&
+    (!want.activeFormId || (Array.isArray(pet.unlockedFormIds) && pet.unlockedFormIds.includes(want.activeFormId)))
+  );
+}
+
+/** Whether the request comes from the owner of this friend code. */
+async function isOwner(request, env, code) {
+  const auth = request.headers.get("Authorization") || "";
+  const secret = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!CODE_RE.test(code) || secret.length < 16 || secret.length > 128) return false;
+  const row = await env.DB.prepare("SELECT secret_hash FROM profiles WHERE code = ?").bind(code).first();
+  return Boolean(row) && row.secret_hash === (await sha256Hex(secret));
+}
+
+async function listTrades(env, code, now) {
+  await env.DB.prepare(
+    "UPDATE trades SET status = 'expired', updated_at = ? WHERE status = 'offered' AND created_at < ? AND (from_code = ? OR to_code = ?)"
+  )
+    .bind(now, now - TRADE_SECONDS, code, code)
+    .run();
+  const sent = await env.DB.prepare(
+    "SELECT id, status, reply FROM trades WHERE from_code = ? AND from_done = 0 AND status != 'cancelled' ORDER BY created_at DESC LIMIT 40"
+  )
+    .bind(code)
+    .all();
+  const received = await env.DB.prepare(
+    "SELECT id, from_code, give, want, created_at FROM trades WHERE to_code = ? AND status = 'offered' ORDER BY created_at LIMIT 40"
+  )
+    .bind(code)
+    .all();
+  return {
+    sent: (sent.results || []).map((r) => ({ id: r.id, status: r.status, pet: r.reply ? JSON.parse(r.reply) : null })),
+    received: (received.results || []).map((r) => ({
+      id: r.id,
+      from: r.from_code,
+      give: JSON.parse(r.give),
+      want: JSON.parse(r.want),
+      createdAt: r.created_at,
+    })),
+  };
+}
+
+async function changeTrade(env, id, action, code, body, now) {
+  const read = () => env.DB.prepare("SELECT * FROM trades WHERE id = ?").bind(id).first();
+  const run = (sql, ...args) => env.DB.prepare(sql).bind(...args).run();
+  let row = await read();
+
+  if (action === "offer") {
+    if (!row) {
+      const to = normalizeCode(body.to);
+      if (!validPet(body.give) || !validPet(body.want) || to === code) return refuse("invalid", 400);
+      if (!(await env.DB.prepare("SELECT code FROM profiles WHERE code = ?").bind(to).first())) return refuse("no_friend", 404);
+      const open = await env.DB.prepare(
+        "SELECT SUM(from_code = ?) AS sent, SUM(to_code = ?) AS received FROM trades WHERE status = 'offered' AND created_at >= ? AND (from_code = ? OR to_code = ?)"
+      )
+        .bind(code, to, now - TRADE_SECONDS, code, to)
+        .first();
+      if ((open?.sent || 0) >= MAX_OFFERS_SENT) return refuse("too_many", 429);
+      if ((open?.received || 0) >= MAX_OFFERS_RECEIVED) return refuse("friend_busy", 429);
+      await run("DELETE FROM trades WHERE updated_at < ? AND (from_done = 1 OR status IN ('cancelled', 'declined', 'expired'))", now - KEEP_SECONDS);
+      await run(
+        "INSERT OR IGNORE INTO trades (id, from_code, to_code, give, want, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'offered', ?, ?)",
+        id, code, to, JSON.stringify(body.give), JSON.stringify(body.want), now, now
+      );
+    }
+  } else if (action === "cancel") {
+    // Without an offer the row still goes in, so an offer that arrives late finds it cancelled
+    await run(
+      "INSERT OR IGNORE INTO trades (id, from_code, to_code, give, want, status, created_at, updated_at) VALUES (?, ?, '', '{}', '{}', 'cancelled', ?, ?)",
+      id, code, now, now
+    );
+    await run("UPDATE trades SET status = 'cancelled', updated_at = ? WHERE id = ? AND from_code = ? AND status = 'offered'", now, id, code);
+  } else if (action === "done") {
+    await run("UPDATE trades SET from_done = 1, updated_at = ? WHERE id = ? AND from_code = ? AND status != 'offered'", now, id, code);
+  } else if (action === "decline") {
+    await run("UPDATE trades SET status = 'declined', updated_at = ? WHERE id = ? AND to_code = ? AND status = 'offered'", now, id, code);
+  } else if (action === "accept") {
+    if (!row || row.to_code !== code) return refuse("gone", 409);
+    if (!validPet(body.pet) || typeof body.pet.id !== "string" || !matches(body.pet, JSON.parse(row.want))) return refuse("invalid", 400);
+    await run(
+      "UPDATE trades SET status = 'accepted', reply = ?, updated_at = ? WHERE id = ? AND to_code = ? AND status = 'offered' AND created_at >= ?",
+      JSON.stringify(body.pet), now, id, code, now - TRADE_SECONDS
+    );
+    row = await read();
+    // The same Pokémon again: the first answer got lost on its way
+    if (row.status !== "accepted" || JSON.parse(row.reply).id !== body.pet.id) return refuse("gone", 409);
+    return jsonResp({ status: "accepted", pet: JSON.parse(row.give) });
+  } else {
+    return jsonResp({ error: "Not found" }, 404);
+  }
+
+  row = await read();
+  if (row && row.from_code !== code && row.to_code !== code) return refuse("invalid", 403);
+  return jsonResp({ status: row ? row.status : "gone", pet: row?.reply && row.from_code === code ? JSON.parse(row.reply) : null });
+}
+
+async function handleTrades(request, env, path) {
+  const now = Math.floor(Date.now() / 1000);
+  const list = path.match(/^\/api\/trades\/([A-Za-z0-9-]+)$/);
+  if (list && request.method === "GET") {
+    const code = normalizeCode(list[1]);
+    if (!(await isOwner(request, env, code))) return refuse("auth", 403);
+    return jsonResp(await listTrades(env, code, now), 200, { "Cache-Control": "no-store" });
+  }
+  const change = path.match(/^\/api\/trade\/([^/]+)\/([a-z]+)$/);
+  if (change && request.method === "POST" && TRADE_ID_RE.test(change[1])) {
+    const text = await request.text();
+    let body = null;
+    try {
+      if (text.length <= MAX_PAYLOAD_BYTES) body = JSON.parse(text);
+    } catch {
+      // answered below
+    }
+    if (!body || typeof body !== "object") return refuse("invalid", 400);
+    const code = normalizeCode(body.code);
+    if (!(await isOwner(request, env, code))) return refuse("auth", 403);
+    return changeTrade(env, change[1], change[2], code, body, now);
+  }
+  return jsonResp({ error: "Not found" }, 404);
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -49,6 +204,8 @@ export default {
     if (request.method === "GET" && (path === "/" || path === "/health")) {
       return jsonResp({ ok: true, service: "pokeroam-sync", version: 1 });
     }
+
+    if (path.startsWith("/api/trade")) return handleTrades(request, env, path);
 
     // Batch fetch: GET /api/profiles?codes=ABC123,DEF456
     if (request.method === "GET" && path === "/api/profiles") {

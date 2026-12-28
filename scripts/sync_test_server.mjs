@@ -2,6 +2,8 @@
 //   node scripts/sync_test_server.mjs [port]
 //   POKEROAM_SYNC_URL=http://127.0.0.1:8799 MINIGAME_TEST_PART=share bash scripts/run_dev.sh --minigame-test
 // Extra paths for tests: /__log lists the uploads so far, /__mode?fail=1&delay=500 makes the next uploads fail or wait.
+// For trades, /__mode?trade=fail stops the requests before the server, /__mode?trade=lose loses only the answers,
+// /__trades lists the table and /__age?days=8 makes all trades older.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -20,16 +22,24 @@ const statement = (sql, args = []) => ({
 });
 const env = { DB: { prepare: (sql) => statement(sql) } };
 let uploads = [];
-let mode = { fail: 0, delay: 0 };
+let mode = { fail: 0, delay: 0, trade: "" };
 
 createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   if (url.pathname === "/__log") return res.end(JSON.stringify(uploads));
   if (url.pathname === "/__mode") {
-    mode = { fail: Number(url.searchParams.get("fail") ?? 0), delay: Number(url.searchParams.get("delay") ?? 0) };
+    mode = { fail: Number(url.searchParams.get("fail") ?? 0), delay: Number(url.searchParams.get("delay") ?? 0),
+      trade: url.searchParams.get("trade") ?? "" };
     if (url.searchParams.has("reset")) uploads = [];
     return res.end("ok");
   }
+  if (url.pathname === "/__trades") return res.end(JSON.stringify(sqlite.prepare("SELECT * FROM trades").all()));
+  if (url.pathname === "/__age") {
+    sqlite.prepare("UPDATE trades SET created_at = created_at - ?").run(Number(url.searchParams.get("days")) * 86400);
+    return res.end("ok");
+  }
+  const isTrade = url.pathname.startsWith("/api/trade");
+  if (isTrade && mode.trade === "fail") return res.writeHead(500).end("{}");
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const body = Buffer.concat(chunks).toString();
@@ -42,6 +52,7 @@ createServer(async (req, res) => {
     status = answer.status;
     text = await answer.text();
   }
+  if (isTrade && mode.trade === "lose") return res.writeHead(500).end("{}");
   if (req.method === "PUT") uploads.push({ code: url.pathname.split("/").pop(), status, profile: JSON.parse(body) });
   res.writeHead(status, { "Content-Type": "application/json" }).end(text);
 }).listen(Number(process.argv[2] ?? 8799), "127.0.0.1", () => console.log("ready"));

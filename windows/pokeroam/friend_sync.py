@@ -171,6 +171,7 @@ class FriendProfile:
     version: int = 1
     # Everything owned besides `roaming`, written by encode_box. Missing if the friend does not show it.
     box: Optional[str] = None
+    can_trade: Optional[bool] = None  # The friend's app is new enough to answer a trade offer
 
     @property
     def box_pets(self) -> List[FriendRoamingPet]:
@@ -197,6 +198,8 @@ class FriendProfile:
             d["totalTokens"] = self.total_tokens
         if self.box is not None:
             d["box"] = self.box
+        if self.can_trade is not None:
+            d["canTrade"] = self.can_trade
         return d
 
     @classmethod
@@ -213,6 +216,7 @@ class FriendProfile:
             today_tokens=int(d["todayTokens"]) if d.get("todayTokens") is not None else None,
             total_tokens=int(d["totalTokens"]) if d.get("totalTokens") is not None else None,
             box=d["box"] if isinstance(d.get("box"), str) else None,
+            can_trade=d["canTrade"] if isinstance(d.get("canTrade"), bool) else None,
         )
 
 
@@ -510,6 +514,26 @@ class FriendSyncService:
             raise RuntimeError(L(f"네트워크 오류: HTTP {e.code}", f"Network error: HTTP {e.code}")) from e
         except Exception as e:
             raise RuntimeError(L(f"네트워크 오류: {e}", f"Network error: {e}")) from e
+
+    def fetch_trades(self, code: str, secret: str) -> dict:
+        return self._trade_request(f"trades/{code}", secret, None)
+
+    def change_trade(self, trade_id: str, action: str, code: str, secret: str, body: dict) -> dict:
+        """Raises if there was no clear answer. The request may then have arrived or not."""
+        return self._trade_request(f"trade/{trade_id}/{action}", secret, {"code": code, **body})
+
+    def _trade_request(self, path: str, secret: str, body: Optional[dict]) -> dict:
+        req = urllib.request.Request(
+            f"{WORKER_BASE_URL}/api/{path}",
+            data=None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            method="GET" if body is None else "POST",
+            headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json", "User-Agent": "PokeRoam-Win/1.8"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read().decode("utf-8"))  # Says why the server refused
 
     def fetch_batch_from_worker(self, codes: List[str]) -> Dict[str, FriendProfile]:
         clean = list(dict.fromkeys(c.upper() for c in codes if c))[:20]

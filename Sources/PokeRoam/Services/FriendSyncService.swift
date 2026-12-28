@@ -46,6 +46,8 @@ struct FriendProfile: Codable, Equatable {
     var totalTokens: Int64? = nil
     /// Everything owned besides `roaming`, written by `FriendBoxCode`. Missing if the friend does not show it.
     var box: String? = nil
+    /// The friend's app is new enough to answer a trade offer.
+    var canTrade: Bool? = nil
 
     /// The server keeps no more than this in `roaming`. The rest of a larger party goes into `box`.
     static let maxRoaming = 12
@@ -240,7 +242,7 @@ final class FriendSyncService {
         UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     }
     private let tokenURL: URL
-    private let session: URLSession
+    let session: URLSession
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!

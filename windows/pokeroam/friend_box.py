@@ -47,7 +47,7 @@ def pet_cell(pet: FriendRoamingPet, sprites: QtSpriteManager, still: bool = Fals
 
 class FriendBoxPage(QWidget):
     def __init__(self, store: GameStore, sprites: QtSpriteManager, on_change: Callable[[], None],
-                 open_pet: Callable[[FriendRoamingPet], None]) -> None:
+                 open_pet: Callable[[FriendRoamingPet, str], None]) -> None:
         super().__init__()
         self.store, self.sprites, self.on_change, self.open_pet = store, sprites, on_change, open_pet
         self.friend_id: Optional[str] = None
@@ -127,6 +127,6 @@ class FriendBoxPage(QWidget):
             grid.setColumnStretch(i, 1)
             grid.setColumnMinimumWidth(i, 84)
         for i, (pet, cell) in enumerate(cells):
-            on_click(cell, lambda p=pet: self.open_pet(p))
+            on_click(cell, lambda p=pet: self.open_pet(p, self.friend_id))
             grid.addWidget(cell, i // COLUMNS, i % COLUMNS)
         lay.addLayout(grid)

@@ -158,6 +158,7 @@ def run_gui() -> int:
 
     def on_state_changed() -> None:
         tray.update_tooltip()
+        tray.refresh_trade_mark()
         if dashboard.isVisible():
             dashboard.refresh_ui()
 
@@ -185,6 +186,7 @@ def run_gui() -> int:
     time_timer = QTimer()
     time_timer.setInterval(10_000)
     time_timer.timeout.connect(store.apply_time_tick)
+    time_timer.timeout.connect(lambda: dashboard.isVisible() and dashboard.refresh_trades_in_view())
     time_timer.start()
 
     token_timer = QTimer()

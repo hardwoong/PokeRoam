@@ -384,6 +384,7 @@ struct PersistedState: Codable {
     var pendingEggs: [PendingEgg] = []
     /// Desktop events & mini-games: local success statistics and the daily bracket counter
     var miniGameStats: MiniGameStats = MiniGameStats()
+    var trades: [PokemonTrade] = []
 
     init() {}
 
@@ -412,6 +413,7 @@ struct PersistedState: Codable {
         activeExpedition = try c.decodeIfPresent(ActiveExpedition.self, forKey: .activeExpedition)
         pendingEggs = try c.decodeIfPresent([PendingEgg].self, forKey: .pendingEggs) ?? []
         miniGameStats = try c.decodeIfPresent(MiniGameStats.self, forKey: .miniGameStats) ?? MiniGameStats()
+        trades = (try? c.decodeIfPresent([PokemonTrade].self, forKey: .trades)) ?? []  // Never costs the whole save
     }
 }
 
@@ -461,6 +463,13 @@ final class GameStore: ObservableObject {
     @Published var isPublishingProfile: Bool = false
     @Published var isRefreshingFriends: Bool = false
     @Published var friendStatusMessage: String? = nil
+    /// What friends ask me for right now. Not saved, the server keeps it.
+    @Published var tradeOffers: [TradeOffer] = []
+    @Published var hasNewTradeOffer = false
+    @Published var isTrading = false
+    var tradesQueued = false
+    var lastTradeSync: Date = .distantPast
+    var seenOfferIds: Set<String> = []
     @Published var isCloudSyncing: Bool = false
     @Published var cloudSyncMessage: String? = nil
     @Published var availableUpdate: AppVersionInfo? = nil
@@ -897,7 +906,7 @@ final class GameStore: ObservableObject {
 
     /// Returns the first eligible auto-evolution whose condition is currently satisfied (for manual ceremony button).
     func readyAutoEvolution(for pet: OwnedPokemon, now: Date = Date()) -> PokemonEvolution? {
-        if pet.isHoldingEverstone { return nil }
+        if pet.isHoldingEverstone || isInTrade(pet.id) { return nil }
         guard let sp = PokemonCatalog.shared.species(id: pet.speciesId) else { return nil }
         return sp.eligibleAutoEvolutions(for: pet.gender).first { evo in
             guard evo.matchesTimeOfDay(now) else { return false }
@@ -926,7 +935,7 @@ final class GameStore: ObservableObject {
             return false
         }
         let pet = state.owned[idx]
-        guard !pet.isHoldingEverstone else { return false }
+        guard !pet.isHoldingEverstone, !isInTrade(petId) else { return false }
         let now = Date()
         let candidates = oldSpecies.eligibleAutoEvolutions(for: pet.gender).filter { evo in
             guard evo.matchesTimeOfDay(now) else { return false }
@@ -957,7 +966,7 @@ final class GameStore: ObservableObject {
         var hops = 0
         while hops < 3 {
             let pet = state.owned[idx]
-            if pet.isHoldingEverstone { break }
+            if pet.isHoldingEverstone || isInTrade(pet.id) { break }
             guard let oldSpecies = PokemonCatalog.shared.species(id: pet.speciesId) else { break }
 
             let candidates = oldSpecies.eligibleAutoEvolutions(for: pet.gender).filter { evo in
@@ -986,7 +995,7 @@ final class GameStore: ObservableObject {
         }
     }
 
-    private func performEvolution(at idx: Int, from oldSpecies: PokemonSpecies, to newSpecies: PokemonSpecies, reason: String, showCeremony: Bool = false) {
+    func performEvolution(at idx: Int, from oldSpecies: PokemonSpecies, to newSpecies: PokemonSpecies, reason: String, showCeremony: Bool = false) {
         state.owned[idx].speciesId = newSpecies.id
         state.owned[idx].activeFormId = nil
         state.discoveredSpeciesIds.insert(newSpecies.id)
@@ -1080,7 +1089,7 @@ final class GameStore: ObservableObject {
               let idx = state.owned.firstIndex(where: { $0.id == petId }),
               let oldSpecies = PokemonCatalog.shared.species(id: state.owned[idx].speciesId),
               let newSpecies = PokemonCatalog.shared.species(id: evolution.toId),
-              evolution.matchesGender(state.owned[idx].gender) else {
+              evolution.matchesGender(state.owned[idx].gender), !isInTrade(petId) else {
             return false
         }
 
@@ -1148,6 +1157,7 @@ final class GameStore: ObservableObject {
             setActiveForm(petId: petId, formId: form.formId)
             return true
         }
+        guard !isInTrade(petId) else { return false }
         switch form.kind {
         case .mega:
             guard state.inventory.megaStones > 0 else { return false }
@@ -1189,7 +1199,7 @@ final class GameStore: ObservableObject {
               let idx = state.owned.firstIndex(where: { $0.id == petId }) else {
             return false
         }
-        guard !state.owned[idx].isMastered else { return false }
+        guard !state.owned[idx].isMastered, !isInTrade(petId) else { return false }
         state.inventory.rareCandies -= 1
         let epJump = state.owned[idx].maxGrowthEP * (5.0 / 99.0)
         state.owned[idx].growthEP = min(state.owned[idx].growthEP + epJump, state.owned[idx].maxGrowthEP)
@@ -1230,7 +1240,7 @@ final class GameStore: ObservableObject {
     /// Equip or unequip an Everstone to prevent/resume evolution (unequipping returns it to inventory).
     @discardableResult
     func toggleEverstone(on petId: UUID) -> Bool {
-        guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return false }
+        guard !isInTrade(petId), let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return false }
         let name = state.owned[idx].displayName
         if state.owned[idx].isHoldingEverstone {
             state.owned[idx].isHoldingEverstone = false
@@ -1253,7 +1263,7 @@ final class GameStore: ObservableObject {
     func evolveGimmighoulWith999Coins(petId: UUID) -> Bool {
         guard state.coins >= 999,
               let idx = state.owned.firstIndex(where: { $0.id == petId }),
-              state.owned[idx].speciesId == 999,
+              state.owned[idx].speciesId == 999, !isInTrade(petId),
               let oldSp = PokemonCatalog.shared.species(id: 999),
               let newSp = PokemonCatalog.shared.species(id: 1000) else {
             return false
@@ -1314,7 +1324,7 @@ final class GameStore: ObservableObject {
     @discardableResult
     func sendToProfessor(petId: UUID) -> Int? {
         guard state.owned.count > 1,
-              !isOnExpedition(petId),
+              !isOnExpedition(petId), !isInTrade(petId),
               let idx = state.owned.firstIndex(where: { $0.id == petId }),
               let sp = PokemonCatalog.shared.species(id: state.owned[idx].speciesId) else {
             return nil
@@ -1395,7 +1405,7 @@ final class GameStore: ObservableObject {
     }
 
     var expeditionEligiblePokemon: [OwnedPokemon] {
-        state.owned.filter { !$0.isRoaming && !isOnExpedition($0.id) }
+        state.owned.filter { !$0.isRoaming && !isOnExpedition($0.id) && !isInTrade($0.id) }
     }
 
     /// How many of these Pokémon share a type with the destination.
@@ -1412,7 +1422,7 @@ final class GameStore: ObservableObject {
             return false
         }
         let validIds = pokemonIds.prefix(3).filter { id in
-            state.owned.contains(where: { $0.id == id && !$0.isRoaming })
+            state.owned.contains(where: { $0.id == id && !$0.isRoaming }) && !isInTrade(id)
         }
         guard !validIds.isEmpty else { return false }
 
@@ -1642,18 +1652,9 @@ final class GameStore: ObservableObject {
 
     func buildMyFriendProfile() -> FriendProfile {
         let nick = state.friendShare.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        func shown(_ pet: OwnedPokemon) -> FriendRoamingPet {
-            FriendRoamingPet(
-                speciesId: pet.speciesId,
-                level: pet.level,
-                gender: pet.gender,
-                isShiny: pet.isShiny,
-                activeFormId: pet.activeFormId
-            )
-        }
         let party = roamingPokemon.prefix(FriendProfile.maxRoaming)
         let partyIds = Set(party.map(\.id))
-        let rest = state.owned.filter { !partyIds.contains($0.id) }.map(shown)
+        let rest = state.owned.filter { !partyIds.contains($0.id) }.map(\.looks)
             .sorted { ($1.level, $0.speciesId) < ($0.level, $1.speciesId) }  // Highest level first
         return FriendProfile(
             version: 1,
@@ -1663,10 +1664,11 @@ final class GameStore: ObservableObject {
             discoveredCount: state.discoveredSpeciesIds.count,
             shinyCount: state.discoveredShinyIds.count,
             totalOwned: state.owned.count,
-            roaming: party.map(shown),
+            roaming: party.map(\.looks),
             todayTokens: state.friendShare.shareTokens ? todayTotalTokens : nil,
             totalTokens: state.friendShare.shareTokens ? state.totalTokensTracked : nil,
-            box: state.friendShare.shareBox == true ? FriendBoxCode.encode(rest) : nil
+            box: state.friendShare.shareBox == true ? FriendBoxCode.encode(rest) : nil,
+            canTrade: true
         )
     }
 
@@ -1695,7 +1697,7 @@ final class GameStore: ObservableObject {
     static let isIsolatedDevRun = ProcessInfo.processInfo.environment["POKEROAM_DEV"] != nil
     #endif
 
-    private var mayUseFriendServer: Bool {
+    var mayUseFriendServer: Bool {
         #if DEBUG
         return !Self.isIsolatedDevRun || FriendSyncService.testServerURL != nil
         #else
@@ -1707,6 +1709,7 @@ final class GameStore: ObservableObject {
     func syncWithNetwork() {
         refreshAllFriends()
         publishMyProfile(force: false)
+        syncTrades()
         emptyAbandonedProfiles()
         checkForAppUpdate()
     }
@@ -1728,6 +1731,8 @@ final class GameStore: ObservableObject {
         }
         saveNow()
         clearSharedProfile()
+        openTrades.forEach { cancelTrade($0.id) }
+        syncTrades()
     }
 
     /// Overwrites the server copy with an empty profile. Also for profiles that versions before 2.0 uploaded.
@@ -1989,8 +1994,13 @@ final class GameStore: ObservableObject {
         }
     }
 
-    /// When the friends come into view.
-    func refreshFriendsIfStale() {
+    func friendsCameIntoView() {
+        markTradeOffersSeen()
+        refreshFriendsIfStale()
+        refreshTradesIfStale()
+    }
+
+    private func refreshFriendsIfStale() {
         if Date().timeIntervalSince(lastFriendsRefresh) >= 30 { refreshAllFriends() }
     }
 
@@ -2073,6 +2083,7 @@ final class GameStore: ObservableObject {
     func cloudSaveData() -> Data? {
         var save = state
         save.friendShare.abandonedProfiles = []  // Only this computer cleans up after itself
+        save.trades = []  // and finishes its trades
         return try? JSONEncoder().encode(save)
     }
 
@@ -2156,6 +2167,7 @@ final class GameStore: ObservableObject {
         remote.tokenBaseline = state.tokenBaseline
         remote.settings = state.settings
         remote.lastTickDate = Date()
+        remote.trades = state.trades  // A trade the friend has agreed to still has to arrive here
         remote.friendShare.cloudSaveGistId = gistId
         remote.friendShare.lastCloudSyncAt = Date().timeIntervalSince1970
         // What to share is chosen on each computer. A save from another one never changes it.

@@ -121,7 +121,7 @@ enum MiniGameSelfTest {
 
     // MARK: Run
 
-    /// MINIGAME_TEST_PART=events|games|forms|soak|share|upload runs one part, so the parts can run side by side on separate saves.
+    /// MINIGAME_TEST_PART=events|games|forms|soak|share|upload|trade runs one part, so the parts can run side by side on separate saves.
     /// The part "update" is started by scripts/test_update.sh.
     private static func run() async {
         let part = ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] ?? "all"
@@ -136,6 +136,12 @@ enum MiniGameSelfTest {
         }
         if part == "update" { return await testUpdater() }
         if part == "upload" { return await testAutoUpload() }
+        if part == "trade" {
+            await testTrades()
+            await testTradesWithBadConnection()
+            await snapshotTrades()
+            return
+        }
         store.onOverlayConfigChanged = { stage.syncActorsWithStore() }
         stage.startHeadless(clock: { now })
         check(!store.roamingPokemon.isEmpty, "test save has roaming Pokémon")
@@ -771,6 +777,323 @@ enum MiniGameSelfTest {
         ui.toggleSettings()
         check(ui.friendBoxId == nil, "changing tabs closes the list")
         store.state.friends.removeAll { $0.friendCode == "RED234" }
+    }
+
+    // MARK: Trades
+
+    /// The other trainer, who talks to the server directly.
+    private static let rival = (code: "RVL234", secret: "0123456789abcdef0123456789abcdef")
+
+    private struct Row: Decodable { let id: String, status: String, from_code: String, reply: String?, from_done: Int }
+
+    private static func rows() async -> [Row] { (try? JSONDecoder().decode([Row].self, from: await server("/__trades"))) ?? [] }
+
+    private static func someone(_ speciesId: Int, level: Int = 30, shiny: Bool = false, everstone: Bool = false, forms: [String] = []) -> OwnedPokemon {
+        OwnedPokemon(
+            id: UUID(), speciesId: speciesId, isShiny: shiny, hatchedAt: Date(timeIntervalSince1970: 1_760_000_000),
+            growthEP: PokemonCatalog.shared.epThreshold(for: speciesId, level: level) + 1, isRoaming: false, unlockedFormIds: forms,
+            activeFormId: forms.first, isHoldingEverstone: everstone, gender: .male, nature: .jolly, friendship: 80, stepsWalked: 1234
+        )
+    }
+
+    private static func traded() async {
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        _ = await waitFor("the trades to settle") { !store.isTrading }
+    }
+
+    private static func rivalDoes(_ action: String, _ id: String, pet: OwnedPokemon? = nil, want: FriendRoamingPet? = nil) async -> TradeAnswer? {
+        try? await FriendSyncService.shared.changeTrade(
+            id, action, code: rival.code, secret: rival.secret, to: store.state.friendShare.friendCode, give: pet, want: want)
+    }
+
+    private static func startTrading(with party: [OwnedPokemon]) async {
+        _ = await server("/__mode?reset=1")
+        store.state.trades = []
+        store.state.owned = party
+        store.state.activeExpedition = nil
+        await freshShare(on: true)
+        var profile = store.buildMyFriendProfile()
+        profile.nickname = "그린"
+        _ = try? await FriendSyncService.shared.publishToWorker(profile, code: rival.code, secret: rival.secret)
+        store.state.friends = [FriendEntry(id: UUID(), sourceUrl: "", gistId: nil, friendCode: rival.code, cachedProfile: profile)]
+        await traded()
+    }
+
+    private static func testTrades() async {
+        guard FriendSyncService.testServerURL?.hasPrefix("http://127.0.0.1:") == true else {
+            check(false, "POKEROAM_SYNC_URL must point at scripts/sync_test_server.mjs")
+            return
+        }
+        // The same text is checked in windows/tests/test_trades.py
+        let text = #"{"id":"8B2A4A0E-5B0B-4E0C-9F43-0A6F4E0B7C11","speciesId":6,"isShiny":true,"hatchedAt":781692800.5,"growthEP":150000.5,"isRoaming":false,"unlockedFormIds":["mega_0001"],"activeFormId":"mega_0001","isHoldingEverstone":true,"gender":"male","nature":"jolly","friendship":80,"stepsWalked":1234,"masteryRewardClaimed":true,"level":LEVEL}"#.replacingOccurrences(of: "LEVEL", with: "\(OwnedPokemon(id: UUID(), speciesId: 6, isShiny: true, hatchedAt: Date(), growthEP: 150_000.5, isRoaming: false).level)")
+        if let read = try? JSONDecoder().decode(TradedPokemon.self, from: Data(text.utf8)), let written = try? JSONEncoder().encode(read),
+           let a = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary, let b = try? JSONSerialization.jsonObject(with: written) as? NSDictionary {
+            check(a == b, "a Pokémon looks the same to the Windows app")
+        } else {
+            check(false, "a Pokémon from the Windows app can be read")
+        }
+
+        let mine = someone(6, level: 40, shiny: true, everstone: true, forms: ["mega_0001"]), other = someone(25)
+        var roaming = mine
+        roaming.isRoaming = true
+        await startTrading(with: [other, roaming, someone(133)])
+        let friend = store.state.friends[0].id
+        store.state.inventory.rareCandies = 1
+        store.state.inventory.everstones = 1
+        store.state.inventory.evoItems["linking-cord"] = 1
+
+        // I ask, my Pokémon stays here and as it is
+        let want = someone(93, level: 28).looks
+        store.offerTrade(mine.id, for: want, to: friend)
+        check(store.isInTrade(mine.id) && store.state.trades.first?.step == .sending, "an offer is written down before it is sent")
+        await traded()
+        let id = store.state.trades.first?.id ?? ""
+        check(store.state.trades.first?.step == .waiting, "an offer arrives")
+        check(store.sendToProfessor(petId: mine.id) == nil && !store.useRareCandy(on: mine.id) && !store.toggleEverstone(on: mine.id)
+            && !store.triggerManualEvolution(for: mine.id) && !store.startExpedition(destinationId: "viridian_forest", pokemonIds: [mine.id])
+            && !store.tradablePokemon.contains { $0.id == mine.id }, "a promised Pokémon is locked")
+        check(store.state.inventory.rareCandies == 1 && store.state.inventory.everstones == 1, "without using up items")
+        store.offerTrade(mine.id, for: want, to: friend)
+        check(store.state.trades.count == 1, "and cannot be promised twice")
+
+        // The friend says yes with a Pokémon that has grown
+        let coins = store.state.coins
+        store.activeCeremony = nil
+        let answer = await rivalDoes("accept", id, pet: someone(93, level: 35))
+        check(answer?.pet?.speciesId == 6 && answer?.pet?.isShiny == true && answer?.pet?.unlockedFormIds == ["mega_0001"]
+            && answer?.pet?.isHoldingEverstone == true && answer?.pet?.level == mine.level && answer?.pet?.nature == .jolly
+            && answer?.pet?.stepsWalked == 1234, "the friend gets everything about my Pokémon")
+        store.syncTrades()
+        await traded()
+        let new = store.state.owned[1]
+        check(store.state.owned.count == 3 && !store.state.owned.contains { $0.id == mine.id } && new.isRoaming, "the new one takes its place")
+        check(new.speciesId == 94 && new.level == 35 && new.friendship == 0 && new.nature == .jolly && new.gender == .male, "Haunter evolves by the trade alone")
+        check(store.state.inventory.count(of: "linking-cord") == 1 && store.state.coins > coins && store.activeCeremony != nil,
+              "without the Linking Cord")
+        check(store.state.discoveredSpeciesIds.isSuperset(of: [93, 94]), "both are in the Pokédex")
+        let row = await rows().first { $0.id == id }
+        check(store.state.trades.isEmpty && row?.from_done == 1, "and the trade is closed")
+        store.syncTrades()
+        await traded()
+        check(store.state.owned.count == 3 && store.state.owned[1] == new, "it happens once")
+
+        // The Linking Cord still works for those who play alone
+        let alone = someone(64)
+        store.state.owned.append(alone)
+        if let evolution = PokemonCatalog.shared.species(id: 64)?.eligibleItemEvolutions(for: .male).first {
+            check(store.useEvoItem(on: alone.id, evolution: evolution) && store.state.owned.last?.speciesId == 65, "Kadabra evolves with the Linking Cord too")
+        }
+        for id in GameStore.evolvesWhenTraded {
+            check(PokemonCatalog.shared.species(id: id)?.evolutions.contains { $0.itemId == "linking-cord" } == true, "#\(id) has both ways")
+        }
+
+        // A friend asks me
+        let given = someone(93, everstone: true), offered = UUID().uuidString.lowercased()
+        _ = await rivalDoes("offer", offered, pet: given, want: other.looks)
+        let secondHand = someone(25, level: 60)
+        store.state.owned.append(secondHand)
+        store.syncTrades()
+        await traded()
+        check(store.tradeOffers.map(\.id) == [offered] && store.hasNewTradeOffer, "a friend's offer shows up")
+        store.markTradeOffersSeen()
+        store.syncTrades()
+        await traded()
+        check(!store.hasNewTradeOffer && store.tradeOffers.count == 1, "the sign goes away, the offer stays")
+        if let offer = store.tradeOffers.first {
+            check(store.petFor(offer)?.id == other.id, "of two that fit, the one with the lower level goes")
+            store.acceptTrade(offer)
+            check(store.isInTrade(other.id), "a yes is written down before it is sent")
+        }
+        await traded()
+        check(store.state.owned[0].speciesId == 93 && store.state.owned[0].isHoldingEverstone && store.state.trades.isEmpty && store.tradeOffers.isEmpty,
+              "the friend's Pokémon arrives, and its Everstone keeps it a Haunter")
+        let reply = await rows().first { $0.id == offered }
+        check(reply?.status == "accepted" && reply?.reply?.contains(other.id.uuidString) == true, "the server knows which one I gave")
+
+        // No
+        let refused = UUID().uuidString.lowercased()
+        _ = await rivalDoes("offer", refused, pet: given, want: secondHand.looks)
+        store.syncTrades()
+        await traded()
+        store.tradeOffers.first.map(store.declineTrade)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        await traded()
+        check(await rows().first { $0.id == refused }?.status == "declined" && store.tradeOffers.isEmpty, "declining")
+        let pets = store.state.owned
+        for (action, what) in [("decline", "a no"), ("expire", "no answer for a week")] {
+            store.offerTrade(secondHand.id, for: want, to: friend)
+            await traded()
+            if action == "expire" { _ = await server("/__age?days=8") } else { _ = await rivalDoes(action, store.state.trades[0].id) }
+            store.syncTrades()
+            await traded()
+            check(store.state.trades.isEmpty && !store.isInTrade(secondHand.id) && store.state.owned == pets, "\(what) frees my Pokémon")
+        }
+        store.offerTrade(secondHand.id, for: want, to: friend)
+        await traded()
+        store.cancelTrade(store.state.trades[0].id)
+        await traded()
+        check(store.state.trades.isEmpty && store.state.owned == pets, "so does taking the offer back")
+
+        // The friend was faster than my cancel
+        store.offerTrade(secondHand.id, for: want, to: friend)
+        await traded()
+        _ = await rivalDoes("accept", store.state.trades[0].id, pet: someone(93, level: 29, everstone: true))
+        store.cancelTrade(store.state.trades[0].id)
+        await traded()
+        check(store.state.trades.isEmpty && store.state.owned.count == pets.count && !store.state.owned.contains { $0.id == secondHand.id }
+            && store.state.owned.last?.speciesId == 93, "too late to cancel means the trade counts")
+
+        // Stopping to share
+        let last = store.state.owned[2].id
+        store.offerTrade(last, for: want, to: friend)
+        await traded()
+        let taken = store.state.trades[0].id
+        store.stopSharing()
+        await settled()
+        await traded()
+        check(await rows().first { $0.id == taken }?.status == "cancelled" && store.state.trades.isEmpty && store.tradeOffers.isEmpty,
+              "without sharing nothing stays on offer")
+        store.offerTrade(last, for: want, to: friend)
+        check(store.state.trades.isEmpty, "and nothing can be offered")
+        store.startSharing()
+        await settled()
+
+        // Strangers, and things this app does not know
+        _ = await rivalDoes("offer", UUID().uuidString.lowercased(), pet: given, want: want)
+        store.state.friends = []
+        store.syncTrades()
+        await traded()
+        check(store.tradeOffers.isEmpty, "only friends on my list can ask")
+
+        // A cloud save from another computer
+        store.state.friends = [FriendEntry(id: friend, sourceUrl: "", gistId: nil, friendCode: rival.code)]
+        let promised = store.state.owned[2].id
+        store.offerTrade(promised, for: want, to: friend)
+        await traded()
+        let open = store.state.trades[0]
+        let backup = store.cloudSaveData().flatMap { try? JSONDecoder().decode(PersistedState.self, from: $0) }
+        check(backup?.trades.isEmpty == true, "a cloud save carries no open trades")
+        var older = otherSave()
+        older.owned = [someone(1), someone(4)]
+        store.restoreCloudSave(older, gistId: "test")
+        await settled()
+        _ = await rivalDoes("accept", open.id, pet: someone(93, level: 28, everstone: true))
+        store.syncTrades()
+        await traded()
+        check(store.state.owned.map(\.speciesId) == [1, 4, 93] && store.state.trades.isEmpty, "a trade made before restoring still arrives")
+    }
+
+    /// Requests that never arrive, answers that get lost and an app that is closed in between, in any order.
+    /// At the end either both have changed or neither has.
+    private static func testTradesWithBadConnection() async {
+        var generator = SeededGenerator(seed: 20_261_228)
+        var ends: [String: Int] = [:]
+        for round in 0..<60 {
+            let mine = someone(129), theirs = someone(133, everstone: true)
+            if round % 20 == 0 { await startTrading(with: [mine]) } else { store.state.owned = [mine] }
+            let iAsk = Bool.random(using: &generator)
+            var id = UUID().uuidString.lowercased()
+            _ = await server("/__mode?reset=1")
+            if iAsk {
+                _ = await server("/__mode?trade=\(["", "fail", "lose"].randomElement(using: &generator)!)")
+                store.offerTrade(mine.id, for: theirs.looks, to: store.state.friends[0].id)
+                id = store.state.trades[0].id
+            } else {
+                _ = await rivalDoes("offer", id, pet: theirs, want: mine.looks)
+                store.syncTrades()
+                await traded()
+                _ = await server("/__mode?trade=\(["", "fail", "lose"].randomElement(using: &generator)!)")
+                store.tradeOffers.first { $0.id == id }.map(store.acceptTrade)
+            }
+            var rivalGotMine = false
+            for _ in 0..<5 {
+                if Bool.random(using: &generator) { await traded() }
+                switch Int.random(in: 0..<6, using: &generator) {
+                case 0:  // The app is closed and opened again
+                    await traded()
+                    if let data = try? JSONEncoder().encode(store.state), let saved = try? JSONDecoder().decode(PersistedState.self, from: data) {
+                        store.state = saved
+                        store.tradeOffers = []
+                    }
+                case 1 where iAsk: store.cancelTrade(id)
+                case 2 where iAsk:
+                    _ = await server("/__mode")
+                    if await rivalDoes("accept", id, pet: theirs)?.status == "accepted" { rivalGotMine = true }
+                case 3 where !iAsk:
+                    _ = await server("/__mode")
+                    _ = await rivalDoes("cancel", id)
+                default: break
+                }
+                _ = await server("/__mode?trade=\(["", "", "fail", "lose"].randomElement(using: &generator)!)")
+                store.syncTrades()
+            }
+            await traded()
+            _ = await server("/__mode")
+            store.syncTrades()
+            await traded()
+            if iAsk, store.state.trades.first?.step == .waiting { store.cancelTrade(id) }
+            await traded()
+            store.syncTrades()
+            await traded()
+            let row = await rows().first { $0.id == id }
+            let swapped = row?.status == "accepted"
+            let owned = store.state.owned
+            check(owned.count == 1 && owned[0].speciesId == (swapped ? 133 : 129) && (swapped || owned[0].id == mine.id), "round \(round): both or neither (\(row?.status ?? "no row"))")
+            check(store.state.trades.isEmpty && (!iAsk || rivalGotMine == swapped), "round \(round): nothing left open")
+            ends[row?.status ?? "none", default: 0] += 1
+        }
+        print("ends: \(ends)")
+        check((ends["accepted"] ?? 0) >= 10 && (ends["cancelled"] ?? 0) >= 10, "both endings were tried")
+        _ = await server("/__mode?reset=1")
+    }
+
+    private static func snapshotTrades() async {
+        await startTrading(with: [someone(25, level: 24), someone(64, level: 31), someone(6, level: 52, shiny: true, everstone: true, forms: ["mega_0001"])]
+            + (0..<14).map { someone(1 + $0 * 3, level: 5 + $0 * 2) })
+        store.state.owned[0].isRoaming = true
+        let friend = store.state.friends[0].id
+        store.state.friends[0].cachedProfile?.roaming = [someone(93, level: 28).looks, someone(143, level: 40).looks]
+        store.state.friends[0].cachedProfile?.canTrade = true
+        store.activeCeremony = nil
+        let ui = PopoverUIState()
+        for lang in [AppLanguage.ko, .en] {
+            store.updateSettings { $0.language = lang }
+            ui.selectedTab = .friends
+            store.state.trades = []
+            store.friendStatusMessage = nil
+            store.state.seenSpeciesIds.insert(93)
+            ui.openDetail(PokemonDetail(speciesId: 93, friendPet: someone(93, level: 28).looks, friendId: friend))
+            await draw("ui_trade_detail_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.tradeDraft = TradeDraft(friendId: friend, want: someone(93, level: 28).looks)
+            await draw("ui_trade_pick_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.tradeDraft?.petId = store.state.owned[2].id
+            await draw("ui_trade_chosen_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.selectedTab = .friends
+            store.tradeOffers = [TradeOffer(id: "a", friendCode: rival.code, give: someone(143, level: 40), want: store.state.owned[2].looks)]
+            await draw("ui_trade_offer_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.confirmTradeId = "a"
+            store.state.trades = [PokemonTrade(id: "b", friendCode: rival.code, friendName: "그린", code: "", secret: "", pet: store.state.owned[0],
+                                               wanted: someone(93, level: 28).looks, step: .waiting)]
+            await draw("ui_trade_confirm_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.selectedTab = .box
+            await draw("ui_trade_party_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+        }
+        store.updateSettings { $0.language = .ko }
+        store.state.trades = []
+        store.tradeOffers = []
+    }
+
+    /// The same numbers in every run.
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
     }
 
     /// Friends see what I changed without pressing Sync Now.

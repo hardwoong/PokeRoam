@@ -401,12 +401,12 @@
   "icon": "friend-ball",
   "titleKo": "친구",
   "titleEn": "Friends",
-  "summaryKo": "친구 코드, 초대, 이름 바꾸기",
-  "summaryEn": "Friend Codes, invites, and your name",
+  "summaryKo": "친구 코드, 초대, 교환, 이름 바꾸기",
+  "summaryEn": "Friend Codes, invites, trades, and your name",
   "items": [
    {
     "ko": "친구 탭에서 **내 프로필 공유 시작**을 누르면 6자리 코드가 나와요. 코드를 주고받으면 서로의 파티가 보여요. macOS와 Windows끼리도 돼요.",
-    "en": "Press **Start Sharing My Profile** on the Friends tab to get a 6-character code. Trade codes to see each other's party. macOS and Windows work together."
+    "en": "Press **Start Sharing My Profile** on the Friends tab to get a 6-character code. Swap codes to see each other's party. macOS and Windows work together."
    },
    {
     "ko": "**공유 중지**를 누르면 서버의 프로필도 비워요. 친구 코드는 내 프로필을 공유하지 않아도 넣을 수 있어요.",
@@ -419,6 +419,20 @@
    {
     "ko": "**놀러오기**를 누르면 친구의 대표 포켓몬이 내 바탕화면으로 와요. 최대 3마리까지예요.",
     "en": "Press **Invite** to bring a friend's Lead Pokémon to your desktop. Up to three can visit."
+   },
+   {
+    "ko": "친구의 포켓몬을 누르고 **내 포켓몬과 교환 신청**을 누르면 서로 바꿀 수 있어요. 친구가 수락하면 바뀌고, 동시에 켜 둘 필요는 없어요. 신청이 오면 알 옆에 🔁가 떠요.",
+    "en": "Press a friend's Pokémon, then **Ask for a trade**, to swap it for one of yours. It happens when your friend accepts, and you don't have to be online together. A 🔁 next to the Egg means a friend wants to trade.",
+    "os": "mac"
+   },
+   {
+    "ko": "친구의 포켓몬을 누르고 **내 포켓몬과 교환 신청**을 누르면 서로 바꿀 수 있어요. 친구가 수락하면 바뀌고, 동시에 켜 둘 필요는 없어요. 신청이 오면 트레이의 몬스터볼에 보라색 느낌표가 떠요.",
+    "en": "Press a friend's Pokémon, then **Ask for a trade**, to swap it for one of yours. It happens when your friend accepts, and you don't have to be online together. A violet mark on the tray icon means a friend wants to trade.",
+    "os": "windows"
+   },
+   {
+    "ko": "고우스트, 윤겔라, 근육몬, 데구리처럼 원작에서 교환으로 진화하는 포켓몬은 교환하면 바로 진화해요. 혼자라면 **연결의 끈**으로도 진화해요.",
+    "en": "Pokémon that evolve by trading in the original games, such as Haunter, Kadabra, Machoke, and Graveler, evolve as soon as they are traded. If you play alone, the **Linking Cord** works too."
    },
    {
     "ko": "이름 바꾸기",

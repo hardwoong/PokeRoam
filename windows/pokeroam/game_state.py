@@ -42,6 +42,7 @@ from .friend_sync import (
     normalized_source,
 )
 from .l10n import L, is_english, set_language
+from .trades import TradeMixin, looks
 from .living_desktop import (
     EXPEDITION_BY_ID,
     EXPEDITION_TYPE_ITEM_BONUS,
@@ -447,7 +448,7 @@ class RecentEvent:
     timestamp: float
 
 
-class GameStore:
+class GameStore(TradeMixin):
     def __init__(self, save_path: Optional[Path] = None) -> None:
         self.save_path: Path = save_path or (get_app_data_dir() / "state.json")
         self.owned: List[OwnedPokemon] = []
@@ -495,6 +496,7 @@ class GameStore:
 
         # Shared daily reward counter and per-game records
         self.mini_game_stats: dict = {}
+        self._init_trades()
 
         self.today_claude_tokens: int = 0
         self.today_antigravity_tokens: int = 0
@@ -550,6 +552,7 @@ class GameStore:
                 self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
                 self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
                 self.mini_game_stats = load_stats(d.get("miniGameStats"))
+                self._load_trades(d.get("trades"))
                 for f in self.friends:
                     if f.cached_profile:
                         for rpet in f.cached_profile.roaming:
@@ -877,7 +880,7 @@ class GameStore:
         return pet
 
     def ready_auto_evolution(self, pet: OwnedPokemon) -> Optional[PokemonEvolution]:
-        if pet.is_holding_everstone:
+        if pet.is_holding_everstone or self.is_in_trade(pet.id):
             return None
         cat = PokemonCatalog.shared()
         sp = cat.species(pet.species_id)
@@ -970,7 +973,7 @@ class GameStore:
             return
         cat = PokemonCatalog.shared()
         for _ in range(3):
-            if pet.is_holding_everstone:
+            if pet.is_holding_everstone or self.is_in_trade(pet.id):
                 break
             old_sp = cat.species(pet.species_id)
             if old_sp is None:
@@ -1104,7 +1107,7 @@ class GameStore:
         if self.inventory.count(item_id) <= 0:
             return False
         pet = next((p for p in self.owned if p.id == pet_id), None)
-        if pet is None or not evolution.matches_gender(pet.gender or "genderless"):
+        if pet is None or self.is_in_trade(pet_id) or not evolution.matches_gender(pet.gender or "genderless"):
             return False
         cat = PokemonCatalog.shared()
         old_sp = cat.species(pet.species_id)
@@ -1174,6 +1177,8 @@ class GameStore:
         if form.form_id in pet.unlocked_form_ids:
             self.set_active_form(pet_id, form.form_id)
             return True
+        if self.is_in_trade(pet_id):
+            return False
         if form.kind == "mega":
             if self.inventory.mega_stones <= 0:
                 return False
@@ -1215,7 +1220,7 @@ class GameStore:
         if self.inventory.rare_candies <= 0:
             return False
         pet = next((p for p in self.owned if p.id == pet_id), None)
-        if pet is None or pet.is_mastered:
+        if pet is None or pet.is_mastered or self.is_in_trade(pet_id):
             return False
         self.inventory.rare_candies -= 1
         ep_jump = pet.max_growth_ep * (5.0 / 99.0)
@@ -1254,7 +1259,7 @@ class GameStore:
 
     def toggle_everstone(self, pet_id: str) -> bool:
         pet = next((p for p in self.owned if p.id == pet_id), None)
-        if pet is None:
+        if pet is None or self.is_in_trade(pet_id):
             return False
         name = pet.display_name
         if pet.is_holding_everstone:
@@ -1278,7 +1283,7 @@ class GameStore:
         if self.coins < 999:
             return False
         pet = next((p for p in self.owned if p.id == pet_id), None)
-        if pet is None or pet.species_id != 999:
+        if pet is None or pet.species_id != 999 or self.is_in_trade(pet_id):
             return False
         cat = PokemonCatalog.shared()
         old_sp = cat.species(999)
@@ -1342,7 +1347,7 @@ class GameStore:
         self._emit_state_changed()
 
     def send_to_professor(self, pet_id: str) -> Optional[int]:
-        if len(self.owned) <= 1 or self.is_on_expedition(pet_id):
+        if len(self.owned) <= 1 or self.is_on_expedition(pet_id) or self.is_in_trade(pet_id):
             return None
         idx = next((i for i, p in enumerate(self.owned) if p.id == pet_id), None)
         if idx is None:
@@ -1427,7 +1432,7 @@ class GameStore:
 
     @property
     def expedition_eligible_pokemon(self) -> List[OwnedPokemon]:
-        return [p for p in self.owned if (not p.is_roaming) and (not self.is_on_expedition(p.id))]
+        return [p for p in self.tradable_pokemon if not p.is_roaming]
 
     def start_expedition(self, destination_id: str, pokemon_ids: List[str]) -> bool:
         if self.active_expedition is not None:
@@ -1435,7 +1440,7 @@ class GameStore:
         dest = EXPEDITION_BY_ID.get(destination_id)
         if dest is None:
             return False
-        owned_rested = {p.id for p in self.owned if not p.is_roaming}
+        owned_rested = {p.id for p in self.owned if not p.is_roaming and not self.is_in_trade(p.id)}
         valid = [pid for pid in pokemon_ids[:3] if pid in owned_rested]
         if not valid:
             return False
@@ -1607,6 +1612,7 @@ class GameStore:
             "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
             "pendingEggs": [pe.to_dict() for pe in self.pending_eggs],
             "miniGameStats": self.mini_game_stats,
+            "trades": [t.to_dict() for t in self.trades],
         }
         tmp = self.save_path.with_suffix(".json.tmp")
         try:
@@ -1638,16 +1644,6 @@ class GameStore:
 
     def build_my_friend_profile(self) -> FriendProfile:
         nick = self.friend_share.nickname.strip() or "트레이너"
-
-        def shown(p: OwnedPokemon) -> FriendRoamingPet:
-            return FriendRoamingPet(
-                species_id=p.species_id,
-                level=p.level,
-                gender=p.gender or "genderless",
-                is_shiny=p.is_shiny,
-                active_form_id=p.active_form_id,
-            )
-
         party = self.roaming_pokemon[:MAX_ROAMING]
         party_ids = {p.id for p in party}
         rest = [p for p in self.owned if p.id not in party_ids]
@@ -1660,10 +1656,11 @@ class GameStore:
             discovered_count=len(self.discovered_species_ids),
             shiny_count=len(self.discovered_shiny_ids),
             total_owned=len(self.owned),
-            roaming=[shown(p) for p in party],
+            roaming=[looks(p) for p in party],
             today_tokens=self.today_total_tokens if self.friend_share.share_tokens else None,
             total_tokens=self.total_tokens_tracked if self.friend_share.share_tokens else None,
-            box=encode_box([shown(p) for p in rest]) if self.friend_share.share_box else None,
+            box=encode_box([looks(p) for p in rest]) if self.friend_share.share_box else None,
+            can_trade=True,
         )
 
     def update_friend_share_config(
@@ -1686,6 +1683,7 @@ class GameStore:
         """Runs at launch and every 10 minutes."""
         self.refresh_all_friends()
         self.publish_my_profile(force=False)
+        self.sync_trades()
         self.empty_abandoned_profiles()
         self.check_for_app_update()
 
@@ -1705,6 +1703,9 @@ class GameStore:
             self.friend_share.last_published_at = time.time()
         self.save_now()
         self.clear_shared_profile()
+        for trade in self.open_trades:
+            self.cancel_trade(trade.id)
+        self.sync_trades()
 
     def clear_shared_profile(self) -> None:
         """Overwrites the server copy with an empty profile. Also for profiles that versions before 2.0 uploaded."""

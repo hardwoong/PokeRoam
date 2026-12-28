@@ -47,7 +47,9 @@ final class PopoverUIState: ObservableObject {
             if oldValue != .settings { tabBeforeSettings = oldValue }
             detailStack = []
             friendBoxId = nil
-            if selectedTab == .friends { GameStore.shared.refreshFriendsIfStale() }
+            tradeDraft = nil
+            confirmTradeId = nil
+            if selectedTab == .friends { GameStore.shared.friendsCameIntoView() }
             showsGuide = false
             showsPace = false
         }
@@ -61,6 +63,9 @@ final class PopoverUIState: ObservableObject {
     @Published var detailShowsShiny = false
     /// The friend whose Pokémon are listed on a page over the tabs.
     @Published var friendBoxId: UUID? = nil
+    /// The page where I pick a Pokémon to give, over all others.
+    @Published var tradeDraft: TradeDraft? = nil
+    @Published var confirmTradeId: String? = nil
 
     func openDetail(_ detail: PokemonDetail) {
         guard detailStack.last != detail else { return }
@@ -418,6 +423,8 @@ struct MenuBarPopoverView: View {
                 }
                 if uiState.showsGuide {
                     GuideView(uiState: uiState)
+                } else if let draft = uiState.tradeDraft {
+                    TradePickView(store: store, uiState: uiState, draft: draft)
                 } else if let detail = uiState.detailStack.last {
                     PokemonDetailView(store: store, uiState: uiState, detail: detail)
                 }
@@ -435,7 +442,7 @@ struct MenuBarPopoverView: View {
 
     private var openFriend: FriendEntry? { store.state.friends.first { $0.id == uiState.friendBoxId } }
     /// The guide or a detail page, which also cover a friend's list.
-    private var isPageOpen: Bool { !uiState.detailStack.isEmpty || uiState.showsGuide }
+    private var isPageOpen: Bool { !uiState.detailStack.isEmpty || uiState.showsGuide || uiState.tradeDraft != nil }
     private var isTabVisible: Bool { openFriend == nil && !isPageOpen }
 
     private var tabArea: some View {
@@ -1413,7 +1420,12 @@ struct MenuBarPopoverView: View {
                 || pet.isHoldingEverstone
                 || canEquipEverstone
                 || canEvolveGimmighoul
-            if hasActions {
+            if let trade = store.openTrades.first(where: { $0.pet.id == pet.id }) {
+                Text(L("🔁 \(trade.friendName)님과 교환 중이에요. 끝날 때까지 이대로 있어요.", "🔁 In a trade with \(trade.friendName). It stays as it is until then."))
+                    .font(.caption2)
+                    .foregroundStyle(.indigo)
+                    .lineLimit(1)
+            } else if hasActions {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         if let readyEvo = readyAutoEvo,
@@ -1556,7 +1568,7 @@ struct MenuBarPopoverView: View {
                     }
                 }
             }
-            if !compact && store.state.owned.count > 1 && !store.isOnExpedition(pet.id) {
+            if !compact && store.state.owned.count > 1 && !store.isOnExpedition(pet.id) && !store.isInTrade(pet.id) {
                 let refund = species.rarity.releaseCoinRefund * (pet.isShiny ? 2 : 1)
                 if uiState.confirmReleasePetId == pet.id {
                     HStack(spacing: 6) {
@@ -1600,7 +1612,7 @@ struct MenuBarPopoverView: View {
                     store.toggleRoaming(for: pet.id)
                 }
             }
-            if store.state.owned.count > 1 && !store.isOnExpedition(pet.id) {
+            if store.state.owned.count > 1 && !store.isOnExpedition(pet.id) && !store.isInTrade(pet.id) {
                 let refund = species.rarity.releaseCoinRefund * (pet.isShiny ? 2 : 1)
                 Divider()
                 Button(role: .destructive) {
@@ -2190,6 +2202,7 @@ struct MenuBarPopoverView: View {
     private var friendsTab: some View {
         ScrollView {
             VStack(spacing: 10) {
+                TradeCardsView(store: store, uiState: uiState)
                 // 1. My Friend Code Card (Zero-Setup Cloudflare Sync)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -2415,10 +2428,16 @@ struct MenuBarPopoverView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(prof.roaming.enumerated()), id: \.offset) { idx, rpet in
-                                FriendPetCell(pet: rpet)
-                                    .frame(width: 68)
-                                    .background(idx == 0 && friend.isVisiting ? Color.teal.opacity(0.18) : Color.primary.opacity(0.05))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                Button {
+                                    uiState.openDetail(PokemonDetail(speciesId: rpet.speciesId, friendPet: rpet, friendId: friend.id))
+                                } label: {
+                                    FriendPetCell(pet: rpet)
+                                        .frame(width: 68)
+                                        .background(idx == 0 && friend.isVisiting ? Color.teal.opacity(0.18) : Color.primary.opacity(0.05))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }

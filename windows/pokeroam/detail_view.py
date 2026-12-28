@@ -16,6 +16,7 @@ from .game_state import APPLE_EPOCH_OFFSET, GameStore, OwnedPokemon
 from .l10n import L
 from .living_desktop import EXPEDITION_DESTINATIONS, TYPE_COLOR_HEX, TYPE_NAMES
 from .sprite_manager import QtSpriteManager
+from .trades import EVOLVES_WHEN_TRADED
 from .tray_ui import EvoItemIconLabel, PokemonThumbLabel, build_pokeball_pixmap
 
 CENTER = Qt.AlignmentFlag.AlignCenter
@@ -194,12 +195,13 @@ class PokemonDetailPage(QWidget):
     def is_open(self) -> bool:
         return bool(self.pages)
 
-    def open(self, species_id: int, pet_id: Optional[str] = None, friend_pet: Optional[FriendRoamingPet] = None) -> None:
+    def open(self, species_id: int, pet_id: Optional[str] = None, friend_pet: Optional[FriendRoamingPet] = None,
+             friend_id: Optional[str] = None) -> None:
         # Going through evolutions swaps the top page, so one step back leaves them.
         # Only the page of an owned Pokémon stays underneath.
         self.pages = [page for page in self.pages if page[1]] + [(species_id, pet_id)]
         self._start_page()
-        self._friend_pet = friend_pet
+        self._friend_pet, self._friend_id = friend_pet, friend_id
         self.on_change()
 
     def back(self) -> None:
@@ -211,7 +213,7 @@ class PokemonDetailPage(QWidget):
     def _start_page(self) -> None:
         """Every page starts with the ordinary colors and the pixel art."""
         self._shiny = False
-        self._flip = self._shown = self._friend_pet = None
+        self._flip = self._shown = self._friend_pet = self._friend_id = None
 
     def _pet(self) -> Optional[OwnedPokemon]:
         return next((p for p in self.store.owned if p.id == self.pages[-1][1]), None)
@@ -224,6 +226,7 @@ class PokemonDetailPage(QWidget):
     def refresh(self) -> None:
         """Rebuilds the page only when something on it changed, so the picture keeps moving."""
         pet = self._pet()
+        friend = next((f for f in self.store.friends if f.id == self._friend_id), None) if self._friend_pet else None
         # Follows the owned Pokémon if it evolves while its page is open.
         species = PokemonCatalog.shared().species(pet.species_id if pet else self.pages[-1][0])
         if species is None:
@@ -231,7 +234,8 @@ class PokemonDetailPage(QWidget):
         state = (
             len(self.pages), self.pages[-1], species.id, self._shiny, L("ko", "en"), datetime.date.today(),
             len(self.store.discovered_species_ids), len(self.store.seen_species_ids), len(self.store.discovered_shiny_ids),
-            self._friend_pet, pet and (pet.active_form_id, pet.level, self._exp_to_next(pet), int(pet.friendship), pet.steps_walked),
+            self._friend_pet, friend and (self.store.friend_share.sharing_enabled, friend.cached_profile and friend.cached_profile.can_trade),
+            pet and (pet.active_form_id, pet.level, self._exp_to_next(pet), int(pet.friendship), pet.steps_walked),
         )
         if state == self._shown:
             return
@@ -247,6 +251,9 @@ class PokemonDetailPage(QWidget):
         box.addWidget(self._hero(species, pet))
         if pet:
             box.addWidget(self._pet_card(pet))
+        if friend:
+            from .trade_view import request_widget
+            box.addWidget(request_widget(self.store, friend, lambda want=self._friend_pet: self.on_trade(friend.id, want)))
         box.addWidget(self._entry_card(species))
         box.addWidget(self._evolution_card(species))
         box.addWidget(self._expedition_card(species))
@@ -450,7 +457,8 @@ class PokemonDetailPage(QWidget):
         name.setWordWrap(True)
         box.addWidget(name)
         if evo:
-            need = _text(evo.condition_label, 9, GRAY)
+            is_traded = species.evolves_from in EVOLVES_WHEN_TRADED
+            need = _text(L("교환, 연결의 끈", "Trade, Linking Cord") if is_traded else evo.condition_label, 9, GRAY)
             need.setAlignment(CENTER)
             need.setWordWrap(True)
             box.addWidget(need)

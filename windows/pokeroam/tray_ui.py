@@ -489,15 +489,20 @@ class DashboardWindow(QWidget):
         from .detail_view import PokemonDetailPage
         from .friend_box import FriendBoxPage
         from .guide_view import GuidePage
+        from .trade_view import TradeCards, TradePickPage
         self._detail = PokemonDetailPage(self.store, self.sprites, self.refresh_ui)
         self._guide = GuidePage(self.sprites, self.refresh_ui)
         self._friend_box = FriendBoxPage(
-            self.store, self.sprites, self.refresh_ui, lambda pet: self._detail.open(pet.species_id, friend_pet=pet))
+            self.store, self.sprites, self.refresh_ui, self._open_friend_pet)
+        self._trade_pick = TradePickPage(self.store, self.sprites, self.refresh_ui, self._show_friends)
+        self._trade_cards = TradeCards(self.store, self.sprites, self.refresh_ui)
+        self._detail.on_trade = self._trade_pick.open
         self._pages = QStackedWidget()
         self._pages.addWidget(self._tabs)
         self._pages.addWidget(self._detail)
         self._pages.addWidget(self._guide)
         self._pages.addWidget(self._friend_box)
+        self._pages.addWidget(self._trade_pick)
         root.addWidget(self._pages)
 
         self._build_home_skeleton()
@@ -1099,7 +1104,7 @@ class DashboardWindow(QWidget):
             self._pages.setCurrentWidget(self._guide)
             self._guide.refresh()
             return
-        for page in (self._detail, self._friend_box):
+        for page in (self._trade_pick, self._detail, self._friend_box):
             if page.is_open:
                 self._pages.setCurrentWidget(page)
                 page.refresh()
@@ -1683,7 +1688,13 @@ class DashboardWindow(QWidget):
             or can_equip_everstone
             or can_evolve_gimmighoul
         )
-        if has_actions:
+        trade = next((t for t in self.store.open_trades if t.pet.id == pid), None)
+        if trade:
+            tl = QLabel(L(f"🔁 {trade.friend_name}님과 교환 중이에요. 끝날 때까지 이대로 있어요.", f"🔁 In a trade with {trade.friend_name}. It stays as it is until then."))
+            tl.setTextFormat(Qt.TextFormat.PlainText)
+            tl.setStyleSheet("font-size: 10px; color: #A5B4FC;")
+            outer.addWidget(tl)
+        elif has_actions:
             act_row = QHBoxLayout()
             act_row.setSpacing(5)
 
@@ -1777,7 +1788,7 @@ class DashboardWindow(QWidget):
             act_row.addStretch()
             outer.addLayout(act_row)
 
-        if show_release and len(self.store.owned) > 1 and not self.store.is_on_expedition(pet.id):
+        if show_release and len(self.store.owned) > 1 and not self.store.is_on_expedition(pet.id) and not trade:
             refund = RELEASE_COIN_REFUND.get(sp.rarity, 30) * (2 if pet.is_shiny else 1)
             rel_row = QHBoxLayout()
             rel_row.setSpacing(6)
@@ -2304,6 +2315,8 @@ class DashboardWindow(QWidget):
         self._friend_status_lbl.setVisible(bool(status_msg))
 
         self._clear_layout(self._friends_layout)
+        for card in self._trade_cards.cards():
+            self._friends_layout.addWidget(card)
         hdr = QLabel(L(
             f"친구 {len(self.store.friends)}명 · 바탕화면 놀러오기 {len(self.store.visiting_guests)}/{self.store.max_visiting_guests}",
             f"Friends ({len(self.store.friends)}) · Visiting {len(self.store.visiting_guests)}/{self.store.max_visiting_guests}",
@@ -2387,12 +2400,14 @@ class DashboardWindow(QWidget):
                 vl.addWidget(tlbl)
 
             if prof.roaming:
+                from .detail_view import on_click
                 from .friend_box import pet_cell
                 prow = QHBoxLayout()
                 prow.setSpacing(6)
                 for idx, rpet in enumerate(prof.roaming[:5]):
                     cell = pet_cell(rpet, self.sprites, highlighted=idx == 0 and friend.is_visiting)
                     if cell:
+                        on_click(cell, lambda p=rpet, k=fid: self._open_friend_pet(p, k))
                         prow.addWidget(cell)
                 prow.addStretch()
                 vl.addLayout(prow)
@@ -2654,6 +2669,22 @@ class DashboardWindow(QWidget):
     def refresh_friends_in_view(self) -> None:
         if self._tabs.currentWidget() is self._friends_tab:
             self.store.refresh_friends_if_stale()
+            self.refresh_trades_in_view()
+
+    def refresh_trades_in_view(self) -> None:
+        """Friends who trade are often there at the same time, so the open tab shows their answer soon."""
+        if self._tabs.currentWidget() is self._friends_tab:
+            self.store.mark_trade_offers_seen()
+            self.store.refresh_trades_if_stale()
+
+    def _open_friend_pet(self, pet, friend_id: str) -> None:
+        self._detail.open(pet.species_id, friend_pet=pet, friend_id=friend_id)
+
+    def _show_friends(self) -> None:
+        """Closes the pages. A new offer is on top of the Friends tab."""
+        self._detail.pages, self._friend_box.friend_id = [], None
+        self._tabs.setCurrentWidget(self._friends_tab)
+        self.refresh_ui()
 
     def _on_pace_changed(self, _idx: int) -> None:
         val = self._pace_combo.currentData()
@@ -2680,7 +2711,7 @@ class TrayController:
         games.on_mark = self.show_mark
         self._blinks_left = 0
         self._icons = {None: build_pokeball_icon(64), "event": build_marked_icon(QColor(255, 206, 46)),
-                       "bite": build_marked_icon(QColor(92, 214, 255))}
+                       "bite": build_marked_icon(QColor(92, 214, 255)), "trade": build_marked_icon(QColor(165, 180, 252))}
         self._mark = self._shown = None
         self._mark_timer = QTimer()
         self._mark_timer.setInterval(400)
@@ -2707,6 +2738,13 @@ class TrayController:
         self.tray.show()
         self.update_tooltip()
 
+    def refresh_trade_mark(self) -> None:
+        """A friend asks for a trade. Events and fish go first, as they do not wait."""
+        if self._mark in (None, "trade"):
+            wanted = "trade" if self.store.has_new_trade_offer else None
+            if wanted != self._mark:
+                self.show_mark(wanted)
+
     def update_tooltip(self) -> None:
         pct = int(self.store.egg.progress * 100.0)
         if self.store.settings.is_hidden_by_boss_key:
@@ -2715,6 +2753,8 @@ class TrayController:
             self.tray.setToolTip(L("입질이 왔어요! 눌러서 낚아 올리세요", "A bite! Click to reel it in"))
         elif self.games.mark:
             self.tray.setToolTip(L("무언가 나타났어요. 눌러서 확인해 보세요", "Something showed up. Click to take a look"))
+        elif self._mark == "trade":
+            self.tray.setToolTip(L("친구가 교환을 신청했어요. 눌러서 확인해 보세요", "A friend wants to trade. Click to take a look"))
         else:
             self.tray.setToolTip(L(
                 f"PokeRoam · 알 {pct}% · 바탕화면 {len(self.store.roaming_pokemon)}마리",
@@ -2722,7 +2762,8 @@ class TrayController:
             ))
 
     def show_mark(self, mark) -> None:
-        """Yellow while an event waits, blue while a fish bites. It blinks at first to catch the eye."""
+        """Yellow while an event waits, blue while a fish bites, violet for a trade offer. It blinks at first to catch the eye."""
+        mark = mark or ("trade" if self.store.has_new_trade_offer else None)
         is_new = mark and self._mark != "bite"  # Back to an event that waited behind a bite
         self._mark_timer.start() if is_new else self._mark_timer.stop()
         self._blinks_left = 12
@@ -2751,8 +2792,11 @@ class TrayController:
         else:
             from .win_desktop import previous_work_window
             self.dashboard.previous_work_window = previous_work_window()
+            if self.store.has_new_trade_offer:
+                self.dashboard._show_friends()
             self.dashboard.refresh_ui()
             self.dashboard.refresh_friends_in_view()
+            self.refresh_trade_mark()
             # Position near bottom-right tray area
             screen = QApplication.primaryScreen()
             if screen:
