@@ -6,9 +6,9 @@
 
 **Your Pokémon roam behind your windows. Using Claude Code or Cursor helps their Eggs hatch faster.**
 
-**[Apple Silicon Mac · ZIP](https://github.com/hardwoong/PokeRoam/releases/download/v2.3.0/PokeRoam-v2.3.0-macOS-arm64.zip)** &nbsp; · &nbsp; **[Windows x64 (Beta) · EXE](https://github.com/hardwoong/PokeRoam/releases/download/v2.3.0/PokeRoam-v2.3.0-Windows-x64.exe)**
+**[Apple Silicon Mac · ZIP](https://github.com/hardwoong/PokeRoam/releases/download/v2.3.1/PokeRoam-v2.3.1-macOS-arm64.zip)** &nbsp; · &nbsp; **[Windows x64 (Beta) · EXE](https://github.com/hardwoong/PokeRoam/releases/download/v2.3.1/PokeRoam-v2.3.1-Windows-x64.exe)**
 
-<sub>v2.3.0 · macOS 14+ / Windows 10–11 · Unsigned builds · [First launch](#quick-start)</sub>
+<sub>v2.3.1 · macOS 14+ / Windows 10–11 · Unsigned builds · [First launch](#quick-start)</sub>
 
 <img src="docs/images/en/home.png" width="300" alt="Home showing Egg progress, token boosts and an example party">
 
