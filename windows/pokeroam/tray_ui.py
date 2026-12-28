@@ -36,7 +36,6 @@ from . import updater
 from .catalog import (
     ALL_EVO_ITEMS,
     EVO_ITEM_BY_ID,
-    GENDER_SYMBOL,
     RELEASE_COIN_REFUND,
     EvoShopItemDef,
     PokemonCatalog,
@@ -46,7 +45,7 @@ from .catalog import (
 )
 from .l10n import L
 from .living_desktop import EXPEDITION_BY_ID, EXPEDITION_DESTINATIONS
-from .friend_sync import FriendEntry
+from .friend_sync import FriendEntry, hidden_note
 from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 
@@ -241,9 +240,12 @@ class PokemonThumbLabel(QLabel):
         dimmed: bool = False,
         special_form: Optional[PokemonSpecialForm] = None,
         animated: bool = False,
+        still: bool = False,
     ) -> None:
+        """`still` shows the first frame of the animated picture, for long lists."""
         super().__init__()
         self.species = species
+        self._still = still
         self.is_shiny = is_shiny
         self.dimmed = dimmed
         self._size = size
@@ -291,7 +293,7 @@ class PokemonThumbLabel(QLabel):
         self._anim_idx = 0
         self.setText("")
         self.setPixmap(self._anim_frames[0])
-        if len(self._anim_frames) > 1:
+        if len(self._anim_frames) > 1 and not self._still:
             self._anim_timer = QTimer(self)
             self._anim_timer.setSingleShot(True)
             self._anim_timer.timeout.connect(self._advance_anim)
@@ -483,15 +485,19 @@ class DashboardWindow(QWidget):
         self._tabs.tabBarClicked.connect(self._on_tab_clicked)
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
-        # A detail page takes the place of the tabs while it is open
+        # A page takes the place of the tabs while it is open
         from .detail_view import PokemonDetailPage
+        from .friend_box import FriendBoxPage
         from .guide_view import GuidePage
         self._detail = PokemonDetailPage(self.store, self.sprites, self.refresh_ui)
         self._guide = GuidePage(self.sprites, self.refresh_ui)
+        self._friend_box = FriendBoxPage(
+            self.store, self.sprites, self.refresh_ui, lambda pet: self._detail.open(pet.species_id, friend_pet=pet))
         self._pages = QStackedWidget()
         self._pages.addWidget(self._tabs)
         self._pages.addWidget(self._detail)
         self._pages.addWidget(self._guide)
+        self._pages.addWidget(self._friend_box)
         root.addWidget(self._pages)
 
         self._build_home_skeleton()
@@ -772,6 +778,29 @@ class DashboardWindow(QWidget):
         code_row.addStretch()
         sl.addLayout(code_row)
 
+        # Asked once while sharing goes on from a version that only showed the roaming party
+        self._ask_box = QWidget()
+        self._ask_box.setObjectName("askBox")
+        self._ask_box.setStyleSheet("QWidget#askBox { background: transparent; }")
+        ask = QVBoxLayout(self._ask_box)
+        ask.setContentsMargins(0, 2, 0, 2)
+        ask.setSpacing(5)
+        self._ask_box_lbl = QLabel()
+        self._ask_box_lbl.setStyleSheet("font-size: 11px;")
+        self._ask_box_lbl.setWordWrap(True)
+        ask.addWidget(self._ask_box_lbl)
+        ask_row = QHBoxLayout()
+        self._ask_all_btn, self._ask_party_btn = QPushButton(), QPushButton()
+        self._ask_all_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
+        self._ask_party_btn.setStyleSheet("font-size: 11px;")
+        self._ask_all_btn.clicked.connect(lambda: self._on_share_box(True))
+        self._ask_party_btn.clicked.connect(lambda: self._on_share_box(False))
+        ask_row.addWidget(self._ask_all_btn)
+        ask_row.addWidget(self._ask_party_btn)
+        ask_row.addStretch()
+        ask.addLayout(ask_row)
+        sl.addWidget(self._ask_box)
+
         # Shown while a profile under an earlier code is still waiting to be emptied
         self._abandoned_lbl = QLabel()
         self._abandoned_lbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
@@ -815,6 +844,10 @@ class DashboardWindow(QWidget):
         r_tok.addWidget(self._paste_tok_btn)
         sl.addLayout(r_tok)
 
+        self._chk_share_box = QCheckBox()
+        self._chk_share_box.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        self._chk_share_box.clicked.connect(self._on_share_box)
+        sl.addWidget(self._chk_share_box)
         self._chk_share_tokens = QCheckBox(L("오늘 사용량과 성장에 반영된 토큰도 친구에게 공유", "Also share today's tokens and tokens counted for growth"))
         self._chk_share_tokens.setChecked(self.store.friend_share.share_tokens)
         self._chk_share_tokens.setStyleSheet("font-size: 10px; color: #9AA4B2;")
@@ -1066,10 +1099,12 @@ class DashboardWindow(QWidget):
             self._pages.setCurrentWidget(self._guide)
             self._guide.refresh()
             return
-        self._pages.setCurrentWidget(self._detail if self._detail.is_open else self._tabs)
-        if self._detail.is_open:
-            self._detail.refresh()
-            return
+        for page in (self._detail, self._friend_box):
+            if page.is_open:
+                self._pages.setCurrentWidget(page)
+                page.refresh()
+                return
+        self._pages.setCurrentWidget(self._tabs)
         idx = self._tabs.currentIndex()
         if idx == 0:
             self._render_home()
@@ -2176,6 +2211,12 @@ class DashboardWindow(QWidget):
             self.store.friend_status_message = L("이 컴퓨터에 저장했어요.", "Saved on this computer.")
             self._render_friends()
 
+    def _on_share_box(self, on: bool) -> None:
+        self.store.update_friend_share_config(self._friend_nick_edit.text(), share_box=on)
+        if self.store.friend_share.sharing_enabled:
+            self.store.publish_my_profile()
+        self._render_friends()
+
     def _on_start_sharing(self) -> None:
         self._save_share_fields()
         self.store.start_sharing()
@@ -2215,13 +2256,20 @@ class DashboardWindow(QWidget):
         self._clear_share_btn.setVisible(not on and on_server)
         self._clear_share_btn.setEnabled(not busy)
         self._clear_share_btn.setText(L("비우는 중…", "Clearing…") if busy else L("서버 프로필 비우기", "Clear Server Profile"))
+        self._chk_share_box.setText(L("보유 포켓몬 모두 보여주기 (끄면 활동 파티만)", "Show all my Pokémon (off: roaming party only)"))
+        self._chk_share_box.setChecked(not on if share.share_box is None else share.share_box)
+        self._ask_box.setVisible(on and share.share_box is None)
+        self._chk_share_box.setVisible(self._ask_box.isHidden())
+        self._ask_box_lbl.setText(L("보유 포켓몬도 친구에게 모두 보여줄까요? 지금은 활동 파티만 보여요.", "Show friends all your Pokémon? They only see your roaming party now."))
+        self._ask_all_btn.setText(L("모두 보여주기", "Show All"))
+        self._ask_party_btn.setText(L("파티만", "Party Only"))
         self._share_info_lbl.setVisible(not (on and on_server))
         info = L("프로필이 서버에 올라가면 친구 코드가 여기에 나와요.", "Your Friend Code appears here once your profile is on the server.") if on else L(
             "친구가 내 코드로 내 포켓몬을 부를 수 있게 해요. 시작하기 전에는 내 프로필을 보내지 않아요.\n"
-            "보내는 것: 닉네임, 운영체제(Windows), 활동 파티(종, 레벨, 성별, 이로치, 폼), 도감과 이로치와 보유 수. "
-            "코드를 아는 사람은 누구나 볼 수 있고, 켜 두는 동안 파티가 바뀌면 자동으로 갱신돼요.",
+            "보내는 것: 닉네임, 운영체제(Windows), 내 포켓몬(종, 레벨, 성별, 이로치, 폼), 도감과 이로치와 보유 수. "
+            "코드를 아는 사람은 누구나 볼 수 있고, 켜 두는 동안 바뀌면 자동으로 갱신돼요.",
             "Lets friends invite your Pokémon with your code. Your profile is not sent until you start.\n"
-            "What is sent: your name, your system (Windows), your roaming party (species, level, gender, shiny, form), "
+            "What is sent: your name, your system (Windows), your Pokémon (species, level, gender, shiny, form), "
             "and your Pokédex, shiny, and owned counts. Anyone with the code can see it, and it updates by itself while sharing is on.",
         )
         if on_server and not on:
@@ -2339,43 +2387,26 @@ class DashboardWindow(QWidget):
                 vl.addWidget(tlbl)
 
             if prof.roaming:
-                cat = PokemonCatalog.shared()
+                from .friend_box import pet_cell
                 prow = QHBoxLayout()
                 prow.setSpacing(6)
                 for idx, rpet in enumerate(prof.roaming[:5]):
-                    sp = cat.species(rpet.species_id)
-                    if sp is None:
-                        continue
-                    sform = sp.special_form(rpet.active_form_id) if rpet.active_form_id else None
-                    cell = QFrame()
-                    cell.setStyleSheet(
-                        "background: rgba(20,184,166,0.18); border-radius: 8px;"
-                        if (idx == 0 and friend.is_visiting)
-                        else "background: rgba(255,255,255,0.05); border-radius: 8px;"
-                    )
-                    cl = QVBoxLayout(cell)
-                    cl.setContentsMargins(4, 4, 4, 4)
-                    cl.setSpacing(1)
-                    cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                    cl.addWidget(
-                        PokemonThumbLabel(
-                            sp, rpet.is_shiny, self.sprites, size=38, special_form=sform, animated=True
-                        ),
-                        alignment=Qt.AlignmentFlag.AlignCenter,
-                    )
-                    dname = (sform.display_name(sp) if sform else sp.display_name)
-                    nl = QLabel(("✨" if rpet.is_shiny else "") + dname)
-                    nl.setStyleSheet("font-size: 9px; font-weight: bold; background: transparent;")
-                    nl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                    cl.addWidget(nl)
-                    gs = GENDER_SYMBOL.get(rpet.gender, "")
-                    ll = QLabel(f"{gs} Lv.{rpet.level}".strip())
-                    ll.setStyleSheet("font-size: 9px; color: #9AA4B2; background: transparent;")
-                    ll.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                    cl.addWidget(ll)
-                    prow.addWidget(cell)
+                    cell = pet_cell(rpet, self.sprites, highlighted=idx == 0 and friend.is_visiting)
+                    if cell:
+                        prow.addWidget(cell)
                 prow.addStretch()
                 vl.addLayout(prow)
+
+            if prof.total_owned and (prof.box is not None or len(prof.roaming) > 5):
+                abtn = QPushButton(L(f"보유 포켓몬 모두 보기 ({prof.total_owned}마리)  ›", f"See all Pokémon ({prof.total_owned})  ›"))
+                abtn.setStyleSheet("font-size: 11px; padding: 5px; background: rgba(76,154,255,0.16); color: #6FB1FF; font-weight: bold;")
+                abtn.clicked.connect(lambda _c=False, k=fid: self._friend_box.open(k))
+                vl.addWidget(abtn)
+            elif prof.hidden_count:
+                hlbl = QLabel(hidden_note(prof.hidden_count, is_shared=False))
+                hlbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+                hlbl.setWordWrap(True)
+                vl.addWidget(hlbl)
         elif friend.last_error:
             el = QLabel(friend.last_error)
             el.setStyleSheet("font-size: 10px; color: #F59E0B;")
@@ -2426,7 +2457,7 @@ class DashboardWindow(QWidget):
             cell = QFrame()
             cell.setObjectName("petRow" if discovered else "card")
             if seen_only:
-                cell.setToolTip(L("친구 파티에서 본 포켓몬 (미포획)", "Seen in a friend's party (not caught)"))
+                cell.setToolTip(L("친구에게서 본 포켓몬 (미포획)", "Seen with a friend (not caught)"))
             cl = QVBoxLayout(cell)
             cl.setContentsMargins(4, 6, 4, 6)
             cl.setSpacing(2)
@@ -2618,6 +2649,11 @@ class DashboardWindow(QWidget):
         if self._tabs.currentWidget() is not self._settings_tab:
             self._pace_row.hide()
         self.refresh_ui()
+        self.refresh_friends_in_view()
+
+    def refresh_friends_in_view(self) -> None:
+        if self._tabs.currentWidget() is self._friends_tab:
+            self.store.refresh_friends_if_stale()
 
     def _on_pace_changed(self, _idx: int) -> None:
         val = self._pace_combo.currentData()
@@ -2716,6 +2752,7 @@ class TrayController:
             from .win_desktop import previous_work_window
             self.dashboard.previous_work_window = previous_work_window()
             self.dashboard.refresh_ui()
+            self.dashboard.refresh_friends_in_view()
             # Position near bottom-right tray area
             screen = QApplication.primaryScreen()
             if screen:

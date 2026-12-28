@@ -1,4 +1,4 @@
-"""Detail page of one Pokémon, opened from the Pokédex or from the name of an owned Pokémon."""
+"""Detail page of one Pokémon, opened from the Pokédex, from the name of an owned Pokémon, or from a friend's list."""
 from __future__ import annotations
 
 import datetime
@@ -10,7 +10,8 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut, QTransform
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
-from .catalog import PokedexText, PokemonCatalog, PokemonEvolution, PokemonSpecies
+from .catalog import GENDER_SYMBOL, PokedexText, PokemonCatalog, PokemonEvolution, PokemonSpecies
+from .friend_sync import FriendRoamingPet
 from .game_state import APPLE_EPOCH_OFFSET, GameStore, OwnedPokemon
 from .l10n import L
 from .living_desktop import EXPEDITION_DESTINATIONS, TYPE_COLOR_HEX, TYPE_NAMES
@@ -164,6 +165,7 @@ class PokemonDetailPage(QWidget):
         super().__init__()
         self.store, self.sprites, self.on_change = store, sprites, on_change
         self.pages: List[Tuple[int, Optional[str]]] = []
+        self._friend_pet: Optional[FriendRoamingPet] = None  # whose looks the top page shows
         self._shown = None
         self._shiny = False
         self._flip: Optional[FlipCard] = None
@@ -192,11 +194,12 @@ class PokemonDetailPage(QWidget):
     def is_open(self) -> bool:
         return bool(self.pages)
 
-    def open(self, species_id: int, pet_id: Optional[str] = None) -> None:
+    def open(self, species_id: int, pet_id: Optional[str] = None, friend_pet: Optional[FriendRoamingPet] = None) -> None:
         # Going through evolutions swaps the top page, so one step back leaves them.
         # Only the page of an owned Pokémon stays underneath.
         self.pages = [page for page in self.pages if page[1]] + [(species_id, pet_id)]
         self._start_page()
+        self._friend_pet = friend_pet
         self.on_change()
 
     def back(self) -> None:
@@ -208,7 +211,7 @@ class PokemonDetailPage(QWidget):
     def _start_page(self) -> None:
         """Every page starts with the ordinary colors and the pixel art."""
         self._shiny = False
-        self._flip = self._shown = None
+        self._flip = self._shown = self._friend_pet = None
 
     def _pet(self) -> Optional[OwnedPokemon]:
         return next((p for p in self.store.owned if p.id == self.pages[-1][1]), None)
@@ -228,7 +231,7 @@ class PokemonDetailPage(QWidget):
         state = (
             len(self.pages), self.pages[-1], species.id, self._shiny, L("ko", "en"), datetime.date.today(),
             len(self.store.discovered_species_ids), len(self.store.seen_species_ids), len(self.store.discovered_shiny_ids),
-            pet and (pet.active_form_id, pet.level, self._exp_to_next(pet), int(pet.friendship), pet.steps_walked),
+            self._friend_pet, pet and (pet.active_form_id, pet.level, self._exp_to_next(pet), int(pet.friendship), pet.steps_walked),
         )
         if state == self._shown:
             return
@@ -257,8 +260,11 @@ class PokemonDetailPage(QWidget):
     def _hero(self, species: PokemonSpecies, pet: Optional[OwnedPokemon]) -> QFrame:
         known = self._known(species.id)
         tint = TYPE_COLOR_HEX[species.types[0]] if species.types else "#888888"
-        can_show_shiny = pet is None and species.id in self.store.discovered_shiny_ids
-        shiny = pet.is_shiny if pet else (can_show_shiny and self._shiny)
+        friend_pet = self._friend_pet
+        can_show_shiny = pet is None and friend_pet is None and species.id in self.store.discovered_shiny_ids
+        shiny = (pet or friend_pet).is_shiny if pet or friend_pet else (can_show_shiny and self._shiny)
+        form_id = pet.active_form_id if pet else friend_pet and friend_pet.active_form_id
+        form = species.special_form(form_id) if form_id else None
 
         hero = QFrame()
         hero.setObjectName("hero")
@@ -274,7 +280,7 @@ class PokemonDetailPage(QWidget):
             picture = SilhouetteLabel(species, False, self.sprites, size=108)
             picture.setStyleSheet(f"background: {_rgba(tint, 0.20)}; border-radius: 10px;")
         else:
-            picture = self._flip_card(species, shiny, pet.active_special_form if pet else None, tint)
+            picture = self._flip_card(species, shiny, form, tint)
         row.addWidget(picture)
 
         info = QVBoxLayout()
@@ -290,10 +296,10 @@ class PokemonDetailPage(QWidget):
         number.addStretch()
         info.addLayout(number)
 
-        name = "???" if known == "unknown" else (pet.display_name if pet else species.display_name)
+        name = "???" if known == "unknown" else (form.display_name(species) if form else species.display_name)
         title = _text("", 17 if len(name) < 14 else 13, bold=True)
         title.setTextFormat(Qt.TextFormat.RichText)
-        symbol = pet.gender_symbol if pet else ""
+        symbol = pet.gender_symbol if pet else GENDER_SYMBOL.get(friend_pet.gender, "") if friend_pet else ""
         sex_color = "#60A5FA" if symbol == "♂" else "#F472B6"
         title.setText(escape(name) + (f" <span style='color:{sex_color};'>{symbol}</span>" if symbol else "") + (" ✨" if shiny else ""))
         title.setWordWrap(True)
@@ -382,7 +388,7 @@ class PokemonDetailPage(QWidget):
             box.addLayout(self._facts((L("키", "Height"), entry.height_label), (L("몸무게", "Weight"), entry.weight_label)))
         else:
             hint = _text(
-                L("친구 파티에서 본 포켓몬이에요. 직접 만나면 설명이 열려요.", "Seen in a friend's party. Meet one yourself to read its entry.")
+                L("친구에게서 본 포켓몬이에요. 직접 만나면 설명이 열려요.", "Seen with a friend. Meet one yourself to read its entry.")
                 if known == "seen"
                 else L("아직 만나지 못한 포켓몬이에요. 알에서 태어나거나 진화하면 도감이 채워져요.", "Not met yet. Hatch or evolve one to fill in its entry."),
                 11, GRAY,

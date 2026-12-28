@@ -16,7 +16,7 @@ try:
     from PySide6.QtCore import QBuffer, Qt, QPoint, QPointF, QRect
     from PySide6.QtTest import QTest
     from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPixmap
-    from PySide6.QtWidgets import QApplication, QFrame, QLabel, QWidget
+    from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QWidget
 except ModuleNotFoundError as exc:
     if exc.name != "PySide6" or os.environ.get("REQUIRE_QT"):
         raise
@@ -25,6 +25,7 @@ except ModuleNotFoundError as exc:
 from pokeroam import desktop_games, game_window, overlay as overlay_module, sprite_manager
 from pokeroam.catalog import PokemonCatalog
 from pokeroam.front_art import build_clips, bundled_form, opaque_rect
+from pokeroam.friend_sync import FriendEntry, FriendProfile, FriendRoamingPet, hidden_note
 from pokeroam.game_state import GameStore
 from pokeroam.game_window import game_card
 from pokeroam.overlay import Monitor, OverlayPane, RoamingOverlay, merged
@@ -961,6 +962,73 @@ class SpecialFormTest(unittest.TestCase):
             window.close()
         store.save_now()
         self.assertEqual(GameStore(path).settings.growth_pace, 2.5)
+
+    def test_friend_box_page(self):
+        store = GameStore(self.folder/"state.json")
+        roaming = [FriendRoamingPet(25, 30, "male") for _ in range(7)]
+        profile = FriendProfile("그린", "macos", 1_766_000_000, 9, 1, 9, roaming, box="6ms71~mega_0001,10f3")
+        older = FriendProfile("블루", "macos", 1_766_000_000, 9, 1, 9, roaming[:3])
+        store.friends = [FriendEntry("a", "", cached_profile=profile), FriendEntry("b", "", cached_profile=older)]
+        store.seen_species_ids.add(6)
+        with patch.object(GameStore, "publish_my_profile") as publish, patch.object(GameStore, "refresh_all_friends") as fetch:
+            overlay = RoamingOverlay(store, Sprites())
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            page = window._friend_box
+
+            def words(widget):
+                return [x.text() for x in widget.findChildren(QLabel) if not x.isHidden()]
+
+            window._tabs.setCurrentIndex(3)
+            fetch.assert_called_once()  # friends are up to date when they come into view
+            buttons = [b for b in window._friends_content.findChildren(QPushButton) if "›" in b.text()]
+            self.assertEqual(len(buttons), 1)
+            self.assertIn(hidden_note(6, is_shared=False), words(window._friends_content))
+            buttons[0].click()
+            self.assertIs(window._pages.currentWidget(), page)
+            cells = [c for c in page.scroll.widget().findChildren(QFrame) if c.objectName() == "friendPet"]
+            self.assertEqual(len(cells), 9)  # more than the five on the card
+            self.assertEqual([c.findChild(PokemonThumbLabel)._still for c in cells], [False]*7 + [True]*2)
+            shown = page.scroll.widget()
+            window.refresh_ui()
+            self.assertIs(page.scroll.widget(), shown)
+            QTest.mouseClick(cells[7], Qt.MouseButton.LeftButton)
+            self.assertIs(window._pages.currentWidget(), window._detail)
+            title = " ".join(words(window._detail))
+            species = PokemonCatalog.shared().species(6)
+            for part in (species.special_form("mega_0001").display_name(species), "♂", "✨"):
+                self.assertIn(part, title)
+            window._detail.open(5)  # an evolution
+            window._detail.back()
+            self.assertIs(window._pages.currentWidget(), page)
+            self.assertIs(page.scroll.widget(), shown)
+            store.friends[0].cached_profile.box = "10f3"
+            window.refresh_ui()
+            self.assertIsNot(page.scroll.widget(), shown)
+            page.back()
+            self.assertIs(window._pages.currentWidget(), window._tabs)
+            window._friend_box.open("a")
+            store.friends = []
+            window.refresh_ui()
+            self.assertIs(window._pages.currentWidget(), window._tabs)
+
+            # The question for people who were sharing already
+            share = store.friend_share
+            window._render_friends()
+            self.assertTrue(window._ask_box.isHidden() and window._chk_share_box.isChecked())
+            share.sharing_enabled, share.last_published_at = True, 1.0
+            window._render_friends()
+            self.assertFalse(window._ask_box.isHidden() or window._chk_share_box.isChecked())
+            window._pub_btn.click()  # saving the other fields is not an answer
+            self.assertIsNone(share.share_box)
+            publish.reset_mock()
+            window._ask_all_btn.click()
+            self.assertTrue(share.share_box and window._ask_box.isHidden() and window._chk_share_box.isChecked() and publish.called)
+            window._chk_share_box.click()
+            self.assertIs(share.share_box, False)
+            window.deleteLater()
+            overlay.close()
+            overlay.deleteLater()
+            self.app.processEvents()
 
     def test_detail_page(self):
         store = GameStore(self.folder/"state.json")

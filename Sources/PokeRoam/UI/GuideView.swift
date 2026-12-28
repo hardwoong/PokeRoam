@@ -7,21 +7,7 @@ struct GuideView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button {
-                    uiState.showsGuide = false
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left")
-                        Text(L("뒤로", "Back"))
-                    }
-                    .font(.caption.weight(.semibold))
-                    .padding(.vertical, 4)
-                    .padding(.trailing, 8)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-                .keyboardShortcut(.cancelAction)
+                PageBackButton { uiState.showsGuide = false }
                 Spacer()
                 Button {
                     NSWorkspace.shared.open(GuideBook.webURL)

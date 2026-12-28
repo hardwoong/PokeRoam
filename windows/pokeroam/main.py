@@ -175,6 +175,8 @@ def run_gui() -> int:
     app.installNativeEventFilter(boss_filter)
     register_boss_hotkey()
 
+    store.call_later = lambda seconds, run: QTimer.singleShot(int(seconds * 1000), run)
+
     # Start overlay & timers
     overlay.start()
     store.apply_time_tick()

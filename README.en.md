@@ -41,7 +41,7 @@ Free, unofficial fan project. No account required. Token usage is calculated loc
 - **Gimmighoul Coin Economy & Shop:** Earn coins from coding (`+0.35 / 1M tokens`), time (`+0.5/hr`), hatches (`+15` / `+60` shiny), evolutions (`+25`), and **Lv.100 mastery bonuses**. Unlock **93 Mega / Primal forms** (branch-selectable X/Y/Z with a rainbow outline), **31 Gigantamax forms** (own pixel art, crimson outline + 3 orbiting clouds), **Everstone** (reusable), **Rare Candy**, **Rare Egg Booster**, **Shiny Charm**, or evolve Gimmighoul `#0999` with **999 coins**!
 - **English & Korean UI (Auto-Detect + Live Switch):** Automatically matches your OS language (English on non-Korean systems, Korean on Korean systems) and lets you switch between `Auto / 한국어 / English` anytime in Config — including all 984 Pokémon names, Mega/Gigantamax forms, and 26 evolution items.
 - **Cross-Platform Friends & Cloud Save (`macOS ↔ Windows`):**
-  - Press `Start Sharing My Profile` to get a **6-character Friend Code**, with no sign-up or GitHub token. Friends with your code can see your party, and you can enter a friend's code without sharing your own profile. The small server behind it is open source in `server/`. Invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**. Legacy GitHub Gist URLs/IDs remain supported.
+  - Press `Start Sharing My Profile` to get a **6-character Friend Code**, with no sign-up or GitHub token. Friends with your code can see your party and, unless you turn it off, all your other Pokémon. You can enter a friend's code without sharing your own profile. The small server behind it is open source in `server/`. Invite up to **3 friends' 👑 Lead Pokémon** onto your desktop, and register unseen friend Pokémon in your Pokédex with **PokéRogue-style dimmed pixel Pokéballs**. Legacy GitHub Gist URLs/IDs remain supported.
   - Optionally sync your full save across devices via a **private GitHub Gist** (`pokeroam_save.json`) while keeping each PC's local token baseline and display settings intact.
 
 </details>
@@ -128,8 +128,8 @@ cd PokeRoam\windows
 
   | What | When | Where | What is sent |
   | :--- | :--- | :--- | :--- |
-  | **Sharing my profile** | After you press `Start Sharing My Profile`, when your party or Pokédex changes while sharing is on | `pokeroam-sync.swpark0430.workers.dev` *(and your old Gist, if you once shared that way)* | Name, operating system, roaming party (species, level, gender, shiny, form), and Pokédex, shiny, and owned counts. Token counts only if you turn them on |
-  | **Getting friends' profiles** | When you add a friend, at launch, and every 10 minutes | Same as above *(`api.github.com` for older Gist friends)* | The codes of the friends you added |
+  | **Sharing my profile** | After you press `Start Sharing My Profile`, when your Pokémon or Pokédex change while sharing is on | `pokeroam-sync.swpark0430.workers.dev` *(and your old Gist, if you once shared that way)* | Name, operating system, roaming party and other Pokémon you own (species, level, gender, shiny, form), and Pokédex, shiny, and owned counts. The other Pokémon only while `Show all my Pokémon` is on, token counts only if you turn them on |
+  | **Getting friends' profiles** | When you add a friend, when you open the Friends tab, at launch, and every 10 minutes | Same as above *(`api.github.com` for older Gist friends)* | The codes of the friends you added |
   | **Getting pictures** | When a Pokémon or item appears for the first time | `raw.githubusercontent.com` | The address of the picture |
   | **Checking for updates** | At launch and every 10 minutes | `raw.githubusercontent.com` | Nothing. It only downloads `version.json` |
   | **Installing an update** | When you press `Update` | `api.github.com`, `github.com` | Nothing. It downloads the new version and checks it against the checksum on GitHub |

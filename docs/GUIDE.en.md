@@ -213,15 +213,16 @@ To use `Send to Professor`, right-click a Pokémon on the Party tab on macOS, or
 
 1. Press `Start Sharing My Profile` on the Friends tab to get your 6-character code, then send it to a friend. No account or sign-in is needed.
 2. Enter a friend's code to see their party. macOS and Windows work together. You can do this without sharing your own profile.
-3. Press `Invite` to bring a friend's Lead Pokémon to your desktop. Up to three can visit at once.
+3. Press `See all Pokémon` on a friend's card to see everything they own. Press a Pokémon to open its page.
+4. Press `Invite` to bring a friend's Lead Pokémon to your desktop. Up to three can visit at once.
 
-**What others can see:** your name, operating system, roaming party (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Anyone with your code can see it, and it updates by itself while sharing is on. Token counts are shown only if you turn them on.
+**What others can see:** your name, operating system, roaming party and other Pokémon you own (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Turn off `Show all my Pokémon` to show your roaming party only. Anyone with your code can see it, and it updates by itself while sharing is on. Token counts are shown only if you turn them on.
 
 **To stop:** press `Stop Sharing`. Updates stop and your profile on the server is emptied. If that fails, a `Clear Server Profile` button stays there, so press it again when you are online. Friends may see the old profile until their app refreshes.
 
 **Changing your name:** type it in the `Name` field, then press `Enter` on macOS or `Save` on Windows. While you are sharing on macOS, press `Setup` to show the field. If sharing is on, friends get the new name right away.
 
-Pokémon you first see in a friend's party are marked with a faded Poké Ball in your Pokédex.
+Pokémon you first see with a friend are marked with a faded Poké Ball in your Pokédex.
 
 ---
 

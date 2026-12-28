@@ -347,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
                 previousApp = front
             }
+            if popoverUIState.selectedTab == .friends { GameStore.shared.refreshFriendsIfStale() }
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
+from .catalog import PokemonCatalog
 from .l10n import L
 
 WORKER_BASE_URL = "https://pokeroam-sync.swpark0430.workers.dev"
@@ -119,6 +120,43 @@ class FriendRoamingPet:
         )
 
 
+MAX_ROAMING = 12  # The server keeps no more than this in `roaming`. The rest of a larger party goes into `box`.
+MAX_BOX_LENGTH = 4000
+_GENDER_CODE = {"male": "m", "female": "f", "genderless": "n"}
+_BOX_RE = re.compile(r"([0-9]{1,5})([mfn])(s?)([0-9]{1,3})(?:~(.+))?")
+
+
+def encode_box(pets: List[FriendRoamingPet]) -> str:
+    """Many Pokémon in little text, as the server takes 6 KB per profile: species, gender (m, f, n), "s" if shiny,
+    level, and "~" with the form, like "25m12,6fs50~mega_0001". FriendSyncService.swift reads and writes the same."""
+    text = ""
+    for p in pets:
+        form = f"~{p.active_form_id}" if p.active_form_id else ""
+        entry = f"{',' if text else ''}{p.species_id}{_GENDER_CODE.get(p.gender, 'n')}{'s' if p.is_shiny else ''}{p.level}{form}"
+        if len(text) + len(entry) > MAX_BOX_LENGTH:
+            break
+        text += entry
+    return text
+
+
+def decode_box(text: str) -> List[FriendRoamingPet]:
+    """Skips what it cannot read. The text comes from other people's computers."""
+    genders = {code: gender for gender, code in _GENDER_CODE.items()}
+    pets = []
+    for entry in text[:MAX_BOX_LENGTH].split(","):
+        m = _BOX_RE.fullmatch(entry)
+        if m and 1 <= int(m[4]) <= 100 and PokemonCatalog.shared().species(int(m[1])):
+            pets.append(FriendRoamingPet(int(m[1]), int(m[4]), genders[m[2]], bool(m[3]), m[5]))
+    return pets
+
+
+def hidden_note(count: int, is_shared: bool) -> str:
+    if is_shared:
+        return L(f"목록이 길어서 {count}마리는 빠졌어요.", f"The list is too long, so {count} are left out.")
+    return L(f"나머지 {count}마리는 친구가 새 버전에서 '모두 보여주기'를 켜면 보여요.",
+             f'You can see the other {count} once your friend turns on "Show All" in the new version.')
+
+
 @dataclass
 class FriendProfile:
     nickname: str
@@ -131,6 +169,16 @@ class FriendProfile:
     today_tokens: Optional[int] = None
     total_tokens: Optional[int] = None
     version: int = 1
+    # Everything owned besides `roaming`, written by encode_box. Missing if the friend does not show it.
+    box: Optional[str] = None
+
+    @property
+    def box_pets(self) -> List[FriendRoamingPet]:
+        return decode_box(self.box or "")
+
+    @property
+    def hidden_count(self) -> int:
+        return max(0, self.total_owned - len(self.roaming) - len(self.box_pets))
 
     def to_dict(self) -> dict:
         d = {
@@ -147,6 +195,8 @@ class FriendProfile:
             d["todayTokens"] = self.today_tokens
         if self.total_tokens is not None:
             d["totalTokens"] = self.total_tokens
+        if self.box is not None:
+            d["box"] = self.box
         return d
 
     @classmethod
@@ -162,6 +212,7 @@ class FriendProfile:
             roaming=[FriendRoamingPet.from_dict(x) for x in d.get("roaming", [])],
             today_tokens=int(d["todayTokens"]) if d.get("todayTokens") is not None else None,
             total_tokens=int(d["totalTokens"]) if d.get("totalTokens") is not None else None,
+            box=d["box"] if isinstance(d.get("box"), str) else None,
         )
 
 
@@ -175,6 +226,8 @@ class FriendShareConfig:
     # Off until the user presses the start button on the Friends tab
     sharing_enabled: bool = False
     share_tokens: bool = False
+    # Whether friends see everything I own. None until it was asked: sharing from 2.1.0 or older covered the roaming party only.
+    share_box: Optional[bool] = None
     # Set while the server may hold my profile, and removed once it has been cleared
     last_published_at: Optional[float] = None
     cloud_save_gist_id: Optional[str] = None
@@ -192,6 +245,8 @@ class FriendShareConfig:
             "autoPublish": self.sharing_enabled,
             "shareTokens": self.share_tokens,
         }
+        if self.share_box is not None:
+            d["shareBox"] = self.share_box
         if self.gist_id is not None:
             d["gistId"] = self.gist_id
         if self.share_url is not None:
@@ -221,6 +276,7 @@ class FriendShareConfig:
             # An old autoPublish value says nothing about consent, so it is ignored
             sharing_enabled=d.get("sharingEnabled") is True,
             share_tokens=bool(d.get("shareTokens", False)),
+            share_box=d["shareBox"] if isinstance(d.get("shareBox"), bool) else None,
             last_published_at=float(d["lastPublishedAt"]) if d.get("lastPublishedAt") is not None else None,
             cloud_save_gist_id=d.get("cloudSaveGistId"),
             last_cloud_sync_at=float(d["lastCloudSyncAt"]) if d.get("lastCloudSyncAt") is not None else None,

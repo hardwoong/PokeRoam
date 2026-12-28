@@ -121,18 +121,21 @@ enum MiniGameSelfTest {
 
     // MARK: Run
 
-    /// MINIGAME_TEST_PART=events|games|forms|soak|share runs one part, so the parts can run side by side on separate saves.
+    /// MINIGAME_TEST_PART=events|games|forms|soak|share|upload runs one part, so the parts can run side by side on separate saves.
     /// The part "update" is started by scripts/test_update.sh.
     private static func run() async {
         let part = ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] ?? "all"
         func includes(_ name: String) -> Bool { part == "all" || part == name }
 
         if part == "share" {
+            testBoxCode()
             await testSharing()
+            await testBox()
             await snapshotSharing()
             return
         }
         if part == "update" { return await testUpdater() }
+        if part == "upload" { return await testAutoUpload() }
         store.onOverlayConfigChanged = { stage.syncActorsWithStore() }
         stage.startHeadless(clock: { now })
         check(!store.roamingPokemon.isEmpty, "test save has roaming Pokémon")
@@ -662,7 +665,188 @@ enum MiniGameSelfTest {
     private static func isEmpty(_ p: FriendProfile?) -> Bool {
         guard let p else { return false }
         return p.roaming.isEmpty && p.nickname == "트레이너" && p.discoveredCount == 0 && p.shinyCount == 0
-            && p.totalOwned == 0 && p.todayTokens == nil && p.totalTokens == nil
+            && p.totalOwned == 0 && p.todayTokens == nil && p.totalTokens == nil && p.box == nil
+    }
+
+    /// The same text is checked in windows/tests/test_sharing.py.
+    private static func testBoxCode() {
+        let pets = [
+            FriendRoamingPet(speciesId: 25, level: 12, gender: .male),
+            FriendRoamingPet(speciesId: 6, level: 50, gender: .female, isShiny: true, activeFormId: "mega_0001"),
+            FriendRoamingPet(speciesId: 132, level: 100),
+        ]
+        check(FriendBoxCode.encode(pets) == "25m12,6fs50~mega_0001,132n100", "a list is written: \(FriendBoxCode.encode(pets))")
+        check(FriendBoxCode.decode("25m12,6fs50~mega_0001,132n100") == pets, "and read back")
+        let bad = ",,~,m,25,25m,25m0,25m101,25x5,-25m5,99999m5,25ms,25m5s,~mega_0001,가m5,25m٣,25m7"
+        check(FriendBoxCode.decode(bad) == [FriendRoamingPet(speciesId: 25, level: 7, gender: .male)], "damaged entries are skipped")
+        check(FriendBoxCode.decode(String(repeating: "25m7,", count: 100_000)).count == 800, "an endless list is cut")
+        let many = Array(repeating: pets[1], count: 1_000), text = FriendBoxCode.encode(many)
+        check(text.count <= FriendBoxCode.maxLength && FriendBoxCode.decode(text).count > 200, "a long list is cut between two Pokémon")
+    }
+
+    /// Everything I own, shown to friends only after I agreed to it.
+    private static func testBox() async {
+        let party = store.state.owned
+        func pet(_ id: Int, _ ep: Double, roaming: Bool, shiny: Bool = false, form: String? = nil) -> OwnedPokemon {
+            var pet = OwnedPokemon(id: UUID(), speciesId: id, isShiny: shiny, hatchedAt: Date(), growthEP: ep, isRoaming: roaming)
+            pet.activeFormId = form
+            return pet
+        }
+        store.state.owned = [pet(10, 0, roaming: false), pet(25, 5_000, roaming: true), pet(6, 90_000, roaming: false, shiny: true, form: "mega_0001")]
+
+        // Sharing that was on before the question existed goes on with the party alone
+        _ = await server("/__mode?reset=1")
+        store.state.friendShare = FriendShareConfig()
+        store.state.friendShare.sharingEnabled = true
+        store.publishMyProfile()
+        await settled()
+        var seen = await onServer(store.state.friendShare.friendCode)
+        check(store.state.friendShare.shareBox == nil && seen?.roaming.count == 1 && seen?.box == nil && seen?.hiddenCount == 2, "nothing more is shown without being asked")
+        store.updateFriendShareConfig(nickname: "그린", shareBox: true, token: nil)
+        store.publishMyProfile()
+        await settled()
+        seen = await onServer(store.state.friendShare.friendCode)
+        check(seen?.boxPets.map(\.speciesId) == [6, 10] && seen?.boxPets.first?.isShiny == true && seen?.boxPets.first?.activeFormId == "mega_0001"
+            && seen?.hiddenCount == 0, "the server passes the list on, highest level first")
+        store.updateFriendShareConfig(nickname: "그린", shareBox: false, token: nil)
+        store.publishMyProfile()
+        await settled()
+        seen = await onServer(store.state.friendShare.friendCode)
+        check(seen?.box == nil && seen?.roaming.count == 1, "party only takes it back")
+        let saved = try? JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(store.state))
+        check(saved?.friendShare.shareBox == false, "the choice is saved")
+        store.startSharing()
+        await settled()
+        check(store.state.friendShare.shareBox == false, "starting again keeps the choice")
+        var other = otherSave()
+        other.friendShare.shareBox = true
+        store.restoreCloudSave(other, gistId: "test")
+        await settled()
+        check(store.state.friendShare.shareBox == false, "a restored save does not change it")
+        store.stopSharing()
+        await settled()
+        await freshShare(on: true)
+        check(store.state.friendShare.shareBox == true, "new sharing shows everything, as listed above the start button")
+        store.stopSharing()
+        await settled()
+        check(isEmpty(await onServer(store.state.friendShare.friendCode)), "stopping takes the list down too")
+
+        // The largest profile still fits
+        store.state.owned = (0..<900).map { pet(6, 1e9, roaming: $0 < 30, shiny: true, form: "mega_0001") }
+        store.state.friendShare.shareTokens = true
+        store.updateFriendShareConfig(nickname: String(repeating: "가", count: 24), token: nil)
+        store.startSharing()
+        await settled()
+        seen = await onServer(store.state.friendShare.friendCode)
+        let size = (try? JSONEncoder().encode(store.buildMyFriendProfile()).count) ?? 0
+        check(await uploads().last?.status == 200 && seen?.roaming.count == 12 && (seen?.boxPets.count ?? 0) > 200 && size < 6_144, "900 Pokémon fit into \(size) bytes")
+        check((seen?.hiddenCount ?? 0) > 0, "and the rest is counted")
+
+        // A friend's list counts as seen
+        store.state.friendShare.shareTokens = false
+        store.stopSharing()
+        await settled()
+        store.state.owned = party
+        store.state.discoveredSpeciesIds.subtract([150, 151])
+        store.state.seenSpeciesIds.subtract([150, 151])
+        let friend = FriendProfile(nickname: "레드", platform: "windows", updatedAt: 0, discoveredCount: 2, shinyCount: 0, totalOwned: 2,
+                                   roaming: [FriendRoamingPet(speciesId: 150, level: 5)], box: "151n7")
+        var put = URLRequest(url: URL(string: "\(FriendSyncService.workerBaseURL)/api/profile/RED234")!)
+        put.httpMethod = "PUT"
+        put.setValue("Bearer 0123456789abcdef", forHTTPHeaderField: "Authorization")
+        put.httpBody = try? JSONEncoder().encode(friend)
+        _ = try? await URLSession.shared.data(for: put)
+        store.addFriend(sourceInput: "RED234")
+        _ = await waitFor("the friend to load") { store.state.friends.first { $0.friendCode == "RED234" }?.cachedProfile != nil }
+        check(store.state.seenSpeciesIds.isSuperset(of: [150, 151]), "a friend's whole list counts as seen")
+
+        // The page over the Friends tab
+        let ui = PopoverUIState()
+        ui.selectedTab = .friends
+        ui.friendBoxId = store.state.friends.first { $0.friendCode == "RED234" }?.id
+        ui.openDetail(PokemonDetail(speciesId: 151, friendPet: FriendRoamingPet(speciesId: 151, level: 7)))
+        ui.openDetail(PokemonDetail(speciesId: 150))
+        ui.closeDetail()
+        check(ui.detailStack.isEmpty && ui.friendBoxId != nil, "one step back from a detail page returns to the friend's list")
+        ui.toggleSettings()
+        check(ui.friendBoxId == nil, "changing tabs closes the list")
+        store.state.friends.removeAll { $0.friendCode == "RED234" }
+    }
+
+    /// Friends see what I changed without pressing Sync Now.
+    private static func testAutoUpload() async {
+        guard FriendSyncService.testServerURL?.hasPrefix("http://127.0.0.1:") == true else {
+            check(false, "POKEROAM_SYNC_URL must point at scripts/sync_test_server.mjs")
+            return
+        }
+        let owned = store.state.owned
+        store.state.owned = [25, 133, 94, 6, 9].enumerated().map {
+            OwnedPokemon(id: UUID(), speciesId: $1, isShiny: false, hatchedAt: Date(), growthEP: 5_000, isRoaming: $0 == 0)
+        }
+        try? await Task.sleep(nanoseconds: 3_500_000_000)
+        await freshShare(on: true)
+        let code = store.state.friendShare.friendCode
+        func friendsSeeMine() async -> Bool {
+            let mine = store.buildMyFriendProfile(), seen = await onServer(code)
+            return seen?.roaming == mine.roaming && seen?.box == mine.box
+        }
+        func change(_ what: String, uploads count: Int = 1, _ action: () -> Void) async {
+            _ = await server("/__mode?reset=1")
+            action()
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            await settled()
+            let sent = await uploads().count, same = await friendsSeeMine()
+            check(sent == count && same, "\(what): friends see it (\(sent) uploads)")
+        }
+        await change("four Pokémon and a new lead in a row") {
+            for pet in store.state.owned.dropFirst() { store.toggleRoaming(for: pet.id) }
+            store.setLeadPokemon(store.state.owned[4].id)
+        }
+        await change("another change right after an upload") { store.toggleRoaming(for: store.state.owned[1].id) }
+        await change("a new form") { store.state.owned[store.state.owned.firstIndex { $0.speciesId == 6 }!].activeFormId = "mega_0001" }
+        await change("a Pokémon that was sent away") { _ = store.sendToProfessor(petId: store.state.owned.last!.id) }
+        await change("steps and coins", uploads: 0) {
+            store.state.coins += 1
+            store.state.owned[0].stepsWalked += 5
+        }
+        _ = await server("/__mode?reset=1")
+        store.state.owned[0].growthEP += 50_000
+        store.syncWithNetwork()
+        await settled()
+        let level = await friendsSeeMine()
+        check(await uploads().count == 1 && level, "a new level goes up with the next check, however soon that is")
+
+        // A change while an upload is on its way
+        _ = await server("/__mode?delay=1500&reset=1")
+        store.toggleRoaming(for: store.state.owned[0].id)
+        _ = await waitFor("the upload to start") { store.isPublishingProfile }
+        store.toggleRoaming(for: store.state.owned[0].id)
+        try? await Task.sleep(nanoseconds: 7_500_000_000)
+        await settled()
+        let late = await friendsSeeMine()
+        check(await uploads().count == 2 && late, "a change during an upload follows it")
+
+        // Without a connection for a moment
+        GameStore.publishRetry = 2
+        await change("while the server fails", uploads: 0) { }
+        _ = await server("/__mode?fail=1&reset=1")
+        store.toggleRoaming(for: store.state.owned[0].id)
+        try? await Task.sleep(nanoseconds: 3_500_000_000)
+        let before = await friendsSeeMine()
+        _ = await server("/__mode?reset=1")
+        try? await Task.sleep(nanoseconds: 3_500_000_000)
+        await settled()
+        let after = await friendsSeeMine()
+        check(!before && after, "a failed upload is tried again by itself")
+        GameStore.publishRetry = 60
+
+        store.stopSharing()
+        await settled()
+        _ = await server("/__mode?reset=1")
+        store.toggleRoaming(for: store.state.owned[0].id)
+        try? await Task.sleep(nanoseconds: 3_500_000_000)
+        check(await uploads().isEmpty, "nothing goes up by itself after stopping")
+        store.state.owned = owned
     }
 
     private static func testSharing() async {
@@ -968,12 +1152,36 @@ enum MiniGameSelfTest {
             for (name, on, published) in [("off", false, false), ("old", false, true), ("on", true, true), ("waiting", true, false)] {
                 store.state.friendShare.sharingEnabled = on
                 store.state.friendShare.lastPublishedAt = published ? 1_766_000_000 : nil
+                store.state.friendShare.shareBox = on ? true : nil
                 ui.showShareSetup = name == "on"
                 await draw("ui_share_\(name)_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
             }
             store.state.friendShare.abandonedProfiles = [AbandonedProfile(code: "ABC234", secret: "0123456789abcdef")]
             await draw("ui_share_earlier_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
             store.state.friendShare.abandonedProfiles = []
+
+            // A friend who shows everything, and one with an older version
+            let friends = store.state.friends
+            let box = (1...30).map { "\($0 * 7)\($0 % 2 == 0 ? "m" : "f")\($0 % 9 == 0 ? "s" : "")\(62 - $0 * 2)" }.joined(separator: ",")
+            let roaming = [25, 133, 94].map { FriendRoamingPet(speciesId: $0, level: 30, gender: .male, isShiny: $0 == 94) }
+            store.state.friends = [("그린", 34, "6ms71~mega_0001," + box), ("블루", 21, nil)].map { name, owned, box in
+                FriendEntry(id: UUID(), sourceUrl: "", gistId: nil, friendCode: "ABC234", cachedProfile: FriendProfile(
+                    nickname: name, platform: "windows", updatedAt: 1_766_000_000, discoveredCount: 40, shinyCount: 3, totalOwned: owned,
+                    roaming: roaming, box: box))
+            }
+            store.state.friendShare.sharingEnabled = true
+            store.state.friendShare.lastPublishedAt = 1_766_000_000
+            store.state.friendShare.shareBox = nil
+            ui.showShareSetup = false
+            await draw("ui_box_ask_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.friendBoxId = store.state.friends[0].id
+            await draw("ui_box_list_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            store.state.seenSpeciesIds.insert(6)
+            ui.openDetail(PokemonDetail(speciesId: 6, friendPet: store.state.friends[0].cachedProfile?.boxPets.first))
+            await draw("ui_box_detail_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            ui.closeDetail()
+            ui.friendBoxId = nil
+            store.state.friends = friends
         }
         store.updateSettings { $0.language = .ko }
         ui.selectedTab = .home

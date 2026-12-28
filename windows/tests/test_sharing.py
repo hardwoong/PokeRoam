@@ -3,10 +3,11 @@ import json
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from pokeroam.friend_sync import FriendShareConfig, FriendSyncService
+from pokeroam.friend_sync import FriendProfile, FriendRoamingPet, FriendShareConfig, FriendSyncService, decode_box, encode_box
 from pokeroam.game_state import GameStore
 
 OLD_SHARE = {
@@ -58,7 +59,7 @@ class SharingTest(unittest.TestCase):
     def assert_empty(self, profile):
         self.assertEqual((profile["nickname"], profile["roaming"]), ("트레이너", []))
         self.assertEqual([profile[k] for k in ("discoveredCount", "shinyCount", "totalOwned")], [0, 0, 0])
-        self.assertFalse({"todayTokens", "totalTokens"} & set(profile))
+        self.assertFalse({"todayTokens", "totalTokens", "box"} & set(profile))
 
     def test_old_saves_do_not_share(self):
         for published in (True, False):
@@ -98,7 +99,6 @@ class SharingTest(unittest.TestCase):
     def test_nothing_before_start_or_after_stop(self):
         s = self.store
         def use():
-            s._last_auto_publish_ts = 0
             s.sync_with_network()
             s.publish_my_profile()
             s.update_friend_share_config("그린", share_tokens=True)
@@ -121,6 +121,141 @@ class SharingTest(unittest.TestCase):
         self.assertIsNone(s.friend_share.last_published_at)
         use()
         self.assertEqual(len(self.sent), 2)
+
+    def test_box_code(self):
+        """The same text is checked in MiniGameSelfTest.swift."""
+        pets = [FriendRoamingPet(25, 12, "male"), FriendRoamingPet(6, 50, "female", True, "mega_0001"), FriendRoamingPet(132, 100)]
+        self.assertEqual(encode_box(pets), "25m12,6fs50~mega_0001,132n100")
+        self.assertEqual(decode_box("25m12,6fs50~mega_0001,132n100"), pets)
+        bad = ",,~,m,25,25m,25m0,25m101,25x5,-25m5,99999m5,25ms,25m5s,~mega_0001,가m5,25m٣,25m7"
+        self.assertEqual(decode_box(bad), [FriendRoamingPet(25, 7, "male")])
+        self.assertEqual(len(decode_box("25m7," * 100_000)), 800)
+        text = encode_box(pets[1:2] * 1000)
+        self.assertLessEqual(len(text), 4000)
+        self.assertGreater(len(decode_box(text)), 200)
+        self.assertIsNone(FriendProfile.from_dict({"box": 5}).box)
+
+    def test_box_is_shown_only_after_agreeing(self):
+        s = self.store
+        first = s.owned[0]
+        s.owned = [replace(first, id=str(i), species_id=species, growth_ep=ep, is_roaming=i == 1, is_shiny=i == 2, active_form_id=form)
+                   for i, (species, ep, form) in enumerate([(10, 0, None), (25, 5_000, None), (6, 90_000, "mega_0001")])]
+
+        def upload():
+            s.publish_my_profile()
+            self.settle()
+            return FriendProfile.from_dict(self.sent[-1])
+
+        # Sharing that was on before the question existed goes on with the party alone
+        s.friend_share = FriendShareConfig.from_dict({"sharingEnabled": True})
+        p = upload()
+        self.assertEqual((s.friend_share.share_box, p.box, len(p.roaming), p.hidden_count), (None, None, 1, 2))
+        s.update_friend_share_config("그린", share_box=True)
+        p = upload()
+        self.assertEqual([(x.species_id, x.is_shiny, x.active_form_id) for x in p.box_pets], [(6, True, "mega_0001"), (10, False, None)])
+        self.assertEqual(p.hidden_count, 0)
+        s.update_friend_share_config("그린", share_box=False)
+        self.assertIsNone(upload().box)
+        self.assertIs(self.open().friend_share.share_box, False)
+        s.start_sharing()
+        self.settle()
+        self.assertIs(s.friend_share.share_box, False)
+        self.restore(shareBox=True)
+        self.assertIs(s.friend_share.share_box, False)
+
+        # New sharing shows everything, as listed above the start button. The largest profile still fits.
+        s.friend_share = FriendShareConfig(nickname="가" * 24, share_tokens=True)
+        s.owned = [replace(first, id=str(i), species_id=6, growth_ep=1e9, is_roaming=i < 30, is_shiny=True, active_form_id="mega_0001") for i in range(900)]
+        s.start_sharing()
+        self.settle()
+        p = FriendProfile.from_dict(self.sent[-1])
+        self.assertEqual(len(p.roaming), 12)
+        self.assertGreater(len(p.box_pets), 200)
+        self.assertGreater(p.hidden_count, 0)
+        self.assertLess(len(json.dumps(self.sent[-1])), 6144)
+        s.stop_sharing()
+        self.settle()
+        self.assert_empty(self.sent[-1])
+
+    def test_a_friends_whole_list_counts_as_seen(self):
+        s = self.store
+        s.seen_species_ids -= {150, 151}
+        s.discovered_species_ids -= {150, 151}
+        s._record_seen_from_profile(FriendProfile("레드", "macos", 0, 2, 0, 2, [FriendRoamingPet(150, 5)], box="151n7"))
+        self.assertTrue({150, 151} <= s.seen_species_ids)
+
+    def test_changes_go_up_by_themselves(self):
+        s, waiting = self.store, []
+        s.owned = [replace(s.owned[0], id=str(i), species_id=species, is_roaming=i == 0) for i, species in enumerate((25, 133, 94, 6, 9))]
+        s.save_now()
+        s.start_sharing()
+        self.settle()
+        s.call_later = lambda seconds, run: waiting.append((seconds, run))
+
+        def pass_time():
+            due, waiting[:] = waiting[:], []
+            for _, run in due:
+                run()
+            self.settle()
+            return [seconds for seconds, _ in due]
+
+        def sent_since(action):
+            before = len(self.sent)
+            action()
+            pass_time()
+            self.assertEqual(self.sent[-1]["roaming"], s.build_my_friend_profile().to_dict()["roaming"])
+            return len(self.sent) - before
+
+        def several():
+            for p in s.owned[1:]:
+                s.toggle_roaming(p.id)
+            s.set_lead_pokemon(s.owned[4].id)
+
+        self.assertEqual(sent_since(several), 1)  # together
+        self.assertEqual(sent_since(lambda: s.toggle_roaming(s.owned[1].id)), 1)  # right after an upload
+
+        def new_form():
+            next(p for p in s.owned if p.species_id == 6).active_form_id = "mega_0001"
+            s.save_now()
+
+        self.assertEqual(sent_since(new_form), 1)
+
+        def small():
+            s.coins += 1
+            s.owned[0].steps_walked += 5
+            s.save_now()
+
+        self.assertEqual(sent_since(small), 0)
+        s.owned[0].growth_ep += 50_000
+        count = len(self.sent)
+        s.sync_with_network()  # a new level goes up with the next check, however soon that is
+        self.settle()
+        self.assertEqual(len(self.sent), count + 1)
+
+        # A change while an upload is on its way follows it
+        self.hold = True
+        s.toggle_roaming(s.owned[0].id)
+        waiting.pop()[1]()
+        self.assertTrue(s.is_publishing_profile)
+        s.toggle_roaming(s.owned[0].id)
+        waiting.pop()[1]()
+        self.hold = False
+        self.settle()
+        self.assertEqual(sent_since(lambda: None), 1)
+
+        # A failed one is tried again after a while
+        self.fails = True
+        s.toggle_roaming(s.owned[0].id)
+        pass_time()
+        self.fails = False
+        self.assertEqual(sent_since(lambda: self.assertEqual([seconds for seconds, _ in waiting], [60])), 1)
+        self.assertEqual(waiting, [])
+        s.stop_sharing()
+        self.settle()
+        count = len(self.sent)
+        s.toggle_roaming(s.owned[0].id)
+        pass_time()
+        self.assertEqual(len(self.sent), count)
 
     def test_stop_during_upload(self):
         self.hold = True

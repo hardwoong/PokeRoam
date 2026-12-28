@@ -44,6 +44,57 @@ struct FriendProfile: Codable, Equatable {
     var roaming: [FriendRoamingPet]
     var todayTokens: Int64? = nil
     var totalTokens: Int64? = nil
+    /// Everything owned besides `roaming`, written by `FriendBoxCode`. Missing if the friend does not show it.
+    var box: String? = nil
+
+    /// The server keeps no more than this in `roaming`. The rest of a larger party goes into `box`.
+    static let maxRoaming = 12
+
+    var boxPets: [FriendRoamingPet] { box.map(FriendBoxCode.decode) ?? [] }
+    var hiddenCount: Int { max(0, totalOwned - roaming.count - boxPets.count) }
+
+    static func hiddenNote(_ count: Int, isShared: Bool) -> String {
+        isShared
+            ? L("목록이 길어서 \(count)마리는 빠졌어요.", "The list is too long, so \(count) are left out.")
+            : L("나머지 \(count)마리는 친구가 새 버전에서 '모두 보여주기'를 켜면 보여요.",
+                "You can see the other \(count) once your friend turns on \"Show All\" in the new version.")
+    }
+}
+
+/// Many Pokémon in little text, as the server takes 6 KB per profile: species, gender (m, f, n), "s" if shiny, level,
+/// and "~" with the form, like "25m12,6fs50~mega_0001". windows/pokeroam/friend_sync.py reads and writes the same.
+enum FriendBoxCode {
+    static let maxLength = 4_000
+    private static let genders: [Character: PokemonGender] = ["m": .male, "f": .female, "n": .genderless]
+
+    static func encode(_ pets: [FriendRoamingPet]) -> String {
+        var text = ""
+        for pet in pets {
+            let gender = genders.first { $0.value == pet.gender }?.key ?? "n"
+            let form = pet.activeFormId.map { "~\($0)" } ?? ""
+            let entry = "\(text.isEmpty ? "" : ",")\(pet.speciesId)\(gender)\(pet.isShiny ? "s" : "")\(pet.level)\(form)"
+            guard text.utf8.count + entry.utf8.count <= maxLength else { break }
+            text += entry
+        }
+        return text
+    }
+
+    /// Skips what it cannot read. The text comes from other people's computers.
+    static func decode(_ text: String) -> [FriendRoamingPet] {
+        text.prefix(maxLength).split(separator: ",").compactMap { entry in
+            let parts = entry.split(separator: "~", maxSplits: 1)
+            guard let head = parts.first, let mark = head.firstIndex(where: { genders[$0] != nil }),
+                  let speciesId = Int(head[..<mark]), PokemonCatalog.shared.species(id: speciesId) != nil else { return nil }
+            var rest = head[head.index(after: mark)...]
+            let isShiny = rest.first == "s"
+            if isShiny { rest.removeFirst() }
+            guard let level = Int(rest), (1...100).contains(level) else { return nil }
+            return FriendRoamingPet(
+                speciesId: speciesId, level: level, gender: genders[head[mark]] ?? .genderless,
+                isShiny: isShiny, activeFormId: parts.count > 1 ? String(parts[1]) : nil
+            )
+        }
+    }
 }
 
 /// A code this save no longer uses, with the secret needed to empty its profile.
@@ -65,6 +116,8 @@ struct FriendShareConfig: Codable, Equatable {
     /// What versions before 2.0 read, where it was on without asking. Kept equal so they stay quiet too.
     private(set) var autoPublish: Bool = false
     var shareTokens: Bool = false
+    /// Whether friends see everything I own. Nil until it was asked: sharing from 2.1.0 or older covered the roaming party only.
+    var shareBox: Bool? = nil
     /// Set while the server may hold my profile, and removed once it has been cleared.
     var lastPublishedAt: Double? = nil
     var cloudSaveGistId: String? = nil
@@ -87,6 +140,7 @@ struct FriendShareConfig: Codable, Equatable {
         sharingEnabled = try c.decodeIfPresent(Bool.self, forKey: .sharingEnabled) ?? false
         autoPublish = sharingEnabled
         shareTokens = try c.decodeIfPresent(Bool.self, forKey: .shareTokens) ?? false
+        shareBox = try c.decodeIfPresent(Bool.self, forKey: .shareBox)
         lastPublishedAt = try c.decodeIfPresent(Double.self, forKey: .lastPublishedAt)
         cloudSaveGistId = try c.decodeIfPresent(String.self, forKey: .cloudSaveGistId)
         lastCloudSyncAt = try c.decodeIfPresent(Double.self, forKey: .lastCloudSyncAt)

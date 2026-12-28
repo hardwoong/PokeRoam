@@ -413,6 +413,10 @@
     "en": "**Stop Sharing** also empties your profile on the server. You can enter a friend's code without sharing your own profile."
    },
    {
+    "ko": "친구 카드의 **보유 포켓몬 모두 보기**를 누르면 친구가 가진 포켓몬이 모두 보여요. 내 목록은 **보유 포켓몬 모두 보여주기**를 꺼서 숨길 수 있어요.",
+    "en": "Press **See all Pokémon** on a friend's card to see everything they own. Turn off **Show all my Pokémon** to hide your own list."
+   },
+   {
     "ko": "**놀러오기**를 누르면 친구의 대표 포켓몬이 내 바탕화면으로 와요. 최대 3마리까지예요.",
     "en": "Press **Invite** to bring a friend's Lead Pokémon to your desktop. Up to three can visit."
    },

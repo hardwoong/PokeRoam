@@ -32,6 +32,8 @@ from .friend_sync import (
     FriendRoamingPet,
     FriendShareConfig,
     FriendSyncService,
+    MAX_ROAMING,
+    encode_box,
     VisitingGuest,
     fetch_remote_version,
     is_remote_newer,
@@ -153,6 +155,10 @@ def get_app_data_dir() -> Path:
         d = Path.home() / ".local" / "share" / "PokeRoam"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+PUBLISH_DELAY = 2.0  # seconds. Several changes in a row go up together.
+PUBLISH_RETRY = 60.0
 
 
 @dataclass
@@ -476,10 +482,15 @@ class GameStore:
         self.cloud_sync_message: Optional[str] = None
         self.local_app_version: str = load_local_version().version
         self.available_update: Optional[AppVersionInfo] = None
-        self._last_auto_publish_ts: float = 0.0
         self._profile_sync_queued: bool = False
         self._abandoned_left: List[Tuple[str, str]] = []  # Still to try in this round
         self._last_published_sig: str = ""
+        self._uploading_sig: str = ""
+        self._publish_ticket = 0
+        self._party_looks: Optional[list] = None
+        self._last_friends_refresh = 0.0
+        # Runs a function on the main thread after some seconds. Set by the app; without it, only the regular check uploads.
+        self.call_later: Optional[Callable[[float, Callable[[], None]], None]] = None
         self.max_visiting_guests: int = 3
 
         # Shared daily reward counter and per-game records
@@ -509,6 +520,7 @@ class GameStore:
         self.on_overlay_config_changed: Optional[Callable[[], None]] = None
 
         self._load_or_initialize()
+        self._watch_party()
 
     def _load_or_initialize(self) -> None:
         if self.save_path.is_file():
@@ -861,7 +873,6 @@ class GameStore:
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
         self.save_now()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return pet
 
@@ -953,7 +964,6 @@ class GameStore:
             self.on_pokemon_hatched(pet, sp)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
 
     def _check_evolution(self, pet: OwnedPokemon) -> None:
         if self.settings.manual_hatch_and_evo:
@@ -1033,7 +1043,6 @@ class GameStore:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def buy_evo_item(self, item_id: str) -> bool:
@@ -1185,7 +1194,6 @@ class GameStore:
             self.on_pokemon_transformed(pet, form)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -1201,7 +1209,6 @@ class GameStore:
             self.on_pokemon_transformed(pet, pet.active_special_form)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def use_rare_candy(self, pet_id: str) -> bool:
@@ -1223,7 +1230,6 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -1265,7 +1271,6 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -1292,7 +1297,6 @@ class GameStore:
             self.on_pokemon_evolved(pet, old_sp, new_sp)
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return True
 
@@ -1314,7 +1318,6 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def set_lead_pokemon(self, pet_id: str) -> None:
@@ -1336,7 +1339,6 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def send_to_professor(self, pet_id: str) -> Optional[int]:
@@ -1366,7 +1368,6 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
         return refund
 
@@ -1375,7 +1376,6 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def enforce_roaming_limit(self) -> None:
@@ -1392,7 +1392,6 @@ class GameStore:
         self.save_now()
         if self.on_overlay_config_changed:
             self.on_overlay_config_changed()
-        self.publish_my_profile(force=False)
         self._emit_state_changed()
 
     def push_event(self, message: str) -> None:
@@ -1557,11 +1556,33 @@ class GameStore:
         self._emit_state_changed()
         return res
 
+    def _watch_party(self) -> None:
+        """Whatever changes the Pokémon, friends get to see it. Levels follow with the next check."""
+        looks = [(p.species_id, p.active_form_id, p.is_shiny, p.is_roaming) for p in self.owned]
+        if looks != self._party_looks:
+            if self._party_looks is not None:
+                self._publish_later(PUBLISH_DELAY)
+            self._party_looks = looks
+
+    def _publish_later(self, seconds: float) -> None:
+        """Only the last call counts, so several changes in a row go up together."""
+        self._publish_ticket += 1
+        ticket = self._publish_ticket
+
+        def run() -> None:
+            if ticket == self._publish_ticket:
+                self.publish_my_profile(force=False)
+
+        if self.call_later:
+            self.call_later(seconds, run)
+
     def _emit_state_changed(self) -> None:
+        self._watch_party()
         if self.on_state_changed:
             self.on_state_changed()
 
     def save_now(self) -> None:
+        self._watch_party()
         payload = {
             "version": 1,
             "owned": [p.to_dict() for p in self.owned],
@@ -1617,16 +1638,20 @@ class GameStore:
 
     def build_my_friend_profile(self) -> FriendProfile:
         nick = self.friend_share.nickname.strip() or "트레이너"
-        roaming = [
-            FriendRoamingPet(
+
+        def shown(p: OwnedPokemon) -> FriendRoamingPet:
+            return FriendRoamingPet(
                 species_id=p.species_id,
                 level=p.level,
                 gender=p.gender or "genderless",
                 is_shiny=p.is_shiny,
                 active_form_id=p.active_form_id,
             )
-            for p in self.roaming_pokemon
-        ]
+
+        party = self.roaming_pokemon[:MAX_ROAMING]
+        party_ids = {p.id for p in party}
+        rest = [p for p in self.owned if p.id not in party_ids]
+        rest.sort(key=lambda p: (-p.level, p.species_id))  # Highest level first
         return FriendProfile(
             version=1,
             nickname=nick,
@@ -1635,20 +1660,24 @@ class GameStore:
             discovered_count=len(self.discovered_species_ids),
             shiny_count=len(self.discovered_shiny_ids),
             total_owned=len(self.owned),
-            roaming=roaming,
+            roaming=[shown(p) for p in party],
             today_tokens=self.today_total_tokens if self.friend_share.share_tokens else None,
             total_tokens=self.total_tokens_tracked if self.friend_share.share_tokens else None,
+            box=encode_box([shown(p) for p in rest]) if self.friend_share.share_box else None,
         )
 
     def update_friend_share_config(
         self,
         nickname: str,
         share_tokens: Optional[bool] = None,
+        share_box: Optional[bool] = None,
         token: Optional[str] = None,
     ) -> None:
         self.friend_share.nickname = nickname.strip() or "트레이너"
         if share_tokens is not None:
             self.friend_share.share_tokens = share_tokens
+        if share_box is not None:
+            self.friend_share.share_box = share_box
         if token is not None:
             self.friend_sync.save_token(token)
         self.save_now()
@@ -1663,6 +1692,8 @@ class GameStore:
     def start_sharing(self) -> None:
         """The only way sharing turns on. Until then my profile never leaves this computer."""
         self.friend_share.sharing_enabled = True
+        if self.friend_share.share_box is None:
+            self.friend_share.share_box = True  # Listed above the start button, with a switch
         self.friend_share.last_published_at = None  # The code is shown again once this upload has arrived
         self.save_now()
         self.publish_my_profile()
@@ -1765,6 +1796,7 @@ class GameStore:
         share = self.friend_share
         share.sharing_enabled = mine.sharing_enabled
         share.share_tokens = mine.share_tokens
+        share.share_box = mine.share_box
         self._last_published_sig = ""
         # Earlier codes stay listed until their profiles are emptied, unless the save brings one of them back.
         # The list belongs to this computer: one in a backup may already be done, or in use elsewhere.
@@ -1797,6 +1829,7 @@ class GameStore:
         """One request at a time. A choice made meanwhile is carried out right after it, so a late upload
         can never bring back a profile the user has just taken down."""
         self.is_publishing_profile = False
+        self._uploading_sig = ""
         if self._profile_sync_queued:
             self._profile_sync_queued = False
             if self.friend_share.sharing_enabled:
@@ -1814,16 +1847,15 @@ class GameStore:
         sig_dict["updatedAt"] = 0
         sig = json.dumps(sig_dict, sort_keys=True, ensure_ascii=False)
 
-        now = time.time()
-        if not force:
-            if (now - self._last_auto_publish_ts) < 180.0:
-                return
-            if self._last_published_sig and sig == self._last_published_sig:
-                return
         if self.is_publishing_profile:
-            self._profile_sync_queued = self._profile_sync_queued or force
+            if force:
+                self._profile_sync_queued = True
+            elif sig != self._uploading_sig:
+                self._publish_later(PUBLISH_DELAY)
             return
-        self._last_auto_publish_ts = now
+        if not force and sig == self._last_published_sig:
+            return
+        self._uploading_sig = sig
         self.is_publishing_profile = True
         if force:
             self.friend_status_message = L("파티를 동기화하는 중…", "Syncing party…")
@@ -1875,6 +1907,7 @@ class GameStore:
                             f"프로필을 올리지 못했어요. 잠시 뒤 자동으로 다시 시도해요. ({err_msg})",
                             f"Your profile could not be uploaded. It will be tried again automatically. ({err_msg})",
                         )
+                    self._publish_later(PUBLISH_RETRY)
                     self._profile_sync_finished()
 
                 self.main_thread_invoke(on_err)
@@ -1991,10 +2024,16 @@ class GameStore:
 
         threading.Thread(target=worker, daemon=True, name="pokeroam-gist-get").start()
 
+    def refresh_friends_if_stale(self) -> None:
+        """When the friends come into view."""
+        if time.monotonic() - self._last_friends_refresh >= 30:
+            self.refresh_all_friends()
+
     def refresh_all_friends(self) -> None:
         if not self.friends or self.is_refreshing_friends:
             return
         self.is_refreshing_friends = True
+        self._last_friends_refresh = time.monotonic()
         snap = [(f.id, f.source_url, f.gist_id, f.friend_code or extract_friend_code(f.source_url)) for f in self.friends]
 
         def worker() -> None:
@@ -2202,7 +2241,7 @@ class GameStore:
     def _record_seen_from_profile(self, profile: FriendProfile) -> None:
         cat = PokemonCatalog.shared()
         newly_seen: List[str] = []
-        for rpet in profile.roaming:
+        for rpet in profile.roaming + profile.box_pets:
             sid = rpet.species_id
             if sid not in self.discovered_species_ids and sid not in self.seen_species_ids:
                 self.seen_species_ids.add(sid)

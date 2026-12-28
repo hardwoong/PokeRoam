@@ -46,6 +46,8 @@ final class PopoverUIState: ObservableObject {
         didSet {
             if oldValue != .settings { tabBeforeSettings = oldValue }
             detailStack = []
+            friendBoxId = nil
+            if selectedTab == .friends { GameStore.shared.refreshFriendsIfStale() }
             showsGuide = false
             showsPace = false
         }
@@ -57,6 +59,8 @@ final class PopoverUIState: ObservableObject {
     /// so one step back leaves them. Only the page of an owned Pokémon stays underneath.
     @Published private(set) var detailStack: [PokemonDetail] = []
     @Published var detailShowsShiny = false
+    /// The friend whose Pokémon are listed on a page over the tabs.
+    @Published var friendBoxId: UUID? = nil
 
     func openDetail(_ detail: PokemonDetail) {
         guard detailStack.last != detail else { return }
@@ -336,27 +340,23 @@ struct PokemonThumbnailView: View {
     var size: CGFloat = 40
     var dimmed: Bool = false
     var animated: Bool = false
+    /// Shows the first frame of the animated picture. For long lists.
+    var still: Bool = false
 
     @ObservedObject private var cache = ThumbnailCache.shared
 
     var body: some View {
         ZStack {
             if !dimmed, animated, let anim = cache.animatedThumb(for: species, isShiny: isShiny, specialForm: specialForm) {
-                TimelineView(.periodic(from: .now, by: 0.08)) { context in
-                    if let frameImg = anim.frame(at: context.date.timeIntervalSinceReferenceDate) {
-                        Image(nsImage: frameImg)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: size, height: size)
+                if still {
+                    picture(anim.frame(at: 0))
+                } else {
+                    TimelineView(.periodic(from: .now, by: 0.08)) { context in
+                        picture(anim.frame(at: context.date.timeIntervalSinceReferenceDate))
                     }
                 }
             } else if !dimmed, let image = cache.image(for: species, isShiny: isShiny, specialForm: specialForm) {
-                Image(nsImage: image)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: size, height: size)
+                picture(image)
             } else {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(Color.secondary.opacity(0.12))
@@ -376,6 +376,16 @@ struct PokemonThumbnailView: View {
                     cache.loadIfNeeded(species: species, isShiny: isShiny, specialForm: specialForm)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func picture(_ image: NSImage?) -> some View {
+        if let image {
+            Image(nsImage: image)
+                .interpolation(.none)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
         }
     }
 }
@@ -400,6 +410,12 @@ struct MenuBarPopoverView: View {
                     .opacity(isTabVisible ? 1 : 0)
                     .allowsHitTesting(isTabVisible)
                     .accessibilityHidden(!isTabVisible)
+                if let openFriend {
+                    FriendBoxView(friend: openFriend, uiState: uiState)
+                        .opacity(isPageOpen ? 0 : 1)
+                        .disabled(isPageOpen)
+                        .accessibilityHidden(isPageOpen)
+                }
                 if uiState.showsGuide {
                     GuideView(uiState: uiState)
                 } else if let detail = uiState.detailStack.last {
@@ -417,7 +433,10 @@ struct MenuBarPopoverView: View {
         }
     }
 
-    private var isTabVisible: Bool { uiState.detailStack.isEmpty && !uiState.showsGuide }
+    private var openFriend: FriendEntry? { store.state.friends.first { $0.id == uiState.friendBoxId } }
+    /// The guide or a detail page, which also cover a friend's list.
+    private var isPageOpen: Bool { !uiState.detailStack.isEmpty || uiState.showsGuide }
+    private var isTabVisible: Bool { openFriend == nil && !isPageOpen }
 
     private var tabArea: some View {
         VStack(spacing: 0) {
@@ -2000,10 +2019,11 @@ struct MenuBarPopoverView: View {
     // MARK: - Friends Tab (Cross-Platform Secret Gist)
 
     /// Saves the fields. They only go to the server while sharing is on.
-    private func applyShareSettings(shareTokens: Bool? = nil, savesPAT: Bool = false) {
+    private func applyShareSettings(shareTokens: Bool? = nil, shareBox: Bool? = nil, savesPAT: Bool = false) {
         store.updateFriendShareConfig(
             nickname: uiState.friendNicknameInput,
             shareTokens: shareTokens,
+            shareBox: shareBox,
             token: savesPAT && !uiState.friendTokenInput.isEmpty ? uiState.friendTokenInput : nil
         )
         if store.state.friendShare.sharingEnabled {
@@ -2038,6 +2058,14 @@ struct MenuBarPopoverView: View {
                 .font(.caption)
                 .onSubmit { applyShareSettings() }
         }
+        Toggle(
+            L("보유 포켓몬 모두 보여주기 (끄면 활동 파티만)", "Show all my Pokémon (off: roaming party only)"),
+            isOn: Binding(
+                get: { store.state.friendShare.shareBox ?? !store.state.friendShare.sharingEnabled },
+                set: { applyShareSettings(shareBox: $0) }
+            )
+        )
+        .font(.caption2)
         Toggle(
             L("오늘 사용량과 성장에 반영된 토큰도 친구에게 공유", "Also share today's tokens and tokens counted for growth"),
             isOn: Binding(
@@ -2083,6 +2111,17 @@ struct MenuBarPopoverView: View {
                 shareButton(L("공유 중지", "Stop Sharing"), tint: .orange, staysEnabled: true) { store.stopSharing() }
                 Spacer()
             }
+            if share.shareBox == nil {
+                Divider()
+                Text(L("보유 포켓몬도 친구에게 모두 보여줄까요? 지금은 활동 파티만 보여요.", "Show friends all your Pokémon? They only see your roaming party now."))
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    shareButton(L("모두 보여주기", "Show All"), tint: .teal) { applyShareSettings(shareBox: true) }
+                    shareButton(L("파티만", "Party Only"), tint: .secondary) { applyShareSettings(shareBox: false) }
+                    Spacer()
+                }
+            }
         } else {
             Text(L(
                 "친구가 내 코드로 내 포켓몬을 부를 수 있게 해요. 시작하기 전에는 내 프로필을 보내지 않아요.",
@@ -2091,8 +2130,8 @@ struct MenuBarPopoverView: View {
             .font(.caption)
             .fixedSize(horizontal: false, vertical: true)
             Text(L(
-                "보내는 것: 닉네임, 운영체제(macOS), 활동 파티(종, 레벨, 성별, 이로치, 폼), 도감과 이로치와 보유 수. 코드를 아는 사람은 누구나 볼 수 있고, 켜 두는 동안 파티가 바뀌면 자동으로 갱신돼요.",
-                "What is sent: your name, your system (macOS), your roaming party (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Anyone with the code can see it, and it updates by itself while sharing is on."
+                "보내는 것: 닉네임, 운영체제(macOS), 내 포켓몬(종, 레벨, 성별, 이로치, 폼), 도감과 이로치와 보유 수. 코드를 아는 사람은 누구나 볼 수 있고, 켜 두는 동안 바뀌면 자동으로 갱신돼요.",
+                "What is sent: your name, your system (macOS), your Pokémon (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Anyone with the code can see it, and it updates by itself while sharing is on."
             ))
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -2376,32 +2415,37 @@ struct MenuBarPopoverView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(prof.roaming.enumerated()), id: \.offset) { idx, rpet in
-                                if let sp = PokemonCatalog.shared.species(id: rpet.speciesId) {
-                                    let sform = rpet.activeFormId.flatMap { sp.specialForm(id: $0) }
-                                    VStack(spacing: 2) {
-                                        PokemonThumbnailView(
-                                            species: sp,
-                                            isShiny: rpet.isShiny,
-                                            specialForm: sform,
-                                            size: 38,
-                                            animated: true
-                                        )
-                                        Text("\(rpet.isShiny ? "✨" : "")\(sform?.displayName(for: sp) ?? sp.displayName)")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .lineLimit(1)
-                                        Text("\(rpet.gender.symbol) Lv.\(rpet.level)")
-                                            .font(.system(size: 9))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .frame(width: 62)
-                                    .padding(.vertical, 5)
-                                    .padding(.horizontal, 3)
+                                FriendPetCell(pet: rpet)
+                                    .frame(width: 68)
                                     .background(idx == 0 && friend.isVisiting ? Color.teal.opacity(0.18) : Color.primary.opacity(0.05))
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                                }
                             }
                         }
                     }
+                }
+
+                if prof.box != nil, prof.totalOwned > 0 {
+                    Button {
+                        uiState.friendBoxId = friend.id
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(L("보유 포켓몬 모두 보기 (\(prof.totalOwned)마리)", "See all Pokémon (\(prof.totalOwned))"))
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor.opacity(0.14))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if prof.hiddenCount > 0 {
+                    Text(FriendProfile.hiddenNote(prof.hiddenCount, isShared: false))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } else if let err = friend.lastError {
                 Text(err)
@@ -2456,7 +2500,7 @@ struct MenuBarPopoverView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    .help(L("친구 파티에서 본 포켓몬 (미포획)", "Seen in a friend's party (not caught)"))
+                    .help(L("친구에게서 본 포켓몬 (미포획)", "Seen with a friend (not caught)"))
                 }
                 Spacer()
                 Text("✨ \(store.state.discoveredShinyIds.count)")
@@ -2514,7 +2558,7 @@ struct MenuBarPopoverView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(seenOnly ? L("친구 파티에서 본 포켓몬 (미포획)", "Seen in a friend's party (not caught)") : "")
+                        .help(seenOnly ? L("친구에게서 본 포켓몬 (미포획)", "Seen with a friend (not caught)") : "")
                     }
                 }
                 .padding(.horizontal, 12)

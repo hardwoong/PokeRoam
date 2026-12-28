@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// A page opened from the Pokédex (species only) or from the party list (with one owned Pokémon).
+/// A page opened from the Pokédex (species only), from the party list (with one owned Pokémon),
+/// or from a friend's list (with the looks of the friend's Pokémon).
 struct PokemonDetail: Hashable {
     let speciesId: Int
     var petId: UUID? = nil
+    var friendPet: FriendRoamingPet? = nil
 }
 
 struct PokemonDetailView: View {
@@ -26,21 +28,7 @@ struct PokemonDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button {
-                    uiState.closeDetail()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left")
-                        Text(L("뒤로", "Back"))
-                    }
-                    .font(.caption.weight(.semibold))
-                    .padding(.vertical, 4)
-                    .padding(.trailing, 8)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-                .keyboardShortcut(.cancelAction)
+                PageBackButton { uiState.closeDetail() }
                 Spacer()
             }
             .padding(.horizontal, 14)
@@ -70,13 +58,16 @@ struct PokemonDetailView: View {
     private func hero(_ species: PokemonSpecies) -> some View {
         let known = knowledge(species.id)
         let tint = color(species.types.first?.colorHex ?? 0x888888)
-        let canShowShiny = pet == nil && store.state.discoveredShinyIds.contains(species.id)
-        let shiny = pet?.isShiny ?? (canShowShiny && uiState.detailShowsShiny)
+        let friendPet = detail.friendPet
+        let form = pet?.activeSpecialForm ?? friendPet?.activeFormId.flatMap { species.specialForm(id: $0) }
+        let gender = pet?.gender ?? friendPet?.gender ?? .genderless
+        let canShowShiny = pet == nil && friendPet == nil && store.state.discoveredShinyIds.contains(species.id)
+        let shiny = pet?.isShiny ?? friendPet?.isShiny ?? (canShowShiny && uiState.detailShowsShiny)
         return HStack(spacing: 14) {
             if known == .unknown {
                 PokemonSilhouetteView(species: species, size: 92).pictureCard(tint)
             } else {
-                PokemonFlipCard(species: species, isShiny: shiny, specialForm: pet?.activeSpecialForm, tint: tint)
+                PokemonFlipCard(species: species, isShiny: shiny, specialForm: form, tint: tint)
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -87,14 +78,14 @@ struct PokemonDetailView: View {
                     if known != .unknown { PokeballBadgeView(caught: known == .caught, size: 12) }
                 }
                 HStack(spacing: 5) {
-                    Text(known == .unknown ? "???" : (pet?.displayName ?? species.displayName))
+                    Text(known == .unknown ? "???" : (pet?.displayName ?? form?.displayName(for: species) ?? species.displayName))
                         .font(.title3.weight(.bold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    if let pet, pet.gender != .genderless {
-                        Text(pet.gender.symbol)
+                    if known != .unknown, gender != .genderless {
+                        Text(gender.symbol)
                             .font(.subheadline.weight(.bold))
-                            .foregroundStyle(pet.gender == .male ? .blue : .pink)
+                            .foregroundStyle(gender == .male ? .blue : .pink)
                     }
                     if shiny { Text("✨").font(.caption) }
                 }
@@ -185,7 +176,7 @@ struct PokemonDetailView: View {
                 }
             } else {
                 Text(known == .seen
-                    ? L("친구 파티에서 본 포켓몬이에요. 직접 만나면 설명이 열려요.", "Seen in a friend's party. Meet one yourself to read its entry.")
+                    ? L("친구에게서 본 포켓몬이에요. 직접 만나면 설명이 열려요.", "Seen with a friend. Meet one yourself to read its entry.")
                     : L("아직 만나지 못한 포켓몬이에요. 알에서 태어나거나 진화하면 도감이 채워져요.", "Not met yet. Hatch or evolve one to fill in its entry."))
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 struct ItemInventory: Codable, Equatable {
@@ -479,8 +480,11 @@ final class GameStore: ObservableObject {
     static let maxVisitingGuests: Int = 3
     private let saveURL: URL
     private var saveWorkItem: DispatchWorkItem?
-    private var lastAutoPublishAttempt: Date = .distantPast
-    private var lastPublishedSignature: String = ""
+    private var uploading: FriendProfile?  // Both without the time, to tell whether anything changed
+    private var lastPublished: FriendProfile?
+    private var publishItem: DispatchWorkItem?
+    private var partyWatch: AnyCancellable?
+    private var lastFriendsRefresh: Date = .distantPast
     private var profileSyncQueued = false
     private var abandonedLeft: [AbandonedProfile] = []  // Still to try in this round
     private var lastSocialDiaryTime: Date = .distantPast
@@ -544,6 +548,32 @@ final class GameStore: ObservableObject {
                 "Your starter \(roll.species.nameEn)\(roll.isShiny ? " ✨(Shiny!)" : "") joined!"
             ))
         }
+        // Whatever changes the Pokémon, friends get to see it. `state` changes all the time, so it is looked at once a second.
+        partyWatch = $state
+            .throttle(for: .seconds(1), scheduler: DispatchQueue.main, latest: true)
+            .map { $0.owned.map(PokemonLook.init) }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.publishLater(Self.publishDelay) } }
+    }
+
+    /// What friends notice at once. Levels follow with the next check.
+    private struct PokemonLook: Equatable {
+        let speciesId: Int, formId: String?, isShiny: Bool, isRoaming: Bool
+
+        init(_ pet: OwnedPokemon) {
+            (speciesId, formId, isShiny, isRoaming) = (pet.speciesId, pet.activeFormId, pet.isShiny, pet.isRoaming)
+        }
+    }
+
+    private static let publishDelay = 2.0  // Several changes in a row go up together
+    static var publishRetry = 60.0  // The tests do not wait that long
+
+    private func publishLater(_ seconds: Double) {
+        publishItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.publishMyProfile(force: false) } }
+        publishItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
     }
 
     var roamingPokemon: [OwnedPokemon] {
@@ -806,7 +836,6 @@ final class GameStore: ObservableObject {
         onPokemonHatched?(pet, roll.species)
         onOverlayConfigChanged?()
         saveNow()
-        publishMyProfile(force: false)
         return pet
     }
 
@@ -864,7 +893,6 @@ final class GameStore: ObservableObject {
         onPokemonHatched?(pet, roll.species)
         onOverlayConfigChanged?()
         saveNow()
-        publishMyProfile(force: false)
     }
 
     /// Returns the first eligible auto-evolution whose condition is currently satisfied (for manual ceremony button).
@@ -988,7 +1016,6 @@ final class GameStore: ObservableObject {
         onPokemonEvolved?(state.owned[idx], oldSpecies, newSpecies)
         onOverlayConfigChanged?()
         saveNow()
-        publishMyProfile(force: false)
     }
 
     // MARK: - Evolution Shop (Stones, Linking Cord, Dedicated Items)
@@ -1261,7 +1288,6 @@ final class GameStore: ObservableObject {
         }
         onOverlayConfigChanged?()
         saveNow()
-        publishMyProfile(force: false)
     }
 
     /// Promotes a Pokémon to the #1 lead slot (top of party + representative guest when visiting friends).
@@ -1281,7 +1307,6 @@ final class GameStore: ObservableObject {
         pushEvent(L("⭐ \(pet.displayName)을(를) 대표 포켓몬으로 지정!", "⭐ Set \(pet.displayName) as Lead Pokémon!"))
         onOverlayConfigChanged?()
         saveNow()
-        publishMyProfile(force: false)
     }
 
     /// Sends a Pokémon to the Professor in exchange for Gimmighoul Coins (returns held Everstone if any).
@@ -1311,7 +1336,6 @@ final class GameStore: ObservableObject {
         )
         onOverlayConfigChanged?()
         saveNow()
-        publishMyProfile(force: false)
         return refund
     }
 
@@ -1618,7 +1642,7 @@ final class GameStore: ObservableObject {
 
     func buildMyFriendProfile() -> FriendProfile {
         let nick = state.friendShare.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        let roamingList = roamingPokemon.map { pet in
+        func shown(_ pet: OwnedPokemon) -> FriendRoamingPet {
             FriendRoamingPet(
                 speciesId: pet.speciesId,
                 level: pet.level,
@@ -1627,6 +1651,10 @@ final class GameStore: ObservableObject {
                 activeFormId: pet.activeFormId
             )
         }
+        let party = roamingPokemon.prefix(FriendProfile.maxRoaming)
+        let partyIds = Set(party.map(\.id))
+        let rest = state.owned.filter { !partyIds.contains($0.id) }.map(shown)
+            .sorted { ($1.level, $0.speciesId) < ($0.level, $1.speciesId) }  // Highest level first
         return FriendProfile(
             version: 1,
             nickname: nick.isEmpty ? "트레이너" : nick,
@@ -1635,21 +1663,26 @@ final class GameStore: ObservableObject {
             discoveredCount: state.discoveredSpeciesIds.count,
             shinyCount: state.discoveredShinyIds.count,
             totalOwned: state.owned.count,
-            roaming: roamingList,
+            roaming: party.map(shown),
             todayTokens: state.friendShare.shareTokens ? todayTotalTokens : nil,
-            totalTokens: state.friendShare.shareTokens ? state.totalTokensTracked : nil
+            totalTokens: state.friendShare.shareTokens ? state.totalTokensTracked : nil,
+            box: state.friendShare.shareBox == true ? FriendBoxCode.encode(rest) : nil
         )
     }
 
     func updateFriendShareConfig(
         nickname: String,
         shareTokens: Bool? = nil,
+        shareBox: Bool? = nil,
         token: String?
     ) {
         let cleanNick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         state.friendShare.nickname = cleanNick.isEmpty ? "트레이너" : cleanNick
         if let shareTokens {
             state.friendShare.shareTokens = shareTokens
+        }
+        if let shareBox {
+            state.friendShare.shareBox = shareBox
         }
         if let token {
             FriendSyncService.shared.saveToken(token)
@@ -1681,6 +1714,7 @@ final class GameStore: ObservableObject {
     /// The only way sharing turns on. Until then my profile never leaves this Mac.
     func startSharing() {
         state.friendShare.sharingEnabled = true
+        state.friendShare.shareBox = state.friendShare.shareBox ?? true  // Listed above the start button, with a switch
         state.friendShare.lastPublishedAt = nil  // The code is shown again once this upload has arrived
         saveNow()
         publishMyProfile()
@@ -1704,7 +1738,7 @@ final class GameStore: ObservableObject {
             return
         }
         isPublishingProfile = true
-        lastPublishedSignature = ""
+        lastPublished = nil
         friendStatusMessage = L("서버의 프로필을 비우는 중…", "Clearing your profile on the server…")
         let code = state.friendShare.friendCode
         let secret = state.friendShare.deviceSecret
@@ -1776,6 +1810,7 @@ final class GameStore: ObservableObject {
     /// can never bring back a profile the user has just taken down.
     private func profileSyncFinished() {
         isPublishingProfile = false
+        uploading = nil
         if profileSyncQueued {
             profileSyncQueued = false
             if state.friendShare.sharingEnabled { publishMyProfile() } else { clearSharedProfile() }
@@ -1786,22 +1821,18 @@ final class GameStore: ObservableObject {
     func publishMyProfile(force: Bool = true) {
         guard mayUseFriendServer, state.friendShare.sharingEnabled else { return }
         let profile = buildMyFriendProfile()
-        // Lightweight change signature (ignores updatedAt) so auto-sync skips unchanged writes
-        var sigProfile = profile
-        sigProfile.updatedAt = 0
-        let sig = (try? String(data: JSONEncoder().encode(sigProfile), encoding: .utf8)) ?? ""
-
-        if !force {
-            guard Date().timeIntervalSince(lastAutoPublishAttempt) >= 180.0 else { return }
-            if !lastPublishedSignature.isEmpty && sig == lastPublishedSignature {
-                return
-            }
-        }
+        var content = profile
+        content.updatedAt = 0
         guard !isPublishingProfile else {
-            if force { profileSyncQueued = true }
+            if force {
+                profileSyncQueued = true
+            } else if content != uploading {
+                publishLater(Self.publishDelay)
+            }
             return
         }
-        lastAutoPublishAttempt = Date()
+        guard force || content != lastPublished else { return }
+        uploading = content
         isPublishingProfile = true
         if force { friendStatusMessage = L("파티를 동기화하는 중…", "Syncing party…") }
 
@@ -1827,7 +1858,7 @@ final class GameStore: ObservableObject {
                 }
                 self.state.friendShare.friendCode = finalCode
                 self.state.friendShare.lastPublishedAt = Date().timeIntervalSince1970
-                self.lastPublishedSignature = sig
+                self.lastPublished = content
 
                 // Keep legacy Gist updated in background if user already configured a GitHub PAT + Gist
                 if !token.isEmpty, existingGistId != nil, self.state.friendShare.sharingEnabled {
@@ -1852,6 +1883,7 @@ final class GameStore: ObservableObject {
                         "Your profile could not be uploaded. It will be tried again automatically. (\(error.localizedDescription))"
                     )
                 }
+                self.publishLater(Self.publishRetry)
             }
             self.profileSyncFinished()
         }
@@ -1957,12 +1989,18 @@ final class GameStore: ObservableObject {
         }
     }
 
+    /// When the friends come into view.
+    func refreshFriendsIfStale() {
+        if Date().timeIntervalSince(lastFriendsRefresh) >= 30 { refreshAllFriends() }
+    }
+
     func refreshAllFriends() {
         #if DEBUG
         if Self.isIsolatedDevRun { return }
         #endif
         guard !state.friends.isEmpty, !isRefreshingFriends else { return }
         isRefreshingFriends = true
+        lastFriendsRefresh = Date()
         let snapshot = state.friends
         Task {
             var anyVisitingChanged = false
@@ -2123,6 +2161,7 @@ final class GameStore: ObservableObject {
         // What to share is chosen on each computer. A save from another one never changes it.
         remote.friendShare.sharingEnabled = mine.sharingEnabled
         remote.friendShare.shareTokens = mine.shareTokens
+        remote.friendShare.shareBox = mine.shareBox
 
         // Earlier codes stay listed until their profiles are emptied, unless the save brings one of them back.
         // The list belongs to this computer: one in a backup may already be done, or in use elsewhere.
@@ -2142,7 +2181,7 @@ final class GameStore: ObservableObject {
                 abandonProfile(code: mine.friendCode, secret: mine.deviceSecret)
             }
         }
-        lastPublishedSignature = ""
+        lastPublished = nil
         saveNow()
         publishMyProfile()
         emptyAbandonedProfiles()
@@ -2162,7 +2201,7 @@ final class GameStore: ObservableObject {
 
     private func recordSeenFromFriendProfile(_ profile: FriendProfile) {
         var newlySeenNames: [String] = []
-        for rpet in profile.roaming {
+        for rpet in profile.roaming + profile.boxPets {
             let sid = rpet.speciesId
             if !state.discoveredSpeciesIds.contains(sid) && !state.seenSpeciesIds.contains(sid) {
                 state.seenSpeciesIds.insert(sid)
