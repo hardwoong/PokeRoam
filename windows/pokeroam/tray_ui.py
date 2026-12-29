@@ -8,7 +8,7 @@ import webbrowser
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import QRectF, Qt, QSize, QTimer
-from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -50,6 +50,8 @@ from .living_desktop import EXPEDITION_BY_ID, EXPEDITION_DESTINATIONS
 from .friend_sync import FriendEntry, hidden_note
 from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
+
+ROW_TEXT_WIDTH = 222  # Room for the name and the rarity in a row of the Home tab
 
 POKEBALL_GRID = [
     "................",
@@ -1565,12 +1567,21 @@ class DashboardWindow(QWidget):
         for n, pet in enumerate(shown):
             picked = pet.id in self._selected_exp_pets
             tag = L(" (타입 +10%)", " (Type +10%)") if pet.id in suits else ""
-            pbtn = QPushButton(f"{pet.display_name} Lv.{pet.level}{tag}")
+            rest = f" Lv.{pet.level}{tag}"
+            pbtn = QPushButton()
             pbtn.setStyleSheet(
                 "font-size: 10px; padding: 3px 6px; background: rgba(20,184,166,0.28); color: #5EEAD4; font-weight: bold;"
                 if picked
                 else "font-size: 10px; padding: 3px 6px;"
             )
+            # Two equal columns that never push the card wider than the window. A long name is cut, not the level.
+            pbtn.ensurePolished()
+            font = pbtn.fontMetrics()
+            room = max(30, 146 - font.horizontalAdvance(rest))
+            pbtn.setText(font.elidedText(pet.display_name, Qt.TextElideMode.ElideRight, room) + rest)
+            pbtn.setToolTip(pet.display_name)
+            pbtn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            prow.setColumnStretch(n % 2, 1)
             pid = pet.id
             def _toggle_pick(_c=False, p_id=pid) -> None:
                 if p_id in self._selected_exp_pets:
@@ -1605,7 +1616,7 @@ class DashboardWindow(QWidget):
 
     def _make_pet_row(self, pet: OwnedPokemon, sp: PokemonSpecies) -> QFrame:
         from .detail_view import on_click
-        from .owned_view import action_buttons, roam_widget, trade_note
+        from .owned_view import action_buttons, button_lines, roam_widget, trade_note
         active_form = pet.active_special_form
         row = QFrame()
         row.setObjectName("petRow")
@@ -1649,11 +1660,14 @@ class DashboardWindow(QWidget):
             g_html = " <span style='color:#60A5FA;font-weight:bold;'>♂</span>"
         elif pet.gender == "female":
             g_html = " <span style='color:#F472B6;font-weight:bold;'>♀</span>"
-        name_lbl = QLabel(
-            f"<b>{f_icon}{pet.display_name}</b> <span style='color:#7C8596;'>›</span>{lead_html}{g_html}{shiny}  "
-            f"<span style='color:#9AA4B2;'>Lv.{pet.level}</span> "
-            f"<span style='background:rgba(255,255,255,0.08);color:#9AA4B2;font-size:9px;padding:1px 4px;border-radius:4px;'>{pet.nature_display}</span>"
-        )
+        def headline(name: str) -> str:
+            return (
+                f"<b>{f_icon}{name}</b> <span style='color:#7C8596;'>›</span>{lead_html}{g_html}{shiny}  "
+                f"<span style='color:#9AA4B2;'>Lv.{pet.level}</span> "
+                f"<span style='background:rgba(255,255,255,0.08);color:#9AA4B2;font-size:9px;padding:1px 4px;border-radius:4px;'>{pet.nature_display}</span>"
+            )
+
+        name_lbl = QLabel(headline(pet.display_name))
         name_lbl.setStyleSheet("font-size: 12px;")
         name_lbl.setToolTip(L("클릭해서 상세페이지 보기", "Click to open its page"))
         on_click(name_lbl, lambda p=pet: self._detail.open(p.species_id, p.id))
@@ -1661,6 +1675,14 @@ class DashboardWindow(QWidget):
         rarity_lbl.setStyleSheet(
             f"font-size: 10px; padding: 1px 6px; border-radius: 6px; background: rgba(255,255,255,0.08); color: {sp.rarity_color_hex};"
         )
+        # A long name is cut, so that the row never gets wider than the window
+        over = name_lbl.sizeHint().width() + rarity_lbl.sizeHint().width() - ROW_TEXT_WIDTH
+        if over > 0:
+            bold = QFont(name_lbl.font())
+            bold.setBold(True)
+            metrics = QFontMetrics(bold)
+            room = max(30, metrics.horizontalAdvance(pet.display_name) - over)
+            name_lbl.setText(headline(metrics.elidedText(pet.display_name, Qt.TextElideMode.ElideRight, room)))
         top.addWidget(name_lbl)
         top.addStretch()
         top.addWidget(rarity_lbl)
@@ -1711,13 +1733,7 @@ class DashboardWindow(QWidget):
         if note:
             outer.addWidget(note)
         else:
-            buttons = action_buttons(self.store, pet, sp)
-            if buttons:
-                act_row = QHBoxLayout()
-                act_row.setSpacing(5)
-                for button in buttons:
-                    act_row.addWidget(button)
-                act_row.addStretch()
+            for act_row in button_lines(action_buttons(self.store, pet, sp), width=310):
                 outer.addLayout(act_row)
         return row
 

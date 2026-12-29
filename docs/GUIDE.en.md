@@ -191,7 +191,7 @@ Kyurem, Necrozma, and Calyrex fuse with another Pokémon, as in the original gam
 | **Ultranecrozium Z** | A fused Necrozma → Ultra Necrozma |
 | **Reins of Unity** | Calyrex + Glastrier → Ice Rider Calyrex<br>Calyrex + Spectrier → Shadow Rider Calyrex |
 
-1. Buy the item in the `Evolution` section of the shop. It is never used up, so you only buy it once.
+1. Buy the item in the `Evolution` section of the shop. Fusion items are permanent.
 2. On the Party tab, click Kyurem, Necrozma, or Calyrex and press `Fuse`. If you have several partners, it takes the one with the highest level among those that are resting.
 3. Press `Separate` to get the partner back with the same level and history. It comes back resting.
 

@@ -122,8 +122,13 @@ def fused_row(store: GameStore, pet: OwnedPokemon) -> Optional[QHBoxLayout]:
 
 
 def _fusion_button(text: str, action: Callable[[], None]) -> QPushButton:
-    button = QPushButton(text)
+    button = QPushButton()
     button.setStyleSheet("font-size: 10px; padding: 3px 7px; background: rgba(99,102,241,0.28); color: #C7D2FE;")
+    button.ensurePolished()
+    shown = button.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, 290)  # One line of the page
+    button.setText(shown)
+    if shown != text:
+        button.setToolTip(text)
     button.clicked.connect(lambda _checked=False: action())
     return button
 
@@ -294,7 +299,7 @@ def care_card(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies, asks: boo
                                      lambda: sent_away() if store.send_to_professor(pet.id) is not None else None))
             box.addLayout(confirm)
         else:
-            line.addWidget(_small(L(f"박사님께 보내기 (+{coins} 코인)", f"Send to Professor (+{coins} Coins)"), "transparent", GRAY, lambda: ask(True)))
+            line.addWidget(_small(L(f"박사님께 보내기 (+{coins} 코인)", f"Send to Professor (+{coins})"), "transparent", GRAY, lambda: ask(True)))
     note = trade_note(store, pet)
     fused = fused_row(store, pet)
     if note:
@@ -302,7 +307,7 @@ def care_card(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies, asks: boo
     elif fused:
         box.addLayout(fused)
     else:
-        for row in _lines(action_buttons(store, pet, sp), width=330):
+        for row in button_lines(action_buttons(store, pet, sp), width=330):
             box.addLayout(row)
     return card
 
@@ -314,7 +319,7 @@ def _small(text: str, background: str, color: str, action: Callable[[], None]) -
     return button
 
 
-def _lines(buttons: List[QPushButton], width: int) -> List[QHBoxLayout]:
+def button_lines(buttons: List[QPushButton], width: int) -> List[QHBoxLayout]:
     """Puts buttons next to each other and starts a new line when there is no more room."""
     lines: List[QHBoxLayout] = []
     used = width

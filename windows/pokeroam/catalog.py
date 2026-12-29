@@ -39,14 +39,14 @@ EVO_CATEGORY_TITLE_KO: Dict[str, str] = {
     "stone": "진화의 돌",
     "trade": "통신교환",
     "special": "전용 진화 도구",
-    "fusion": "합체 도구 (한 번 사면 계속 써요)",
+    "fusion": "합체 도구 (영구)",
 }
 
 EVO_CATEGORY_TITLE_EN: Dict[str, str] = {
     "stone": "Evolution Stones",
     "trade": "Trade Evolution",
     "special": "Special Evolution Items",
-    "fusion": "Fusion Items (yours for good)",
+    "fusion": "Fusion Items (permanent)",
 }
 
 

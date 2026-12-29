@@ -203,7 +203,7 @@ enum EvoItemCategory: String, CaseIterable {
         case .stone: return "진화의 돌"
         case .trade: return "통신교환"
         case .special: return "전용 진화 도구"
-        case .fusion: return "합체 도구 (한 번 사면 계속 써요)"
+        case .fusion: return "합체 도구 (영구)"
         }
     }
 
@@ -212,7 +212,7 @@ enum EvoItemCategory: String, CaseIterable {
         case .stone: return L("진화의 돌", "Evolution Stones")
         case .trade: return L("통신교환", "Trade Evolution")
         case .special: return L("전용 진화 도구", "Special Evolution Items")
-        case .fusion: return L("합체 도구 (한 번 사면 계속 써요)", "Fusion Items (yours for good)")
+        case .fusion: return L("합체 도구 (영구)", "Fusion Items (permanent)")
         }
     }
 }
