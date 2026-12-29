@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 
 /// Special forms without 8-direction sprites. Gigantamax forms come as one still battle picture (PokéAPI, 96x96,
-/// Black/White style). Mega forms are in `Resources/forms`, drawn as coarsely as the walking sprites:
+/// Black/White style). Mega forms and fusions are in `Resources/forms`, drawn as coarsely as the walking sprites:
 /// `_walk` has four steps (columns) facing down, left, right and up (rows), `_still` is one small picture facing left.
 /// All of them become the idle, walk, hop and sleep loops the desktop needs.
 enum FrontArt {
@@ -107,8 +107,9 @@ enum FrontArt {
         return clips
     }
 
-    /// A glow as a pixel outline around the body: crimson for Gigantamax, rainbow for Mega Evolution.
+    /// A glow as a pixel outline around the body: crimson for Gigantamax, rainbow for Mega Evolution, none for fusions.
     static func outlined(_ image: CGImage, kind: SpecialFormKind, growing pad: Int = 0) -> CGImage {
+        guard kind != .fusion else { return image }
         let w = image.width + pad * 2, h = image.height + pad * 2
         var result: CGImage?
         _ = draw(w, h) { ctx in
@@ -172,7 +173,8 @@ enum FrontArt {
 extension PokemonSpriteSet {
     /// Gives walking sprites of a special form the same glow as the battle pictures.
     func glowing(_ kind: SpecialFormKind) -> PokemonSpriteSet {
-        PokemonSpriteSet(speciesId: speciesId, isShiny: isShiny, clips: clips.mapValues { clip in
+        if kind == .fusion { return self }
+        return PokemonSpriteSet(speciesId: speciesId, isShiny: isShiny, clips: clips.mapValues { clip in
             ParsedAnimClip(
                 name: clip.name, frameWidth: clip.frameWidth, frameHeight: clip.frameHeight, durations: clip.durations,
                 frames: clip.frames.map { row in row.map { FrontArt.outlined($0, kind: kind) } }

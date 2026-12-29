@@ -245,6 +245,45 @@ def add_form_pictures(catalog, pokemon_csv):
                 form["frontSpriteId"] = form["artworkId"]
 
 
+# Fusions of the original games: species, SpriteCollab form, PokeAPI form, partner, key item, names.
+# Ultra Necrozma has no partner of its own: it is reached from the other two. The names are those of the Pokedex and,
+# for Calyrex, of the cards.
+FUSIONS = [
+    (646, "0001", "kyurem-black", 644, "dna-splicers", "블랙큐레무", "Black Kyurem"),
+    (646, "0002", "kyurem-white", 643, "dna-splicers", "화이트큐레무", "White Kyurem"),
+    (800, "0001", "necrozma-dusk", 791, "n-solarizer", "네크로즈마 황혼의 갈기", "Dusk Mane Necrozma"),
+    (800, "0002", "necrozma-dawn", 792, "n-lunarizer", "네크로즈마 새벽의 날개", "Dawn Wings Necrozma"),
+    (800, "0003", "necrozma-ultra", None, "ultranecrozium-z", "울트라네크로즈마", "Ultra Necrozma"),
+    (898, "0001", "calyrex-ice", 896, "reins-of-unity", "백마 버드렉스", "Ice Rider Calyrex"),
+    (898, "0002", "calyrex-shadow", 897, "reins-of-unity", "흑마 버드렉스", "Shadow Rider Calyrex"),
+]
+
+
+def add_fusions(catalog, pokemon_csv, tracker):
+    """Adds the fused forms. Those without a walking sprite are drawn from `Resources/forms`, like the Mega forms."""
+    ids = {row["identifier"]: int(row["id"]) for row in csv.DictReader(io.StringIO(pokemon_csv))}
+    by_id = {species["id"]: species for species in catalog}
+    for sid, fid, identifier, partner, item, name_ko, name_en in FUSIONS:
+        entry = tracker.get(f"{sid:04d}", {}).get("subgroups", {}).get(fid, {})
+        walks = has_valid_sprite(entry)
+        shiny = walks and has_valid_sprite((entry.get("subgroups") or {}).get("0001"))
+        form = {
+            "formId": f"fusion_{fid}",
+            "kind": "fusion",
+            "nameKo": name_ko,
+            "englishName": name_en,
+            "spritePath": f"{sid:04d}/{fid}" if walks else None,
+            "shinyPath": f"{sid:04d}/{fid}/0001" if shiny else None,
+            "hasCustomSprite": walks,
+            "artworkId": ids[identifier],
+            "partnerId": partner,
+            "itemId": item,
+        }
+        if not walks:
+            form["frontSpriteId"] = form["artworkId"]
+        by_id[sid]["specialForms"].append(form)
+
+
 def build_evolution_edge(cid, evo_rows, items_by_id, child_stage, child_has_further, parent_lvl):
     """
     Produces a rich evolution edge:
@@ -633,6 +672,7 @@ def main():
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     pokemon_csv = fetch_text(POKEMON_CSV_URL)
     add_form_pictures(catalog, pokemon_csv)
+    add_fusions(catalog, pokemon_csv, tracker)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
 

@@ -257,7 +257,7 @@ class PokemonDetailPage(QWidget):
             box.addWidget(self._pet_card(pet))
         if friend:
             from .trade_view import request_widget
-            box.addWidget(request_widget(self.store, friend, lambda want=self._friend_pet: self.on_trade(friend.id, want)))
+            box.addWidget(request_widget(self.store, friend, self._friend_pet, lambda want=self._friend_pet: self.on_trade(friend.id, want)))
         box.addWidget(self._entry_card(species))
         box.addWidget(self._evolution_card(species))
         box.addWidget(self._expedition_card(species))
@@ -361,6 +361,8 @@ class PokemonDetailPage(QWidget):
         return (
             self._asks_send_away, pet.is_roaming, party[0].id if party else None, len(store.owned) > 1,
             store.is_on_expedition(pet.id), store.is_in_trade(pet.id), pet.is_holding_everstone, tuple(pet.unlocked_form_ids),
+            store.fused_host(pet.id) and store.can_separate(store.fused_host(pet.id)), store.can_separate(pet),
+            [(form.form_id, p.id, p.level) for form, p in store.fusions(pet)],
             repr(store.inventory), store.coins >= 999, store.settings.manual_hatch_and_evo and repr(store.ready_auto_evolution(pet)),
         )
 

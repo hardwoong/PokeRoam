@@ -17,6 +17,7 @@ from .catalog import (
     ALL_EVO_ITEMS,
     DUPLICATE_HATCH_COIN_BONUS,
     EVO_ITEM_BY_ID,
+    FUSION_ITEMS,
     GENDER_SYMBOL,
     RELEASE_COIN_REFUND,
     EvoShopItemDef,
@@ -41,6 +42,7 @@ from .friend_sync import (
     extract_friend_code,
     normalized_source,
 )
+from .fusion import FusionMixin
 from .l10n import L, is_english, set_language
 from .trades import TradeMixin, looks
 from .living_desktop import (
@@ -178,6 +180,7 @@ class OwnedPokemon:
     friendship: float = 0.0
     steps_walked: int = 0
     mastery_reward_claimed: bool = False
+    fused_partner_id: Optional[str] = None  # The Pokémon it is fused with, which stays in `owned` too
 
     def __post_init__(self) -> None:
         if self.gender is None:
@@ -297,6 +300,8 @@ class OwnedPokemon:
         }
         if self.active_form_id is not None:
             d["activeFormId"] = self.active_form_id
+        if self.fused_partner_id is not None:
+            d["fusedPartnerId"] = self.fused_partner_id
         return d
 
     @classmethod
@@ -317,6 +322,7 @@ class OwnedPokemon:
             friendship=float(d.get("friendship", 0.0)),
             steps_walked=int(d.get("stepsWalked", 0)),
             mastery_reward_claimed=bool(d.get("masteryRewardClaimed", False)),
+            fused_partner_id=str(d["fusedPartnerId"]) if d.get("fusedPartnerId") else None,
         )
 
 
@@ -455,7 +461,7 @@ class RecentEvent:
     timestamp: float
 
 
-class GameStore(TradeMixin):
+class GameStore(TradeMixin, FusionMixin):
     def __init__(self, save_path: Optional[Path] = None) -> None:
         self.save_path: Path = save_path or (get_app_data_dir() / "state.json")
         self.owned: List[OwnedPokemon] = []
@@ -561,6 +567,7 @@ class GameStore(TradeMixin):
                 self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
                 self.mini_game_stats = load_stats(d.get("miniGameStats"))
                 self._load_trades(d.get("trades"))
+                self._repair_fusions()
                 for f in self.friends:
                     if f.cached_profile:
                         for rpet in f.cached_profile.roaming:
@@ -1057,8 +1064,9 @@ class GameStore(TradeMixin):
         self._emit_state_changed()
 
     def buy_evo_item(self, item_id: str) -> bool:
-        item = EVO_ITEM_BY_ID.get(item_id)
-        if item is None or self.coins < item.price:
+        key = next((x for x in FUSION_ITEMS if x.item_id == item_id), None)
+        item = EVO_ITEM_BY_ID.get(item_id) or key
+        if item is None or self.coins < item.price or (key and self.inventory.count(item_id) > 0):
             return False
         self.coins -= item.price
         self.inventory.evo_items[item_id] = self.inventory.count(item_id) + 1
@@ -1185,7 +1193,7 @@ class GameStore(TradeMixin):
         if form.form_id in pet.unlocked_form_ids:
             self.set_active_form(pet_id, form.form_id)
             return True
-        if self.is_in_trade(pet_id):
+        if self.is_in_trade(pet_id) or form.kind == "fusion":  # That takes another Pokémon: see `fuse`
             return False
         if form.kind == "mega":
             if self.inventory.mega_stones <= 0:
@@ -1198,7 +1206,7 @@ class GameStore(TradeMixin):
 
         pet.unlocked_form_ids.append(form.form_id)
         pet.active_form_id = form.form_id
-        icon = "💎" if form.kind == "mega" else "🌋"
+        icon = form.icon
         sp = PokemonCatalog.shared().species(pet.species_id)
         fname = form.display_name(sp) if sp else form.name_ko
         self.push_event(L(f"{icon} {form.name_ko} 해금!", f"{icon} Unlocked {fname}!"))
@@ -1314,7 +1322,7 @@ class GameStore(TradeMixin):
         return True
 
     def toggle_roaming(self, pet_id: str) -> None:
-        if self.is_on_expedition(pet_id):
+        if self.is_away(pet_id):
             return
         target = next((p for p in self.owned if p.id == pet_id), None)
         if target is None:
@@ -1334,7 +1342,7 @@ class GameStore(TradeMixin):
         self._emit_state_changed()
 
     def set_lead_pokemon(self, pet_id: str) -> None:
-        if self.is_on_expedition(pet_id):
+        if self.is_away(pet_id):
             return
         idx = next((i for i, p in enumerate(self.owned) if p.id == pet_id), None)
         if idx is None:
@@ -1355,7 +1363,7 @@ class GameStore(TradeMixin):
         self._emit_state_changed()
 
     def send_to_professor(self, pet_id: str) -> Optional[int]:
-        if len(self.owned) <= 1 or self.is_on_expedition(pet_id) or self.is_in_trade(pet_id):
+        if len(self.owned) <= 1 or self.is_on_expedition(pet_id) or self.is_in_trade(pet_id) or self.is_fused(pet_id):
             return None
         idx = next((i for i, p in enumerate(self.owned) if p.id == pet_id), None)
         if idx is None:
@@ -1440,7 +1448,7 @@ class GameStore(TradeMixin):
 
     @property
     def expedition_eligible_pokemon(self) -> List[OwnedPokemon]:
-        return [p for p in self.tradable_pokemon if not p.is_roaming]
+        return [p for p in self.owned if not p.is_roaming and not self.is_away(p.id) and not self.is_in_trade(p.id)]
 
     def start_expedition(self, destination_id: str, pokemon_ids: List[str]) -> bool:
         if self.active_expedition is not None:
@@ -1448,7 +1456,7 @@ class GameStore(TradeMixin):
         dest = EXPEDITION_BY_ID.get(destination_id)
         if dest is None:
             return False
-        owned_rested = {p.id for p in self.owned if not p.is_roaming and not self.is_in_trade(p.id)}
+        owned_rested = {p.id for p in self.expedition_eligible_pokemon}
         valid = [pid for pid in pokemon_ids[:3] if pid in owned_rested]
         if not valid:
             return False

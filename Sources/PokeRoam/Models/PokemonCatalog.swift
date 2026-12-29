@@ -93,11 +93,21 @@ enum PokemonRarity: String, Codable, CaseIterable {
 enum SpecialFormKind: String, Codable, Hashable {
     case mega
     case gmax
+    case fusion
+
+    var icon: String {
+        switch self {
+        case .mega: return "💎"
+        case .gmax: return "🌋"
+        case .fusion: return "🧬"
+        }
+    }
 
     var labelKo: String {
         switch self {
         case .mega: return "메가진화"
         case .gmax: return "거다이맥스"
+        case .fusion: return "합체"
         }
     }
 
@@ -105,6 +115,7 @@ enum SpecialFormKind: String, Codable, Hashable {
         switch self {
         case .mega: return L("메가진화", "Mega Evolution")
         case .gmax: return L("거다이맥스", "Gigantamax")
+        case .fusion: return L("합체", "Fusion")
         }
     }
 }
@@ -121,6 +132,11 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     var frontSpriteId: Int?
     /// PokéAPI id of the official artwork.
     var artworkId: Int?
+    /// Only where the English name does not follow from the species.
+    var englishName: String?
+    /// Fusions: the species it fuses with, and the key item for it.
+    var partnerId: Int?
+    var itemId: String?
 
     var id: String { formId }
     var usesFrontArt: Bool { frontSpriteId != nil }
@@ -128,6 +144,7 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     var hasOwnArt: Bool { hasCustomSprite || usesFrontArt }
 
     func nameEn(for species: PokemonSpecies) -> String {
+        if let englishName { return englishName }
         if kind == .gmax { return "Gigantamax \(species.nameEn)" }
         if nameKo.hasPrefix("원시") { return "Primal \(species.nameEn)" }
         for suffix in [" X", " Y", " Z"] where nameKo.hasSuffix(suffix) {
@@ -179,12 +196,14 @@ enum EvoItemCategory: String, CaseIterable {
     case stone
     case trade
     case special
+    case fusion
 
     var titleKo: String {
         switch self {
         case .stone: return "진화의 돌"
         case .trade: return "통신교환"
         case .special: return "전용 진화 도구"
+        case .fusion: return "합체 도구 (한 번 사면 계속 써요)"
         }
     }
 
@@ -193,6 +212,7 @@ enum EvoItemCategory: String, CaseIterable {
         case .stone: return L("진화의 돌", "Evolution Stones")
         case .trade: return L("통신교환", "Trade Evolution")
         case .special: return L("전용 진화 도구", "Special Evolution Items")
+        case .fusion: return L("합체 도구 (한 번 사면 계속 써요)", "Fusion Items (yours for good)")
         }
     }
 }

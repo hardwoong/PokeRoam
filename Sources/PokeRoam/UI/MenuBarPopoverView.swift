@@ -1325,7 +1325,7 @@ struct MenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         if let form = activeForm {
-                            ItemSpriteView(kind: form.kind == .mega ? .megaStone : .maxSoup, size: 13)
+                            FormIconView(form: form, size: 13)
                         }
                         Button {
                             uiState.openDetail(PokemonDetail(speciesId: pet.speciesId, petId: pet.id))
@@ -1635,7 +1635,8 @@ struct MenuBarPopoverView: View {
         let recommendedEvo = store.recommendedEvoItemsForOwned()
         let megaTargets = ownedNamesNeedingSpecialForm(.mega)
         let gmaxTargets = ownedNamesNeedingSpecialForm(.gmax)
-        let totalRecommended = recommendedEvo.count + (megaTargets.isEmpty ? 0 : 1) + (gmaxTargets.isEmpty ? 0 : 1)
+        let fusionItems = store.recommendedFusionItems()
+        let totalRecommended = recommendedEvo.count + fusionItems.count + (megaTargets.isEmpty ? 0 : 1) + (gmaxTargets.isEmpty ? 0 : 1)
 
         // Recommended section for currently owned Pokémon (includes Mega Stone, Max Soup, and 26 Evo Items!)
         VStack(alignment: .leading, spacing: 6) {
@@ -1678,6 +1679,9 @@ struct MenuBarPopoverView: View {
                     let targetNames = ownedNamesUsingEvoItem(item.id)
                     evoShopRow(item: item, subtitleOverride: L("사용 가능: \(targetNames.joined(separator: ", "))", "Usable on: \(targetNames.joined(separator: ", "))"), highlight: true)
                 }
+                ForEach(fusionItems, id: \.item.id) { fusion in
+                    evoShopRow(item: fusion.item, subtitleOverride: L("사용 가능: \(fusion.use)", "Usable on: \(fusion.use)"), highlight: true)
+                }
             }
         }
         .padding(10)
@@ -1695,9 +1699,9 @@ struct MenuBarPopoverView: View {
             generalShopRow(item: .maxSoup, subtitleOverride: nil, highlight: false)
         }
 
-        // Full 26 Evolution Items grouped by category
+        // Full 26 Evolution Items grouped by category, then what fuses two Pokémon
         ForEach(EvoItemCategory.allCases, id: \.self) { category in
-            let items = PokemonCatalog.allEvoItems.filter { $0.category == category }
+            let items = (PokemonCatalog.allEvoItems + PokemonCatalog.fusionItems).filter { $0.category == category }
             VStack(alignment: .leading, spacing: 6) {
                 Text(category.title)
                     .font(.caption.weight(.bold))
@@ -1742,6 +1746,7 @@ struct MenuBarPopoverView: View {
     private func evoShopRow(item: EvoShopItemDef, subtitleOverride: String?, highlight: Bool) -> some View {
         let canAfford = store.state.coins >= item.price
         let ownedCount = store.state.inventory.count(of: item.id)
+        let isKeyItem = item.category == .fusion
 
         return HStack(spacing: 10) {
             EvoItemSpriteView(slug: item.id, size: 24)
@@ -1754,7 +1759,7 @@ struct MenuBarPopoverView: View {
                     Text(item.displayName)
                         .font(.subheadline.weight(.semibold))
                     if ownedCount > 0 {
-                        Text(L("보유 x\(ownedCount)", "Owned x\(ownedCount)"))
+                        Text(isKeyItem ? L("보유 중", "Owned") : L("보유 x\(ownedCount)", "Owned x\(ownedCount)"))
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
@@ -1767,29 +1772,39 @@ struct MenuBarPopoverView: View {
                     .font(.caption2)
                     .foregroundStyle(highlight ? .teal : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if isKeyItem, !highlight {
+                    ForEach(PokemonCatalog.shared.fusionRecipes(item.id), id: \.self) { recipe in
+                        Text(recipe)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.teal)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 4) {
-                Button {
-                    store.buyEvoItem(item.id)
-                } label: {
-                    HStack(spacing: 3) {
-                        ItemSpriteView(kind: .gimmighoulCoin, size: 13)
-                        Text("\(item.price)")
+                if !isKeyItem || ownedCount == 0 {
+                    Button {
+                        store.buyEvoItem(item.id)
+                    } label: {
+                        HStack(spacing: 3) {
+                            ItemSpriteView(kind: .gimmighoulCoin, size: 13)
+                            Text("\(item.price)")
+                        }
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
+                        .foregroundStyle(canAfford ? .orange : .secondary)
+                        .clipShape(Capsule())
                     }
-                    .font(.caption.monospacedDigit().weight(.bold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(canAfford ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.14))
-                    .foregroundStyle(canAfford ? .orange : .secondary)
-                    .clipShape(Capsule())
+                    .buttonStyle(.plain)
+                    .disabled(!canAfford)
                 }
-                .buttonStyle(.plain)
-                .disabled(!canAfford)
 
-                if ownedCount > 0 {
+                if ownedCount > 0, !isKeyItem {
                     let refund = max(1, item.price / 2)
                     Button {
                         _ = store.sellEvoItem(item.id)

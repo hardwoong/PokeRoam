@@ -1,6 +1,6 @@
 """Desktop loops for special forms without 8-direction sprites, and the glow of all special forms.
 
-Gigantamax forms come as one still battle picture (PokeAPI, 96x96). Mega forms are in `Resources/forms`, drawn as
+Gigantamax forms come as one still battle picture (PokeAPI, 96x96). Mega forms and fusions are in `Resources/forms`, drawn as
 coarsely as the walking sprites.
 
 Everything here works on QImage, so it may run outside the GUI thread.
@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QTransform
 
 # Battle art is finer than the walking sprites, so one art pixel is drawn smaller than a sprite pixel.
 # Gigantamax Pokémon tower over the party; Mega Pokémon are about as big as a fully evolved one.
-DENSITY = {"gmax": 0.75, "mega": 0.5}
+DENSITY = {"gmax": 0.75, "mega": 0.5, "fusion": 0.5}
 CRIMSON = QColor(214, 28, 78)
 # Top to bottom: the rainbow of the Mega Evolution symbol.
 RAINBOW = (QColor(244, 98, 160), QColor(250, 190, 74), QColor(110, 214, 122), QColor(74, 176, 246), QColor(164, 112, 246))
@@ -80,7 +80,9 @@ def trimmed(images: List[QImage]) -> List[QImage]:
 
 
 def outlined(image: QImage, kind: str, pad: int = 0) -> QImage:
-    """A glow as a pixel outline around the body: crimson for Gigantamax, rainbow for Mega Evolution."""
+    """A glow as a pixel outline around the body: crimson for Gigantamax, rainbow for Mega Evolution, none for fusions."""
+    if kind == "fusion":
+        return image
     base = _canvas(image.width() + pad * 2, image.height() + pad * 2)
     p = QPainter(base)
     p.drawImage(pad, pad, image)

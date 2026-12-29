@@ -124,6 +124,8 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
     var friendship: Double = 0.0
     var stepsWalked: Int = 0
     var masteryRewardClaimed: Bool = false
+    /// The Pokémon it is fused with, which stays in `owned` too.
+    var fusedPartnerId: UUID? = nil
 
     init(
         id: UUID,
@@ -181,6 +183,7 @@ struct OwnedPokemon: Codable, Identifiable, Equatable {
         friendship = try c.decodeIfPresent(Double.self, forKey: .friendship) ?? 0.0
         stepsWalked = try c.decodeIfPresent(Int.self, forKey: .stepsWalked) ?? 0
         masteryRewardClaimed = try c.decodeIfPresent(Bool.self, forKey: .masteryRewardClaimed) ?? false
+        fusedPartnerId = (try? c.decodeIfPresent(UUID.self, forKey: .fusedPartnerId)) ?? nil
     }
 
     var activeSpecialForm: PokemonSpecialForm? {
@@ -533,6 +536,7 @@ final class GameStore: ObservableObject {
                 migrated.inventory.shinyCharms = max(migrated.inventory.shinyCharms, 1)
                 migrated.nextEggShinyBoost = false
             }
+            migrated.repairFusions()
             self.state = migrated
             L10n.currentLanguage = migrated.settings.language
         } else {
@@ -1036,8 +1040,9 @@ final class GameStore: ObservableObject {
 
     @discardableResult
     func buyEvoItem(_ itemId: String) -> Bool {
-        guard let def = PokemonCatalog.evoItemById[itemId],
-              state.coins >= def.price else {
+        let key = PokemonCatalog.fusionItems.first { $0.id == itemId }
+        guard let def = PokemonCatalog.evoItemById[itemId] ?? key,
+              state.coins >= def.price, key == nil || state.inventory.count(of: itemId) == 0 else {
             return false
         }
         state.coins -= def.price
@@ -1170,14 +1175,16 @@ final class GameStore: ObservableObject {
         case .gmax:
             guard state.inventory.maxSoups > 0 else { return false }
             state.inventory.maxSoups -= 1
+        case .fusion:
+            return false  // Takes another Pokémon: see `fuse`
         }
         state.owned[idx].unlockedFormIds.append(form.formId)
         state.owned[idx].activeFormId = form.formId
         let sp = PokemonCatalog.shared.species(id: state.owned[idx].speciesId)
         let formName = sp.map { form.displayName(for: $0) } ?? form.nameKo
         pushEvent(L(
-            "\(form.kind == .mega ? "💎" : "🌋") \(form.nameKo) 해금!",
-            "\(form.kind == .mega ? "💎" : "🌋") Unlocked \(formName)!"
+            "\(form.kind.icon) \(form.nameKo) 해금!",
+            "\(form.kind.icon) Unlocked \(formName)!"
         ))
         onPokemonTransformed?(state.owned[idx], form)
         onOverlayConfigChanged?()
@@ -1288,7 +1295,7 @@ final class GameStore: ObservableObject {
     }
 
     func toggleRoaming(for petId: UUID) {
-        guard !isOnExpedition(petId) else { return }
+        guard !isAway(petId) else { return }
         guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
         if state.owned[idx].isRoaming {
             state.owned[idx].isRoaming = false
@@ -1307,7 +1314,7 @@ final class GameStore: ObservableObject {
 
     /// Promotes a Pokémon to the #1 lead slot (top of party + representative guest when visiting friends).
     func setLeadPokemon(_ petId: UUID) {
-        guard !isOnExpedition(petId) else { return }
+        guard !isAway(petId) else { return }
         guard let idx = state.owned.firstIndex(where: { $0.id == petId }) else { return }
         var pet = state.owned.remove(at: idx)
         if !pet.isRoaming {
@@ -1329,7 +1336,7 @@ final class GameStore: ObservableObject {
     @discardableResult
     func sendToProfessor(petId: UUID) -> Int? {
         guard state.owned.count > 1,
-              !isOnExpedition(petId), !isInTrade(petId),
+              !isOnExpedition(petId), !isInTrade(petId), !isFused(petId),
               let idx = state.owned.firstIndex(where: { $0.id == petId }),
               let sp = PokemonCatalog.shared.species(id: state.owned[idx].speciesId) else {
             return nil
@@ -1410,7 +1417,7 @@ final class GameStore: ObservableObject {
     }
 
     var expeditionEligiblePokemon: [OwnedPokemon] {
-        state.owned.filter { !$0.isRoaming && !isOnExpedition($0.id) && !isInTrade($0.id) }
+        state.owned.filter { !$0.isRoaming && !isAway($0.id) && !isInTrade($0.id) }
     }
 
     /// How many of these Pokémon share a type with the destination.
@@ -1427,7 +1434,7 @@ final class GameStore: ObservableObject {
             return false
         }
         let validIds = pokemonIds.prefix(3).filter { id in
-            state.owned.contains(where: { $0.id == id && !$0.isRoaming }) && !isInTrade(id)
+            state.owned.contains(where: { $0.id == id && !$0.isRoaming }) && !isInTrade(id) && !isAway(id)
         }
         guard !validIds.isEmpty else { return false }
 
@@ -2189,6 +2196,7 @@ final class GameStore: ObservableObject {
         } else if remote.friendShare.lastPublishedAt == nil, earlier.contains(where: { $0.code == code }) {
             remote.friendShare.lastPublishedAt = Date().timeIntervalSince1970
         }
+        remote.repairFusions()
         state = remote
         earlier.forEach { abandonProfile(code: $0.code, secret: $0.secret) }
         if mine.friendCode != code {

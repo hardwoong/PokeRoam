@@ -97,6 +97,8 @@ struct PokemonSpriteSet {
     let clips: [SpriteAction: ParsedAnimClip]
     /// Put together by `FrontArt`, already at its final size.
     var isFrontArt = false
+    /// The frames of fused Pokémon are mostly empty, so they would look tiny in a list.
+    var hasWideFrames = false
     /// 0, 1 or 2 for a small, medium or large ground shadow, as set in AnimData.xml.
     var shadowSize = 1
 
@@ -126,7 +128,7 @@ struct PokemonSpriteSet {
               let cg = clip.frame(direction: 0, index: 0) else {
             return nil
         }
-        if isFrontArt {
+        if isFrontArt || hasWideFrames {
             let art = cg.trimmed()
             return NSImage(cgImage: art, size: NSSize(width: art.width, height: art.height))
         }
@@ -357,7 +359,7 @@ actor SpriteManager {
             }
             if !imgs.isEmpty {
                 let anim = AnimatedThumbnail(frames: imgs, durations: durs, totalDuration: durs.reduce(0, +))
-                if set.isFrontArt {
+                if set.isFrontArt || set.hasWideFrames {
                     animatedMemoryCache[key] = anim.trimmed()
                     return animatedMemoryCache[key]
                 }
@@ -460,6 +462,11 @@ actor SpriteManager {
         return nsImg
     }
 
+    /// The pictures of these items have a longer name.
+    private static let itemPictures = [
+        "n-solarizer": "n-solarizer--merge", "n-lunarizer": "n-lunarizer--merge", "ultranecrozium-z": "ultranecrozium-z--bag",
+    ]
+
     func evoItemImage(slug: String) async -> NSImage? {
         if let cached = evoItemMemoryCache[slug] {
             return cached
@@ -469,7 +476,7 @@ actor SpriteManager {
         var imgData: Data?
         if fm.fileExists(atPath: local.path), let d = try? Data(contentsOf: local), !d.isEmpty {
             imgData = d
-        } else if let url = URL(string: "\(pokeAPISpriteBase)/items/\(slug).png") {
+        } else if let url = URL(string: "\(pokeAPISpriteBase)/items/\(Self.itemPictures[slug] ?? slug).png") {
             do {
                 let (data, response) = try await session.data(from: url)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty {
@@ -485,7 +492,7 @@ actor SpriteManager {
               let rawCG = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
-        let gen8HaloSlugs: Set<String> = ["strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot"]
+        let gen8HaloSlugs: Set<String> = ["strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot", "reins-of-unity"]
         let processed = Self.processItemCGImage(rawCG, stripWhiteHalo: gen8HaloSlugs.contains(slug))
         let nsImg = NSImage(cgImage: processed, size: NSSize(width: processed.width, height: processed.height))
         evoItemMemoryCache[slug] = nsImg
@@ -732,7 +739,9 @@ actor SpriteManager {
         }
 
         guard !clips.isEmpty else { return nil }
-        let set = PokemonSpriteSet(speciesId: species.id, isShiny: useShiny, clips: clips, shadowSize: parser.shadowSize)
+        let set = PokemonSpriteSet(
+            speciesId: species.id, isShiny: useShiny, clips: clips, hasWideFrames: customForm?.kind == .fusion, shadowSize: parser.shadowSize
+        )
         return customForm.map { set.glowing($0.kind) } ?? set
     }
 

@@ -130,7 +130,7 @@ class TradeMixin:
 
     @property
     def tradable_pokemon(self) -> List["OwnedPokemon"]:
-        return [p for p in self.owned if not self.is_in_trade(p.id) and not self.is_on_expedition(p.id)]
+        return [p for p in self.owned if not self.is_in_trade(p.id) and not self.is_on_expedition(p.id) and not self.is_fused(p.id)]
 
     def pet_for(self, offer: TradeOffer) -> Optional["OwnedPokemon"]:
         """The one I would give: the lowest level that fits."""
@@ -379,7 +379,8 @@ class TradeMixin:
         pet = _read_pet(received) or OwnedPokemon(
             "", wanted.species_id, wanted.is_shiny, now, cat.ep_threshold(wanted.species_id, wanted.level), False, gender=wanted.gender)
         species = cat.species(pet.species_id)
-        forms = [form for form in pet.unlocked_form_ids if species and species.special_form(form)]
+        known = {f.form_id for f in species.special_forms if f.kind != "fusion"} if species else set()
+        forms = [form for form in pet.unlocked_form_ids if form in known]
         ep = pet.growth_ep if math.isfinite(pet.growth_ep) else 0.0
         return OwnedPokemon(
             id=str(uuid.uuid4()).upper(), species_id=pet.species_id, is_shiny=pet.is_shiny,

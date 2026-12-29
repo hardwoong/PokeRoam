@@ -24,7 +24,7 @@ except ModuleNotFoundError as exc:
     raise unittest.SkipTest("Install PySide6 to run Qt integration tests")
 
 from pokeroam import desktop_games, game_window, overlay as overlay_module, sprite_manager, trades, tray_ui
-from pokeroam.catalog import PokemonCatalog
+from pokeroam.catalog import FUSION_ITEMS, PokemonCatalog
 from pokeroam.front_art import build_clips, bundled_form, opaque_rect
 from pokeroam.friend_sync import FriendEntry, FriendProfile, FriendRoamingPet, hidden_note
 from pokeroam.game_state import GameStore
@@ -876,14 +876,14 @@ class SpecialFormTest(unittest.TestCase):
     def test_bundled_mega_forms(self):
         """Every Mega form without 8-direction sprites is part of the app, drawn as coarsely as the other sprites."""
         forms = [(s, f) for s in PokemonCatalog.shared().all_species for f in s.special_forms
-                 if f.kind == "mega" and f.front_sprite_id]
-        self.assertEqual(len(forms), 49)
+                 if f.kind != "gmax" and f.front_sprite_id]
+        self.assertEqual(len(forms), 49 + 4)
         styles = []
         for species, form in forms:
             for shiny in (False, True):
                 data, style = bundled_form(species.id, form.form_id, shiny)
                 styles.append(style)
-                clips = build_clips(QImage.fromData(data, "PNG"), "mega", style)
+                clips = build_clips(QImage.fromData(data, "PNG"), form.kind, style)
                 self.assertTrue(all(clip.frame(0, 0).width() == clip.frame_width for clip in clips.values()))
                 walk, views = clips["Walk"], []
                 self.assertEqual(walk.frame_count, 4)
@@ -1049,7 +1049,7 @@ class SpecialFormTest(unittest.TestCase):
     def test_guide(self):
         from pokeroam.guide_view import items, picture, sections
         entries = [item for section in sections() for item in items(section)]
-        self.assertEqual(len(sections()), 11)
+        self.assertEqual(len(sections()), 12)
         self.assertTrue(all(not picture(item["image"]).isNull() for item in entries if "image" in item))
         for item in entries:
             self.assertEqual("ko" in item, "en" in item)
@@ -1333,6 +1333,66 @@ class SpecialFormTest(unittest.TestCase):
             store.owned = store.owned[:1]
             page.open(store.owned[0].species_id, store.owned[0].id)
             self.assertFalse(any(L("박사님", "Professor") in t for t in buttons()))
+            page.back()
+            window.deleteLater()
+            overlay.close()
+            overlay.deleteLater()
+            self.app.processEvents()
+
+    def test_fusion_buttons(self):
+        """Fusing, Ultra Necrozma and separating from the pages of both Pokémon, and the shop row of a key item."""
+        store = GameStore(self.folder/"state.json")
+        species = (800, 791, 25)
+        store.owned = [replace(store.owned[0], id=str(i), species_id=s, gender="genderless", growth_ep=100.0, active_form_id=None,
+                               unlocked_form_ids=[], is_roaming=i == 0, is_shiny=False) for i, s in enumerate(species)]
+        store.inventory.evo_items = {}
+        store.coins = 1000
+        with patch.object(GameStore, "publish_my_profile"):
+            overlay = RoamingOverlay(store, Sprites())
+            store.on_pokemon_transformed = overlay.celebrate_transform
+            store.on_overlay_config_changed = overlay.sync_actors
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            store.on_state_changed = window.refresh_ui
+            page = window._detail
+
+            def buttons(widget):
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                return {b.text(): b for b in widget.findChildren(QPushButton)}
+
+            def words(widget):
+                return " ".join(x.text() for x in widget.findChildren(QLabel))
+
+            def press(text):
+                QTest.mouseClick(next(b for t, b in buttons(page.scroll.widget()).items() if text in t), Qt.MouseButton.LeftButton)
+
+            row = window._make_evo_shop_row(next(i for i in FUSION_ITEMS if i.item_id == "n-solarizer"))
+            self.assertIn("→", words(row))
+            QTest.mouseClick(next(iter(buttons(row).values())), Qt.MouseButton.LeftButton)
+            self.assertEqual((store.coins, store.inventory.count("n-solarizer")), (0, 1))
+            row = window._make_evo_shop_row(next(i for i in FUSION_ITEMS if i.item_id == "n-solarizer"))
+            self.assertEqual(buttons(row), {})  # neither bought again nor sold
+            window._shop_sub_tab = "evolution"
+            window._render_shop()
+
+            store.inventory.evo_items["ultranecrozium-z"] = 1
+            page.open(800, "0")
+            press("🧬")
+            self.assertEqual((store.owned[0].active_form_id, store.owned[0].fused_partner_id), ("fusion_0001", "1"))
+            self.assertEqual(overlay.actors["0"].active_form_id, "fusion_0001")
+            self.assertIn("🧬", overlay.actors["0"].bubble_text)
+            self.assertFalse(any(L("박사님", "Professor") in t for t in buttons(page.scroll.widget())))
+            press("🧬 →")
+            self.assertEqual(store.owned[0].active_form_id, "fusion_0003")
+            press("🧬 →")
+            self.assertEqual(store.owned[0].active_form_id, "fusion_0001")
+            page.back()
+
+            page.open(791, "1")
+            self.assertIn(L("합체 중", "Fused"), words(page.scroll.widget()))
+            self.assertEqual(list(buttons(page.scroll.widget()))[:1], [L("합체 풀기", "Separate")])
+            press(L("합체 풀기", "Separate"))
+            self.assertEqual((store.owned[0].active_form_id, store.owned[0].fused_partner_id), (None, None))
+            self.assertIn(L("출동", "Roam"), buttons(page.scroll.widget()))
             page.back()
             window.deleteLater()
             overlay.close()

@@ -121,7 +121,7 @@ enum MiniGameSelfTest {
 
     // MARK: Run
 
-    /// MINIGAME_TEST_PART=events|games|forms|soak|share|upload|trade|popover runs one part, so the parts can run side by side on separate saves.
+    /// MINIGAME_TEST_PART=events|games|forms|fusion|soak|share|upload|trade|popover runs one part, so the parts can run side by side on separate saves.
     /// The part "update" is started by scripts/test_update.sh.
     private static func run() async {
         let part = ProcessInfo.processInfo.environment["MINIGAME_TEST_PART"] ?? "all"
@@ -183,6 +183,11 @@ enum MiniGameSelfTest {
             await testBerryGame()
             await testConflicts()
         }
+        if includes("forms") || part == "fusion" {
+            testFusions()
+            await snapshotFusions()
+        }
+        if part == "fusion" { return }
         if includes("forms") {
             await testGroundShadows()
             await testSpecialForms()
@@ -240,7 +245,7 @@ enum MiniGameSelfTest {
             guard await waitFor("\(name) sprites", { stage.actor(pet.id)?.spriteSet != nil }),
                   let actor = stage.actor(pet.id), let set = actor.spriteSet else { continue }
             check(set.isFrontArt == form.usesFrontArt, "\(name) uses its own look")
-            if form.usesFrontArt, form.kind == .mega {
+            if form.usesFrontArt, form.kind != .gmax {
                 for shiny in [false, true] {
                     let clips = FrontArt.bundledClips(speciesId: species.id, form: form, shiny: shiny)
                     check(clips?.count == 4 && clips?[.walk]?.frames.allSatisfy { $0.count == 4 } == true,
@@ -252,7 +257,7 @@ enum MiniGameSelfTest {
             check(SpriteAction.allCases.allSatisfy { set.clip(for: $0)?.frame(direction: 2, index: 1) != nil }, "\(name) can move")
             actor.position = CGPoint(x: stage.stageBounds.midX, y: stage.stageBounds.midY)
             actor.behavior = .scripted
-            for (action, direction) in [(SpriteAction.idle, 0), (.walk, 2)] where direction == 0 || [12, 6, 130].contains(species.id) {
+            for (action, direction) in [(SpriteAction.idle, 0), (.walk, 2)] where direction == 0 || form.kind == .fusion || [12, 6, 130].contains(species.id) {
                 actor.currentAction = action
                 actor.direction = direction
                 stage.renderActor(actor, now: now + Double(direction), dt: 0.4)
@@ -263,6 +268,175 @@ enum MiniGameSelfTest {
         store.state = saved
         stage.syncActorsWithStore()
         _ = await waitFor("party sprites") { stage.availablePartyActors.count == store.roamingPokemon.count }
+    }
+
+    private static func fusionPet(_ id: Int, _ ep: Double = 0, roaming: Bool = false) -> OwnedPokemon {
+        OwnedPokemon(id: UUID(), speciesId: id, isShiny: false, hatchedAt: Date(), growthEP: ep, isRoaming: roaming)
+    }
+
+    /// Two Pokémon become one and two again, and neither can get lost.
+    private static func testFusions() {
+        let saved = store.state
+        defer {
+            store.state = saved
+            stage.syncActorsWithStore()
+        }
+        let catalog = PokemonCatalog.shared
+        let forms = catalog.allSpecies.flatMap { s in s.specialForms.filter { $0.kind == .fusion }.map { (s.id, $0) } }
+        check(forms.count == 7 && forms.allSatisfy { _, form in PokemonCatalog.fusionItems.contains { $0.id == form.itemId } }, "every fusion has its item")
+        check(Set(catalog.species(id: 646)!.fusions.map(\.partnerId)) == [643, 644] && Set(catalog.species(id: 800)!.fusions.map(\.partnerId)) == [791, 792]
+            && Set(catalog.species(id: 898)!.fusions.map(\.partnerId)) == [896, 897] && catalog.species(id: 800)!.ultraForm != nil, "who fuses with whom")
+        check(PokemonCatalog.allEvoItems.count == 26 && PokemonCatalog.fusionItems.allSatisfy { PokemonCatalog.evoItemById[$0.id] == nil }
+            && PokemonCatalog.fusionItems.allSatisfy { !catalog.fusionRecipes($0.id).isEmpty }, "the items are kept apart from the evolution items")
+
+        // The item is bought once and stays
+        let kyurem = fusionPet(646, 5_000, roaming: true), weak = fusionPet(644), strong = fusionPet(644, 90_000), out = fusionPet(644, 200_000, roaming: true)
+        store.state.trades = []
+        store.state.activeExpedition = nil
+        store.state.owned = [kyurem, weak, strong, out]
+        store.state.inventory = ItemInventory()
+        store.state.coins = 1_999
+        check(store.fusions(for: kyurem).isEmpty && !store.fuse(kyurem.id, into: "fusion_0001"), "no fusion without the item")
+        check(store.recommendedFusionItems().map(\.item.id) == ["dna-splicers"], "the shop points at the item I could use")
+        check(store.buyEvoItem("dna-splicers") && !store.buyEvoItem("dna-splicers") && store.state.coins == 999, "a key item is bought once")
+        check(!store.buyEvoItem("reins-of-unity") && store.state.coins == 999, "not without the coins")
+        check(store.sellEvoItem("dna-splicers") == nil && store.recommendedFusionItems().isEmpty, "and is not sold again")
+
+        // Fusing takes the strongest one that rests, and both stay
+        func pet(_ id: UUID) -> OwnedPokemon { store.state.owned.first { $0.id == id }! }
+        check(store.fusions(for: kyurem).map(\.partner.id) == [strong.id], "the strongest one at rest is taken, white needs Reshiram")
+        check(!store.fuse(kyurem.id, into: "fusion_0002"), "no white Kyurem without Reshiram")
+        check(store.fuse(kyurem.id, into: "fusion_0001") && pet(kyurem.id).displayNameKo == "블랙큐레무" && store.state.owned.count == 4, "Kyurem becomes Black Kyurem")
+        check(store.state.inventory.count(of: "dna-splicers") == 1, "the item is not used up")
+        check(pet(kyurem.id).level == kyurem.level && pet(strong.id).growthEP == strong.growthEP, "levels stay")
+        check(store.fusions(for: pet(kyurem.id)).isEmpty && !store.fuse(kyurem.id, into: "fusion_0001"), "only once")
+        let expedition = ExpeditionDestination.all[0].id
+        store.toggleRoaming(for: strong.id)
+        store.setLeadPokemon(strong.id)
+        check(!pet(strong.id).isRoaming && store.state.owned[0].id == kyurem.id, "the partner cannot roam")
+        check(!store.startExpedition(destinationId: expedition, pokemonIds: [strong.id]) && !store.expeditionEligiblePokemon.contains { $0.id == strong.id },
+              "nor go on an expedition")
+        check(store.sendToProfessor(petId: strong.id) == nil && store.sendToProfessor(petId: kyurem.id) == nil
+            && !store.canSendToProfessor(strong.id) && !store.canSendToProfessor(kyurem.id), "neither half goes to the professor")
+        check(Set(store.tradablePokemon.map(\.id)) == [weak.id, out.id], "neither half is traded")
+        check(!store.unlockSpecialForm(petId: weak.id, form: catalog.species(id: 646)!.fusions[0]), "a fusion is not unlocked like a Mega form")
+
+        // Saved and read again
+        func reread(_ change: (inout [String: Any]) -> Void = { _ in }) -> PersistedState {
+            var json = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(store.state)) as! [String: Any]
+            change(&json)
+            var state = try! JSONDecoder().decode(PersistedState.self, from: JSONSerialization.data(withJSONObject: json))
+            state.repairFusions()
+            return state
+        }
+        func edited(_ id: UUID, _ change: @escaping (inout [String: Any]) -> Void) -> PersistedState {
+            reread { json in
+                var owned = json["owned"] as! [[String: Any]]
+                let i = owned.firstIndex { $0["id"] as? String == id.uuidString }!
+                change(&owned[i])
+                json["owned"] = owned
+            }
+        }
+        check(reread().owned == store.state.owned, "a fusion survives a restart")
+        // An older version does not know the partner and drops it when it saves
+        let older = edited(kyurem.id) { $0["fusedPartnerId"] = nil }
+        check(older.owned.count == 4 && older.owned.allSatisfy { $0.fusedPartnerId == nil && $0.activeFormId == nil }, "an older version leaves two Pokémon")
+        for (what, broken) in [
+            ("missing partner", edited(kyurem.id) { $0["fusedPartnerId"] = UUID().uuidString }),
+            ("wrong partner", edited(kyurem.id) { $0["fusedPartnerId"] = $0["id"] }),
+            ("unreadable partner", edited(kyurem.id) { $0["fusedPartnerId"] = ["x"] }),
+            ("wrong look", edited(kyurem.id) { $0["activeFormId"] = "fusion_0002" }),
+            ("no look", edited(kyurem.id) { $0["activeFormId"] = nil }),
+        ] {
+            check(broken.owned.count == 4 && broken.owned.allSatisfy { $0.fusedPartnerId == nil && $0.activeSpecialForm == nil }, "\(what) is undone")
+        }
+        let twice = edited(weak.id) { $0["speciesId"] = 646; $0["activeFormId"] = "fusion_0001"; $0["fusedPartnerId"] = strong.id.uuidString }
+        check(twice.owned.filter { $0.fusedPartnerId != nil }.count == 1, "one Pokémon is part of one fusion")
+        check(edited(strong.id) { $0["isRoaming"] = true }.owned.first { $0.id == strong.id }?.isRoaming == false, "the partner rests after loading")
+
+        // Two again
+        store.separate(kyurem.id)
+        check(pet(kyurem.id).displayNameKo == "큐레무" && pet(strong.id).growthEP == strong.growthEP && store.state.owned.count == 4, "separating gives both back")
+        check(store.tradablePokemon.count == 4 && store.canSendToProfessor(strong.id), "and both are free")
+
+        // A partner on the desktop: the two of them stay there
+        store.state.owned = [fusionPet(133, roaming: true), fusionPet(646), out]
+        let resting = store.state.owned[1].id
+        check(store.fuse(resting, into: "fusion_0001") && pet(resting).isRoaming && !pet(out.id).isRoaming, "the fusion takes the place on the desktop")
+
+        // Away or promised: nothing changes
+        store.state.owned = [fusionPet(133, roaming: true), fusionPet(646), weak]
+        let home = store.state.owned[1].id
+        check(store.startExpedition(destinationId: expedition, pokemonIds: [weak.id]) && store.fusions(for: pet(home)).isEmpty, "no partner that is away")
+        store.cancelExpedition()
+        check(store.fuse(home, into: "fusion_0001") && store.startExpedition(destinationId: expedition, pokemonIds: [home]), "a fused Pokémon can go on an expedition")
+        store.separate(home)
+        check(pet(home).fusedPartnerId == weak.id, "and is separated when it is back")
+        store.cancelExpedition()
+
+        // Necrozma: two fusions, and one more change from both
+        let necrozma = fusionPet(800), solgaleo = fusionPet(791), lunala = fusionPet(792)
+        store.state.owned = [necrozma, solgaleo, lunala]
+        store.state.inventory.evoItems = ["n-solarizer": 1, "n-lunarizer": 1]
+        check(store.recommendedFusionItems().isEmpty && store.fusions(for: necrozma).count == 2, "both fusions are open")
+        check(store.fuse(necrozma.id, into: "fusion_0002") && store.fusedHost(of: lunala.id)?.id == necrozma.id, "Dawn Wings with Lunala")
+        check(store.recommendedFusionItems().map(\.item.id) == ["ultranecrozium-z"] && store.ultraChange(for: pet(necrozma.id)) == nil, "Ultra Necrozma needs its item")
+        store.state.inventory.evoItems["ultranecrozium-z"] = 1
+        store.changeUltra(necrozma.id)
+        check(pet(necrozma.id).displayNameKo == "울트라네크로즈마" && reread().owned == store.state.owned, "Ultra Necrozma, also after a restart")
+        store.changeUltra(necrozma.id)
+        check(pet(necrozma.id).activeFormId == "fusion_0002", "and back to the same fusion")
+        store.changeUltra(necrozma.id)
+        store.separate(necrozma.id)
+        check(pet(necrozma.id).activeFormId == nil && store.tradablePokemon.count == 3, "separated from the ultra form")
+        store.changeUltra(necrozma.id)
+        check(pet(necrozma.id).activeFormId == nil, "no ultra form alone")
+        let steeds = [fusionPet(898), fusionPet(896), fusionPet(897)]
+        store.state.owned = steeds
+        store.state.inventory.evoItems = ["reins-of-unity": 1]
+        check(Set(store.fusions(for: steeds[0]).map(\.partner.speciesId)) == [896, 897], "one item for both steeds")
+    }
+
+    private static func snapshotFusions() async {
+        guard snapshotDir != nil else { return }
+        let saved = store.state
+        for item in PokemonCatalog.fusionItems {
+            let picture = await SpriteManager.shared.evoItemImage(slug: item.id)
+            check(picture != nil, "\(item.nameEn) has a picture")
+        }
+        store.state.trades = []
+        store.state.activeExpedition = nil
+        store.state.coins = 5_000
+        store.state.inventory = ItemInventory()
+        let kyurem = fusionPet(646, 90_000, roaming: true), zekrom = fusionPet(644, 40_000), reshiram = fusionPet(643, 60_000)
+        let necrozma = fusionPet(800, 90_000, roaming: true), solgaleo = fusionPet(791), calyrex = fusionPet(898, 20_000, roaming: true), spectrier = fusionPet(897)
+        store.state.owned = [kyurem, necrozma, calyrex, zekrom, reshiram, solgaleo, spectrier]
+        store.state.discoveredSpeciesIds.formUnion(store.state.owned.map(\.speciesId))
+        func pages(_ step: String, _ pets: [(String, OwnedPokemon)]) async {
+            for lang in [AppLanguage.ko, .en] {
+                store.updateSettings { $0.language = lang }
+                let ui = PopoverUIState()
+                ui.selectedTab = .box
+                await draw("ui_fusion_\(step)_box_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+                for (name, pet) in pets {
+                    let ui = PopoverUIState()
+                    ui.openDetail(PokemonDetail(speciesId: pet.speciesId, petId: pet.id))
+                    await draw("ui_fusion_\(step)_\(name)_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+                }
+                let shop = PopoverUIState()
+                shop.selectedTab = .shop
+                shop.shopSubTab = .evolution
+                await draw("ui_fusion_\(step)_shop_\(lang)", MenuBarPopoverView(store: store, uiState: shop))
+                await draw("ui_fusion_\(step)_home_\(lang)", MenuBarPopoverView(store: store, uiState: PopoverUIState()))
+            }
+        }
+        await pages("none", [])
+        store.state.inventory.evoItems = ["dna-splicers": 1, "n-solarizer": 1, "ultranecrozium-z": 1, "reins-of-unity": 1]
+        await pages("ready", [("kyurem", kyurem)])
+        check(store.fuse(kyurem.id, into: "fusion_0001") && store.fuse(necrozma.id, into: "fusion_0001") && store.fuse(calyrex.id, into: "fusion_0002"), "three fusions")
+        await pages("done", [("kyurem", kyurem), ("zekrom", zekrom), ("necrozma", necrozma), ("calyrex", calyrex)])
+        store.state = saved
+        stage.syncActorsWithStore()
     }
 
     /// Only what was used today counts: not the older part of a long conversation, nor an answer copied by a resumed session.
@@ -433,7 +607,7 @@ enum MiniGameSelfTest {
               "a pace from 2.0.0 or older goes back to 1x")
         check(settings(#"{"growthPace":2.5}"#)?.growthPace == 2.5, "the new pace is kept")
 
-        check(GuideBook.sections.count == 11 && GuideBook.sections.allSatisfy { !$0.macItems.isEmpty }, "the guide loads")
+        check(GuideBook.sections.count == 12 && GuideBook.sections.allSatisfy { !$0.macItems.isEmpty }, "the guide loads")
         let pictures = GuideBook.sections.flatMap(\.macItems).compactMap(\.image)
         check(pictures.count == 8 && pictures.allSatisfy { GuideBook.picture($0) != nil }, "every guide picture loads")
         ui.openDetail(PokemonDetail(speciesId: 133))

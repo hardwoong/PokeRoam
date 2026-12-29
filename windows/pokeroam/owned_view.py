@@ -23,7 +23,7 @@ def is_lead(store: GameStore, pet: OwnedPokemon) -> bool:
 
 
 def can_send_away(store: GameStore, pet: OwnedPokemon) -> bool:
-    return len(store.owned) > 1 and not store.is_on_expedition(pet.id) and not store.is_in_trade(pet.id)
+    return len(store.owned) > 1 and not store.is_on_expedition(pet.id) and not store.is_in_trade(pet.id) and not store.is_fused(pet.id)
 
 
 def refund(pet: OwnedPokemon, sp: PokemonSpecies) -> int:
@@ -84,8 +84,8 @@ def _cell(store: GameStore, sprites: QtSpriteManager, pet: OwnedPokemon, sp: Pok
 
 def roam_widget(store: GameStore, pet: OwnedPokemon) -> QWidget:
     """Sends a Pokémon to the desktop or lets it rest."""
-    if store.is_on_expedition(pet.id):
-        away = QLabel(L("탐험 중", "Away"))
+    if store.is_away(pet.id):
+        away = QLabel(L("탐험 중", "Away") if store.is_on_expedition(pet.id) else L("합체 중", "Fused"))
         away.setStyleSheet(
             "font-size: 10px; font-weight: bold; padding: 3px 7px; border-radius: 6px; "
             "background: rgba(20,184,166,0.22); color: #5EEAD4;"
@@ -104,6 +104,42 @@ def trade_note(store: GameStore, pet: OwnedPokemon) -> Optional[QLabel]:
         return None
     return _text(L(f"🔁 {trade.friend_name}님과 교환 중이에요. 끝날 때까지 이대로 있어요.",
                    f"🔁 In a trade with {trade.friend_name}. It stays as it is until then."), 10, "#A5B4FC")
+
+
+def fused_row(store: GameStore, pet: OwnedPokemon) -> Optional[QHBoxLayout]:
+    """On the page of a Pokémon that is part of another one."""
+    host = store.fused_host(pet.id)
+    if host is None:
+        return None
+    name = PokemonCatalog.shared().species(host.species_id).display_name
+    row = QHBoxLayout()
+    row.setSpacing(6)
+    row.addWidget(_text(L(f"🧬 {name}와 합체 중이에요. 풀면 그대로 돌아와요.", f"🧬 Fused with {name}. It comes back unchanged."), 10, "#A5B4FC"))
+    if store.can_separate(host):
+        row.addWidget(_fusion_button(L("합체 풀기", "Separate"), lambda: store.separate(host.id)))
+    row.addStretch()
+    return row
+
+
+def _fusion_button(text: str, action: Callable[[], None]) -> QPushButton:
+    button = QPushButton(text)
+    button.setStyleSheet("font-size: 10px; padding: 3px 7px; background: rgba(99,102,241,0.28); color: #C7D2FE;")
+    button.clicked.connect(lambda _checked=False: action())
+    return button
+
+
+def _fusion_buttons(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies) -> List[QPushButton]:
+    buttons = []
+    for form, partner in store.fusions(pet):
+        who, look = f"{partner.display_name} Lv.{partner.level}", form.display_name(sp)
+        buttons.append(_fusion_button(L(f"🧬 합체: {who} → {look}", f"🧬 Fuse: {who} → {look}"),
+                                      lambda fid=form.form_id: store.fuse(pet.id, fid)))
+    change = store.ultra_change(pet)
+    if change:
+        buttons.append(_fusion_button(f"🧬 → {change.display_name(sp)}", lambda: store.change_ultra(pet.id)))
+    if store.can_separate(pet):
+        buttons.append(_fusion_button(L("합체 풀기", "Separate"), lambda: store.separate(pet.id)))
+    return buttons
 
 
 def _ready_evolution(store: GameStore, pet: OwnedPokemon):
@@ -128,11 +164,9 @@ def action_buttons(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies) -> L
     visible_special_forms = [
         form
         for form in sp.special_forms
-        if (form.form_id in pet.unlocked_form_ids)
-        or (
-            store.inventory.mega_stones > 0
-            if form.kind == "mega"
-            else store.inventory.max_soups > 0
+        if form.kind != "fusion" and (
+            form.form_id in pet.unlocked_form_ids
+            or (store.inventory.mega_stones > 0 if form.kind == "mega" else store.inventory.max_soups > 0)
         )
     ]
     can_evolve_gimmighoul = sp.id == 999 and store.coins >= 999
@@ -194,7 +228,9 @@ def action_buttons(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies) -> L
         gbtn.clicked.connect(lambda: store.evolve_gimmighoul_with_999_coins(pid))
         buttons.append(gbtn)
 
-    if pet.unlocked_form_ids and pet.active_form_id is not None:
+    buttons += _fusion_buttons(store, pet, sp)
+
+    if pet.unlocked_form_ids and pet.active_form_id is not None and pet.fused_partner_id is None:
         nbtn = QPushButton(L("일반 폼", "Base Form"))
         nbtn.setStyleSheet("font-size: 10px; padding: 3px 7px;")
         nbtn.clicked.connect(lambda: store.set_active_form(pid, None))
@@ -203,7 +239,7 @@ def action_buttons(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies) -> L
     for form in visible_special_forms:
         unlocked = form.form_id in pet.unlocked_form_ids
         is_active = pet.active_form_id == form.form_id
-        icon = "💎" if form.kind == "mega" else "🌋"
+        icon = form.icon
         flbl = form.display_name(sp)
         label = (
             (L(f"{icon} {flbl} 적용중", f"{icon} {flbl} Active") if is_active else f"{icon} {flbl}")
@@ -241,7 +277,7 @@ def care_card(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies, asks: boo
     line.addWidget(roam_widget(store, pet))
     if is_lead(store, pet):
         line.addWidget(_text(L("👑 대표", "👑 Lead"), 11, "#F59E0B", bold=True))
-    elif not store.is_on_expedition(pet.id):
+    elif not store.is_away(pet.id):
         line.addWidget(_small(L("👑 대표로 지정", "👑 Set as Lead"), "rgba(245,158,11,0.24)", "#F59E0B", lambda: store.set_lead_pokemon(pet.id)))
     line.addStretch()
     box.addLayout(line)
@@ -260,8 +296,11 @@ def care_card(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies, asks: boo
         else:
             line.addWidget(_small(L(f"박사님께 보내기 (+{coins} 코인)", f"Send to Professor (+{coins} Coins)"), "transparent", GRAY, lambda: ask(True)))
     note = trade_note(store, pet)
+    fused = fused_row(store, pet)
     if note:
         box.addWidget(note)
+    elif fused:
+        box.addLayout(fused)
     else:
         for row in _lines(action_buttons(store, pet, sp), width=330):
             box.addLayout(row)

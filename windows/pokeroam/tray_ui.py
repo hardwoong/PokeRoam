@@ -37,12 +37,14 @@ from . import updater
 from .catalog import (
     ALL_EVO_ITEMS,
     EVO_ITEM_BY_ID,
+    FUSION_ITEMS,
     EvoShopItemDef,
     PokemonCatalog,
     PokemonSpecialForm,
     PokemonSpecies,
     evo_category_title,
 )
+from .fusion import fusion_recipes
 from .l10n import L
 from .living_desktop import EXPEDITION_BY_ID, EXPEDITION_DESTINATIONS
 from .friend_sync import FriendEntry, hidden_note
@@ -1635,7 +1637,7 @@ class DashboardWindow(QWidget):
         top = QHBoxLayout()
         top.setSpacing(2)
         shiny = " ✨" if pet.is_shiny else ""
-        f_icon = ("💎 " if active_form.kind == "mega" else "🌋 ") if active_form else ""
+        f_icon = active_form.icon + " " if active_form else ""
         lead_txt = L("👑 대표", "👑 Lead")
         lead_html = (
             f" <span style='background:rgba(245,158,11,0.22);color:#F59E0B;font-size:9px;font-weight:bold;padding:1px 4px;border-radius:4px;'>{lead_txt}</span>"
@@ -1966,6 +1968,7 @@ class DashboardWindow(QWidget):
     ) -> QFrame:
         can_buy = self.store.coins >= item.price
         owned_cnt = self.store.inventory.count(item.item_id)
+        is_key_item = item.category == "fusion"
 
         card = QFrame()
         card.setObjectName("petRow" if highlight else "card")
@@ -1989,7 +1992,7 @@ class DashboardWindow(QWidget):
         if item.item_id == "shinyCharm" and owned_cnt > 0:
             qty_html = f"  <span style='color:#F59E0B;font-size:10px;'>{owned_cnt}/4 (1/{self.store.current_shiny_odds_denominator})</span>"
         elif owned_cnt > 0:
-            qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
+            qty_txt = L("보유 중", "Owned") if is_key_item else L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
             qty_html = f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
         else:
             qty_html = ""
@@ -2000,6 +2003,11 @@ class DashboardWindow(QWidget):
         dl.setWordWrap(True)
         info.addWidget(nl)
         info.addWidget(dl)
+        if is_key_item and not highlight:
+            recipes = QLabel("\n".join(fusion_recipes(item.item_id)))
+            recipes.setStyleSheet("font-size: 10px; color: #5EEAD4;")
+            recipes.setWordWrap(True)
+            info.addWidget(recipes)
         hl.addLayout(info, 1)
 
         btn_col = QVBoxLayout()
@@ -2011,8 +2019,9 @@ class DashboardWindow(QWidget):
             bbtn.setStyleSheet("background-color: rgba(245,158,11,0.25); color: #F59E0B; font-weight: bold;")
         iid = item.item_id
         bbtn.clicked.connect(lambda _c=False, k=iid: self.store.buy_evo_item(k))
-        btn_col.addWidget(bbtn)
-        if owned_cnt > 0:
+        if not is_key_item or owned_cnt == 0:
+            btn_col.addWidget(bbtn)
+        if owned_cnt > 0 and not is_key_item:
             refund = max(1, item.price // 2)
             sbtn = QPushButton(L(f"판매 +{refund}", f"Sell +{refund}"))
             sbtn.setFixedWidth(74)
@@ -2028,7 +2037,8 @@ class DashboardWindow(QWidget):
         gmax_targets = self._owned_names_needing_special_form("gmax")
         mega_item = next(x for x in SHOP_ITEMS if x.item_id == "megaStone")
         gmax_item = next(x for x in SHOP_ITEMS if x.item_id == "maxSoup")
-        total_rec = len(recommended) + (1 if mega_targets else 0) + (1 if gmax_targets else 0)
+        fusion_items = self.store.recommended_fusion_items()
+        total_rec = len(recommended) + len(fusion_items) + (1 if mega_targets else 0) + (1 if gmax_targets else 0)
 
         rec_box = QFrame()
         rec_box.setStyleSheet("background: rgba(20,184,166,0.10); border-radius: 10px;")
@@ -2070,6 +2080,8 @@ class DashboardWindow(QWidget):
             for item in recommended:
                 targets = ", ".join(self._owned_names_using_evo_item(item.item_id))
                 rl.addWidget(self._make_evo_shop_row(item, subtitle=L(f"사용 가능: {targets}", f"Usable on: {targets}"), highlight=True))
+            for item, use in fusion_items:
+                rl.addWidget(self._make_evo_shop_row(item, subtitle=L(f"사용 가능: {use}", f"Usable on: {use}"), highlight=True))
         self._shop_layout.addWidget(rec_box)
 
         shdr = QLabel(L("<b>특수 진화 (메가진화 · 거다이맥스)</b>", "<b>Special Forms (Mega · Gigantamax)</b>"))
@@ -2078,11 +2090,11 @@ class DashboardWindow(QWidget):
         self._shop_layout.addWidget(self._make_general_shop_row(mega_item))
         self._shop_layout.addWidget(self._make_general_shop_row(gmax_item))
 
-        for cat_key in ("stone", "trade", "special"):
+        for cat_key in ("stone", "trade", "special", "fusion"):
             hdr = QLabel(f"<b>{evo_category_title(cat_key)}</b>")
             hdr.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 4px 2px 0px 2px;")
             self._shop_layout.addWidget(hdr)
-            for item in ALL_EVO_ITEMS:
+            for item in ALL_EVO_ITEMS + FUSION_ITEMS:
                 if item.category == cat_key:
                     self._shop_layout.addWidget(self._make_evo_shop_row(item))
 

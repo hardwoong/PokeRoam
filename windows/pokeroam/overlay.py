@@ -608,8 +608,7 @@ class RoamingOverlay(QObject):
         actor.state = "hopping"
         actor.action = "Hop"
         actor.state_until = now + 3.2
-        icon = "💎" if form.kind == "mega" else "🌋"
-        actor.show_bubble(f"{icon} {form.display_name(actor.species)}!", 4.5, now)
+        actor.show_bubble(f"{form.icon} {form.display_name(actor.species)}!", 4.5, now)
 
     def celebrate_guest_arrival(self, guest: VisitingGuest) -> None:
         self.sync_actors()
@@ -1054,7 +1053,7 @@ class RoamingOverlay(QObject):
         is_dragged = actor.pet_id == self.dragged_id
         front = actor.sprite_set.is_front_art
         form = actor.active_form
-        if form is not None and not front:
+        if form is not None and form.kind != "fusion" and not front:
             if form.kind == "gmax":
                 form_boost = 1.28 if form.has_custom_sprite else 1.55
             else:
@@ -1097,7 +1096,7 @@ class RoamingOverlay(QObject):
         # Hover name + level tag
         if settings.show_name_labels_on_hover and (is_dragged or math.hypot(mx - actor.x, my - actor.y) < 46.0):
             shiny = "✨ " if actor.is_shiny else ""
-            f_prefix = ("💎 " if form.kind == "mega" else "🌋 ") if form else ""
+            f_prefix = form.icon + " " if form else ""
             d_name = form.display_name(actor.species) if form else actor.species.display_name
             if actor.is_guest:
                 owner = actor.guest_owner_nickname or L("친구", "Friend")

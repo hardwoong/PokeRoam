@@ -13,6 +13,7 @@ Everything you can do in PokeRoam, whether you just installed it or are coming f
 - [Desktop events](#desktop-events)
 - [Mini-games and fishing](#mini-games-and-fishing)
 - [Mega Evolution and Gigantamax](#mega-evolution-and-gigantamax)
+- [Fusion](#fusion)
 - [Coins and the shop](#coins-and-the-shop)
 - [Friends](#friends)
 - [FAQ](#faq)
@@ -175,6 +176,26 @@ Pick your player first. Only Pokémon out on your desktop can play.
 3. Once unlocked, a form is yours for good, and you can switch back to the normal look at any time.
 
 The 93 Mega forms have a rainbow outline. The 31 Gigantamax forms have a crimson outline and clouds. The pictures are downloaded once, the first time they are needed.
+
+---
+
+## Fusion
+
+Kyurem, Necrozma, and Calyrex fuse with another Pokémon, as in the original games. You need to own both Pokémon.
+
+| Item (1,000 coins) | Fusion |
+| :--- | :--- |
+| **DNA Splicers** | Kyurem + Zekrom → Black Kyurem<br>Kyurem + Reshiram → White Kyurem |
+| **N-Solarizer** | Necrozma + Solgaleo → Dusk Mane Necrozma |
+| **N-Lunarizer** | Necrozma + Lunala → Dawn Wings Necrozma |
+| **Ultranecrozium Z** | A fused Necrozma → Ultra Necrozma |
+| **Reins of Unity** | Calyrex + Glastrier → Ice Rider Calyrex<br>Calyrex + Spectrier → Shadow Rider Calyrex |
+
+1. Buy the item in the `Evolution` section of the shop. It is never used up, so you only buy it once.
+2. On the Party tab, click Kyurem, Necrozma, or Calyrex and press `Fuse`. If you have several partners, it takes the one with the highest level among those that are resting.
+3. Press `Separate` to get the partner back with the same level and history. It comes back resting.
+
+While fused, the partner stays on the Party tab as `Fused` and cannot roam or go on expeditions. Neither of the two can be traded or sent to the Professor until you separate them.
 
 ---
 

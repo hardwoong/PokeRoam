@@ -65,10 +65,11 @@ struct RoamButton: View {
     let pet: OwnedPokemon
 
     var body: some View {
-        if store.isOnExpedition(pet.id) {
+        if store.isAway(pet.id) {
+            let item = store.fusedHost(of: pet.id)?.activeSpecialForm?.itemId
             HStack(spacing: 3) {
-                EvoItemSpriteView(slug: "town-map", size: 12)
-                Text(L("탐험 중", "Away"))
+                EvoItemSpriteView(slug: item ?? "town-map", size: 12)
+                Text(item == nil ? L("탐험 중", "Away") : L("합체 중", "Fused"))
             }
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 7)
@@ -101,7 +102,7 @@ struct PetMenu: View {
     let species: PokemonSpecies
 
     var body: some View {
-        if !store.isOnExpedition(pet.id) {
+        if !store.isAway(pet.id) {
             if store.roamingPokemon.first?.id != pet.id {
                 Button(L("👑 대표 포켓몬으로 지정", "👑 Set as Lead Pokémon")) { store.setLeadPokemon(pet.id) }
             }
@@ -124,7 +125,7 @@ struct PetMenu: View {
 
 extension GameStore {
     func canSendToProfessor(_ petId: UUID) -> Bool {
-        state.owned.count > 1 && !isOnExpedition(petId) && !isInTrade(petId)
+        state.owned.count > 1 && !isOnExpedition(petId) && !isInTrade(petId) && !isFused(petId)
     }
 }
 
@@ -148,7 +149,7 @@ struct PetCareCard: View {
                     Text(L("👑 대표", "👑 Lead"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.orange)
-                } else if !store.isOnExpedition(pet.id) {
+                } else if !store.isAway(pet.id) {
                     small(L("👑 대표로 지정", "👑 Set as Lead"), .orange) { store.setLeadPokemon(pet.id) }
                 }
                 Spacer(minLength: 4)
@@ -213,8 +214,8 @@ struct PetActions: View {
 
     private var visibleSpecialForms: [PokemonSpecialForm] {
         species.specialForms.filter { form in
-            pet.unlockedFormIds.contains(form.formId)
-                || (form.kind == .mega ? store.state.inventory.megaStones : store.state.inventory.maxSoups) > 0
+            form.kind != .fusion && (pet.unlockedFormIds.contains(form.formId)
+                || (form.kind == .mega ? store.state.inventory.megaStones : store.state.inventory.maxSoups) > 0)
         }
     }
 
@@ -234,6 +235,8 @@ struct PetActions: View {
             || (store.state.inventory.rareCandies > 0 && !pet.isMastered)
             || pet.isHoldingEverstone
             || canEquipEverstone
+            || !store.fusions(for: pet).isEmpty
+            || store.canSeparate(pet)
     }
 
     var body: some View {
@@ -242,6 +245,14 @@ struct PetActions: View {
                 .font(.caption2)
                 .foregroundStyle(.indigo)
                 .lineLimit(1)
+        } else if let host = store.fusedHost(of: pet.id) {
+            HStack(spacing: 6) {
+                let name = PokemonCatalog.shared.species(id: host.speciesId)?.displayName ?? ""
+                Text(L("🧬 \(name)와 합체 중이에요. 풀면 그대로 돌아와요.", "🧬 Fused with \(name). It comes back unchanged."))
+                    .font(.caption2)
+                    .foregroundStyle(.indigo)
+                if store.canSeparate(host) { fusionButton(nil, L("합체 풀기", "Separate")) { store.separate(host.id) } }
+            }
         } else if hasActions {
             if wraps {
                 WrappingRow(spacing: 6) { buttons }
@@ -250,6 +261,37 @@ struct PetActions: View {
                     HStack(spacing: 6) { buttons }
                 }
             }
+        }
+    }
+
+    private func fusionButton(_ item: String?, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                if let item { EvoItemSpriteView(slug: item, size: 12) }
+                Text(title)
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.indigo.opacity(0.2))
+            .foregroundStyle(.indigo)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var fusionButtons: some View {
+        ForEach(store.fusions(for: pet), id: \.form) { form, partner in
+            let look = form.displayName(for: species)
+            fusionButton(form.itemId, L("합체: \(partner.displayName) Lv.\(partner.level) → \(look)", "Fuse: \(partner.displayName) Lv.\(partner.level) → \(look)")) {
+                store.fuse(pet.id, into: form.formId)
+            }
+        }
+        if let next = store.ultraChange(for: pet) {
+            fusionButton(species.ultraForm?.itemId, "→ \(next.displayName(for: species))") { store.changeUltra(pet.id) }
+        }
+        if store.canSeparate(pet) {
+            fusionButton(nil, L("합체 풀기", "Separate")) { store.separate(pet.id) }
         }
     }
 
@@ -346,7 +388,9 @@ struct PetActions: View {
             .buttonStyle(.plain)
         }
 
-        if !pet.unlockedFormIds.isEmpty && pet.activeFormId != nil {
+        fusionButtons
+
+        if !pet.unlockedFormIds.isEmpty && pet.activeFormId != nil && pet.fusedPartnerId == nil {
             Button {
                 store.setActiveForm(petId: pet.id, formId: nil)
             } label: {
@@ -363,7 +407,6 @@ struct PetActions: View {
         ForEach(visibleSpecialForms) { form in
             let unlocked = pet.unlockedFormIds.contains(form.formId)
             let isActive = pet.activeFormId == form.formId
-            let spriteKind: ItemSpriteKind = form.kind == .mega ? .megaStone : .maxSoup
             let tint: Color = form.kind == .mega ? .purple : .red
             let formLabel = form.displayName(for: species)
 
@@ -378,7 +421,7 @@ struct PetActions: View {
                     ? (isActive ? L("\(formLabel) 적용중", "\(formLabel) Active") : formLabel)
                     : L("\(formLabel) 해금", "Unlock \(formLabel)")
                 HStack(spacing: 3) {
-                    ItemSpriteView(kind: spriteKind, size: 12)
+                    FormIconView(form: form, size: 12)
                     Text(label)
                 }
                 .font(.caption2.weight(.semibold))
@@ -390,6 +433,20 @@ struct PetActions: View {
             }
             .buttonStyle(.plain)
             .help(unlocked ? L("클릭해서 폼 전환", "Click to switch form") : L("클릭해서 \(formLabel) 해금", "Click to unlock \(formLabel)"))
+        }
+    }
+}
+
+/// The item behind a special form.
+struct FormIconView: View {
+    let form: PokemonSpecialForm
+    let size: CGFloat
+
+    var body: some View {
+        if let item = form.itemId {
+            EvoItemSpriteView(slug: item, size: size)
+        } else {
+            ItemSpriteView(kind: form.kind == .mega ? .megaStone : .maxSoup, size: size)
         }
     }
 }

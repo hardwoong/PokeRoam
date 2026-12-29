@@ -39,12 +39,14 @@ EVO_CATEGORY_TITLE_KO: Dict[str, str] = {
     "stone": "진화의 돌",
     "trade": "통신교환",
     "special": "전용 진화 도구",
+    "fusion": "합체 도구 (한 번 사면 계속 써요)",
 }
 
 EVO_CATEGORY_TITLE_EN: Dict[str, str] = {
     "stone": "Evolution Stones",
     "trade": "Trade Evolution",
     "special": "Special Evolution Items",
+    "fusion": "Fusion Items (yours for good)",
 }
 
 
@@ -57,7 +59,7 @@ class EvoShopItemDef:
     item_id: str
     name_ko: str
     desc_ko: str
-    category: str  # "stone" | "trade" | "special"
+    category: str  # "stone" | "trade" | "special" | "fusion"
     price: int
     name_en: str = ""
     desc_en: str = ""
@@ -105,6 +107,17 @@ ALL_EVO_ITEMS: Tuple[EvoShopItemDef, ...] = (
 
 EVO_ITEM_BY_ID: Dict[str, EvoShopItemDef] = {item.item_id: item for item in ALL_EVO_ITEMS}
 
+# Key items: bought once, never used up. See fusion.py.
+FUSION_ITEMS: Tuple[EvoShopItemDef, ...] = (
+    EvoShopItemDef("dna-splicers", "유전자쐐기", "원래는 하나였다고 전해지는 큐레무와 어떤 포켓몬을 합체시키는 한 쌍의 쐐기.", "fusion", 1000, "DNA Splicers", "A splicer that fuses Kyurem and a certain Pokémon. They are said to have originally been one."),
+    EvoShopItemDef("n-solarizer", "네크로플러스솔", "빛을 필요로 하는 네크로즈마와 솔가레오를 합체시키기 위한 머신.", "fusion", 1000, "N-Solarizer", "A machine to fuse Necrozma, which needs light, and Solgaleo."),
+    EvoShopItemDef("n-lunarizer", "네크로플러스루나", "빛을 필요로 하는 네크로즈마와 루나아라를 합체시키기 위한 머신.", "fusion", 1000, "N-Lunarizer", "A machine to fuse Necrozma, which needs light, and Lunala."),
+    EvoShopItemDef("ultranecrozium-z", "울트라네크로Z", "솔가레오나 루나아라와 합체한 네크로즈마를 새로운 모습으로 만드는 결정.", "fusion", 1000, "Ultranecrozium Z", "It's a crystal that turns Necrozma fused with Solgaleo or Lunala into a new form."),
+    EvoShopItemDef("reins-of-unity", "유대의고삐", "인간들이 왕에게 바친 고삐. 풍요의 힘을 증폭시켜서 버드렉스와 애마를 합체시킨다.", "fusion", 1000, "Reins of Unity", "Reins that people presented to the king. They enhance Calyrex's power over bountiful harvests and unite Calyrex with its beloved steed."),
+)
+
+FORM_ICON: Dict[str, str] = {"mega": "💎", "gmax": "🌋", "fusion": "🧬"}
+
 
 RARITY_LABEL_KO: Dict[str, str] = {
     "common": "일반",
@@ -149,7 +162,7 @@ RARITY_MASTERY_COIN_BONUS: Dict[str, int] = {
 @dataclass(frozen=True)
 class PokemonSpecialForm:
     form_id: str
-    kind: str  # "mega" | "gmax"
+    kind: str  # "mega" | "gmax" | "fusion"
     name_ko: str
     sprite_path: Optional[str]
     shiny_path: Optional[str]
@@ -157,8 +170,17 @@ class PokemonSpecialForm:
     # PokeAPI id of the battle picture: all Gigantamax forms, and the Mega forms without a walking sprite
     front_sprite_id: Optional[int] = None
     artwork_id: Optional[int] = None  # PokeAPI id of the official artwork
+    english_name: Optional[str] = None  # Only where it does not follow from the species
+    partner_id: Optional[int] = None  # Fusions: the species it fuses with, and the key item for it
+    item_id: Optional[str] = None
+
+    @property
+    def icon(self) -> str:
+        return FORM_ICON[self.kind]
 
     def name_en(self, species: "PokemonSpecies") -> str:
+        if self.english_name:
+            return self.english_name
         if self.kind == "gmax":
             return f"Gigantamax {species.name_en}"
         if self.name_ko.startswith("원시"):
@@ -256,6 +278,16 @@ class PokemonSpecies:
             if f.form_id == form_id:
                 return f
         return None
+
+    @property
+    def fusions(self) -> List[PokemonSpecialForm]:
+        """The looks it gets by fusing with another Pokémon."""
+        return [f for f in self.special_forms if f.kind == "fusion" and f.partner_id]
+
+    @property
+    def ultra_form(self) -> Optional[PokemonSpecialForm]:
+        """Ultra Necrozma: a further change, open to both fusions."""
+        return next((f for f in self.special_forms if f.kind == "fusion" and not f.partner_id), None)
 
     def roll_gender(self) -> str:
         if self.gender_rate < 0:
@@ -372,6 +404,9 @@ class PokemonCatalog:
                     has_custom_sprite=bool(sf.get("hasCustomSprite", False)),
                     front_sprite_id=sf.get("frontSpriteId"),
                     artwork_id=sf.get("artworkId"),
+                    english_name=sf.get("englishName"),
+                    partner_id=sf.get("partnerId"),
+                    item_id=sf.get("itemId"),
                 )
                 for sf in item.get("specialForms", [])
             )

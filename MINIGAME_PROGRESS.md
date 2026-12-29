@@ -45,13 +45,14 @@
 - 업데이트 버튼(2026-12-27): Mac은 `Services/AppUpdater.swift`, Windows는 `windows/pokeroam/updater.py`. GitHub 릴리스 `v버전`의 `-macOS-arm64.zip`, `-Windows-x64.exe` 파일을 받아 체크섬(릴리스 정보의 `digest`)을 확인하고 앱과 자리를 바꾼 뒤 다시 켬. 그래서 릴리스 파일 이름의 끝부분은 바꾸면 안 되고, `version.json`은 릴리스를 연 뒤에 main에 올려야 함. 시험은 `bash scripts/test_update.sh`(Mac), `windows/tests/test_updater.py`, `windows/tests/update_exe.py`(빌드한 exe)
 - 자동 업데이트(2026-12-28): 설정의 체크박스(`autoUpdate`, 처음에는 꺼짐). 새 버전을 미리 받아 두고, 창이 닫혀 있고 게임, 낚시, 이벤트, 교환이 없는 상태가 5초 간격으로 두 번 이어지면 바꾸고 다시 켬. 새 앱이 켜지지 않아 옛 앱이 돌아와도 되풀이하지 않게 버전마다 한 번만 다시 켬(`autoUpdatedTo`). 받기에 실패하면 1시간 뒤 다시. Mac은 `AppUpdater.updateIfAutomatic`, Windows는 `tray_ui.py`의 `_update_if_automatic`
 - 보유 탭(2026-12-28): 도감처럼 4칸 격자. 줄마다 있던 버튼은 상세페이지 맨 위로 옮김. Mac은 `UI/OwnedPetViews.swift`, Windows는 `owned_view.py`
+- 합체(2026-12-28): 큐레무, 네크로즈마, 버드렉스. 규칙은 Mac `Models/Fusion.swift`, Windows `fusion.py`. 합체한 상대는 `owned`에 그대로 있고, 모습이 바뀐 쪽만 `fusedPartnerId`로 상대를 기억함. 그래서 이 항목을 모르는 예전 버전으로 저장해도 둘 다 남고, 다시 읽을 때 `repairFusions`가 짝이 맞지 않는 합체를 풂. 도구는 `inventory.evoItems`에 1개로 두고 줄이지 않음(진화 도구 26종과 목록은 따로). 모습 정보는 `scripts/build_catalog.py`의 `FUSIONS`. 걷는 도트가 없는 4종은 `Resources/forms`의 `_still` 그림. 시험은 `MINIGAME_TEST_PART=fusion`과 `tests/test_fusion.py`
 - 상세페이지 뒤로가기(2026-12-24): 진화체를 오가도 페이지가 쌓이지 않아 한 번에 돌아감. 내 포켓몬 페이지만 밑에 남음
 
 ## 시험 방법
 
 - `bash scripts/run_dev.sh`: 저장을 `.build/dev-home`에 분리한 개발 빌드. 설정(오른쪽 위 톱니바퀴)에 강제 실행 패널. 친구 서버에는 연결하지 않음
 - `bash scripts/run_dev.sh --minigame-test [그림 폴더]`: 창 없이 자동 시험
-- `MINIGAME_TEST_PART=events|games|forms|soak`로 나눠 돌릴 수 있음
+- `MINIGAME_TEST_PART=events|games|forms|fusion|soak`로 나눠 돌릴 수 있음
 
 - `MINIGAME_TEST_PART=offline bash scripts/run_dev.sh --minigame-test`는 캐시에서 가능한 방문객을 확인함. 엄격한 전체 검사는 희귀도별 이미지가 필요함
 - Windows의 `tests/test_minigames.py`는 Qt 없이 규칙과 저장을 검증함. `tests/test_desktop.py`는 PySide6가 필요함

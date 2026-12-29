@@ -15,6 +15,8 @@ from .game_state import get_app_data_dir
 SPRITE_BASE_URL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
 POKEAPI_SPRITE_BASE = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites"
 ACTIONS = ("Walk", "Idle", "Sleep", "Hop")
+# The pictures of these items have a longer name.
+ITEM_PICTURES = {"n-solarizer": "n-solarizer--merge", "n-lunarizer": "n-lunarizer--merge", "ultranecrozium-z": "ultranecrozium-z--bag"}
 
 ITEM_SPRITE_PATHS: Dict[str, str] = {
     "gimmighoul-coin": "items/gimmighoul-coin.png",
@@ -196,7 +198,7 @@ class SpriteDiskCache:
                     return data
             except OSError:
                 pass
-        url = f"{POKEAPI_SPRITE_BASE}/items/{slug}.png"
+        url = f"{POKEAPI_SPRITE_BASE}/items/{ITEM_PICTURES.get(slug, slug)}.png"
         req = urllib.request.Request(url, headers={"User-Agent": "PokeRoam-Win/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
@@ -429,7 +431,7 @@ class QtSpriteManager:
 
                     img = QImage()
                     if img.loadFromData(raw, "PNG"):
-                        strip_halo = slug in ("strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot")
+                        strip_halo = slug in ("strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot", "reins-of-unity")
                         img = self._process_item_qimage(img, strip_white_halo=strip_halo)
                         pm = QPixmap.fromImage(img)
                 if pm is not None:
@@ -675,7 +677,14 @@ class QtSpriteManager:
                     thumb_frames=[QPixmap.fromImage(f) for f in trimmed(idle)],
                 )
             return None
-        return self._build_qpixmaps(species.id, raw_res, form.kind if form else None) if raw_res else None
+        built = self._build_qpixmaps(species.id, raw_res, form.kind if form else None) if raw_res else None
+        if built and form is not None and form.kind == "fusion" and "Idle" in built.clips:
+            # Their frames are mostly empty, so they would look tiny in a list
+            from PySide6.QtGui import QPixmap
+            from .front_art import trimmed
+
+            built.thumb_frames = [QPixmap.fromImage(f) for f in trimmed([pm.toImage() for pm in built.clips["Idle"].frames[0]])]
+        return built
 
     @staticmethod
     def _build_qpixmaps(

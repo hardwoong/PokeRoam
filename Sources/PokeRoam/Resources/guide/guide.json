@@ -331,6 +331,58 @@
   ]
  },
  {
+  "id": "fusion",
+  "icon": "dna-splicers",
+  "titleKo": "합체",
+  "titleEn": "Fusion",
+  "summaryKo": "큐레무, 네크로즈마, 버드렉스",
+  "summaryEn": "Kyurem, Necrozma, and Calyrex",
+  "items": [
+   {
+    "ko": "유전자쐐기",
+    "en": "DNA Splicers",
+    "valueKo": "큐레무 + 제크로무 또는 레시라무",
+    "valueEn": "Kyurem + Zekrom or Reshiram"
+   },
+   {
+    "ko": "네크로플러스솔",
+    "en": "N-Solarizer",
+    "valueKo": "네크로즈마 + 솔가레오",
+    "valueEn": "Necrozma + Solgaleo"
+   },
+   {
+    "ko": "네크로플러스루나",
+    "en": "N-Lunarizer",
+    "valueKo": "네크로즈마 + 루나아라",
+    "valueEn": "Necrozma + Lunala"
+   },
+   {
+    "ko": "울트라네크로Z",
+    "en": "Ultranecrozium Z",
+    "valueKo": "합체한 네크로즈마가 울트라네크로즈마로",
+    "valueEn": "A fused Necrozma turns into Ultra Necrozma"
+   },
+   {
+    "ko": "유대의고삐",
+    "en": "Reins of Unity",
+    "valueKo": "버드렉스 + 블리자포스 또는 레이스포스",
+    "valueEn": "Calyrex + Glastrier or Spectrier"
+   },
+   {
+    "ko": "**1.** 진화 상점에서 도구를 사요(1,000코인). 한 번 사면 계속 써요.",
+    "en": "**1.** Buy the item in the Evolution shop (1,000 coins). You only buy it once."
+   },
+   {
+    "ko": "**2.** 두 포켓몬이 모두 있으면 큐레무, 네크로즈마, 버드렉스 페이지에 **합체** 버튼이 나와요.",
+    "en": "**2.** If you own both Pokémon, the page of Kyurem, Necrozma, or Calyrex has a **Fuse** button."
+   },
+   {
+    "ko": "**합체 풀기**를 누르면 상대가 레벨과 기록 그대로 돌아와요. 풀기 전에는 둘 다 교환하거나 박사님께 보낼 수 없어요.",
+    "en": "**Separate** gives the partner back with the same level and history. Until then, neither can be traded or sent to the Professor."
+   }
+  ]
+ },
+ {
   "id": "shop",
   "icon": "nugget",
   "titleKo": "코인과 상점",

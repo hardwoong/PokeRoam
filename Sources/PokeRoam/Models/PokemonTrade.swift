@@ -78,7 +78,7 @@ extension GameStore {
     var openTrades: [PokemonTrade] { state.trades.filter { $0.step != .done } }
 
     var tradablePokemon: [OwnedPokemon] {
-        state.owned.filter { !isInTrade($0.id) && !isOnExpedition($0.id) }
+        state.owned.filter { !isInTrade($0.id) && !isOnExpedition($0.id) && !isFused($0.id) }
     }
 
     /// The one I would give: the lowest level that fits.
@@ -304,7 +304,7 @@ extension GameStore {
     private func arrived(_ pet: OwnedPokemon?, wanted: FriendRoamingPet, isRoaming: Bool) -> OwnedPokemon {
         let speciesId = pet?.speciesId ?? wanted.speciesId
         let species = PokemonCatalog.shared.species(id: speciesId)
-        let forms = (pet?.unlockedFormIds ?? []).filter { species?.specialForm(id: $0) != nil }
+        let forms = (pet?.unlockedFormIds ?? []).filter { ![nil, .fusion].contains(species?.specialForm(id: $0)?.kind) }
         let ep = pet?.growthEP ?? PokemonCatalog.shared.epThreshold(for: speciesId, level: wanted.level)
         return OwnedPokemon(
             id: UUID(), speciesId: speciesId, isShiny: pet?.isShiny ?? wanted.isShiny,

@@ -140,6 +140,8 @@ struct TradeRequestButton: View {
             hint(L("친구 탭에서 내 프로필 공유를 시작하면 교환할 수 있어요.", "Start sharing your profile on the Friends tab to trade."))
         } else if friend.friendCode == nil || friend.cachedProfile?.canTrade != true {
             hint(L("친구가 앱을 새 버전으로 업데이트하면 교환할 수 있어요.", "You can trade once your friend has the new version."))
+        } else if let form = want.activeFormId, PokemonCatalog.shared.species(id: want.speciesId)?.specialForm(id: form)?.kind == .fusion {
+            hint(L("합체한 포켓몬은 교환할 수 없어요.", "Fused Pokémon cannot be traded."))
         } else {
             button(L("🔁 내 포켓몬과 교환 신청", "🔁 Ask for a trade"), tradeTint) {
                 uiState.tradeDraft = TradeDraft(friendId: friend.id, want: want)

@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
+from .catalog import PokemonCatalog
 from .detail_view import CENTER, GRAY, _text, on_click
 from .friend_box import COLUMNS, pet_cell
 from .friend_sync import FriendEntry, FriendRoamingPet
@@ -129,12 +130,16 @@ class TradeCards:
         return card
 
 
-def request_widget(store: GameStore, friend: FriendEntry, on_ask: Callable[[], None]) -> QWidget:
+def request_widget(store: GameStore, friend: FriendEntry, want: FriendRoamingPet, on_ask: Callable[[], None]) -> QWidget:
     """On the page of a friend's Pokémon."""
     if not store.friend_share.sharing_enabled:
         return _note("🔁 " + L("친구 탭에서 내 프로필 공유를 시작하면 교환할 수 있어요.", "Start sharing your profile on the Friends tab to trade."))
     if not friend.friend_code or not friend.cached_profile or not friend.cached_profile.can_trade:
         return _note("🔁 " + L("친구가 앱을 새 버전으로 업데이트하면 교환할 수 있어요.", "You can trade once your friend has the new version."))
+    species = PokemonCatalog.shared().species(want.species_id)
+    form = species.special_form(want.active_form_id) if species and want.active_form_id else None
+    if form and form.kind == "fusion":
+        return _note("🔁 " + L("합체한 포켓몬은 교환할 수 없어요.", "Fused Pokémon cannot be traded."))
     return _button(L("🔁 내 포켓몬과 교환 신청", "🔁 Ask for a trade"), on_ask, True)
 
 

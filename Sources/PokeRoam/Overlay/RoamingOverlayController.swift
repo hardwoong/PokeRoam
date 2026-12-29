@@ -497,9 +497,8 @@ final class RoamingOverlayController {
             actor.behavior = .hopping(until: now + 3.2)
             actor.currentAction = .hop
         }
-        let icon = form.kind == .mega ? "💎" : "🌋"
         let formName = form.displayName(for: actor.species)
-        actor.showBubble("\(icon) \(formName)!", duration: 4.5, now: now)
+        actor.showBubble("\(form.kind.icon) \(formName)!", duration: 4.5, now: now)
     }
 
     func celebrateGuestArrival(_ guest: VisitingGuest) {
@@ -809,7 +808,7 @@ final class RoamingOverlayController {
             let shinyMark = actor.isShiny ? "✨ " : ""
             let formPrefix: String
             if let f = actor.activeForm {
-                formPrefix = f.kind == .mega ? "💎 " : "🌋 "
+                formPrefix = f.kind.icon + " "
             } else {
                 formPrefix = ""
             }
@@ -997,7 +996,7 @@ final class RoamingOverlayController {
             let formScaleBoost: CGFloat
             if actor.spriteSet?.isFrontArt == true {
                 formScaleBoost = 1.0
-            } else if let form = actor.activeForm {
+            } else if let form = actor.activeForm, form.kind != .fusion {
                 if form.kind == .gmax {
                     formScaleBoost = form.hasCustomSprite ? 1.28 : 1.55
                 } else {
