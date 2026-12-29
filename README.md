@@ -6,9 +6,9 @@
 
 **작업 창 뒤에서 포켓몬이 산책해요. Claude Code나 Cursor를 쓰면 알도 더 빨리 부화해요.**
 
-**[Apple Silicon 맥 · ZIP](https://github.com/hardwoong/PokeRoam/releases/download/v2.3.1/PokeRoam-v2.3.1-macOS-arm64.zip)** &nbsp; · &nbsp; **[윈도우 x64 (베타) · EXE](https://github.com/hardwoong/PokeRoam/releases/download/v2.3.1/PokeRoam-v2.3.1-Windows-x64.exe)**
+**[Apple Silicon 맥 · ZIP](https://github.com/hardwoong/PokeRoam/releases/download/v2.4.0/PokeRoam-v2.4.0-macOS-arm64.zip)** &nbsp; · &nbsp; **[윈도우 x64 (베타) · EXE](https://github.com/hardwoong/PokeRoam/releases/download/v2.4.0/PokeRoam-v2.4.0-Windows-x64.exe)**
 
-<sub>v2.3.1 · macOS 14 이상 / Windows 10·11 · 미서명 앱 · [첫 실행 안내](#빠른-시작)</sub>
+<sub>v2.4.0 · macOS 14 이상 / Windows 10·11 · 미서명 앱 · [첫 실행 안내](#빠른-시작)</sub>
 
 <img src="assets/demo-roam.gif" width="800" alt="작업 창을 내리자 바탕화면에서 포켓몬들이 걸어 다니고, 메뉴바의 알을 눌러 부화 진행도를 보는 실제 화면">
 
