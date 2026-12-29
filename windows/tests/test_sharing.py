@@ -146,7 +146,7 @@ class SharingTest(unittest.TestCase):
             self.settle()
             return FriendProfile.from_dict(self.sent[-1])
 
-        # Sharing that was on before the question existed goes on with the party alone
+        # Unless I choose otherwise, friends see the roaming party alone
         s.friend_share = FriendShareConfig.from_dict({"sharingEnabled": True})
         p = upload()
         self.assertEqual((s.friend_share.share_box, p.box, len(p.roaming), p.hidden_count), (None, None, 1, 2))
@@ -163,12 +163,14 @@ class SharingTest(unittest.TestCase):
         self.restore(shareBox=True)
         self.assertIs(s.friend_share.share_box, False)
 
-        # New sharing shows everything, as listed above the start button. The largest profile still fits.
+        # New sharing shows the roaming party only. With everything shown, the largest profile still fits.
         s.friend_share = FriendShareConfig(nickname="가" * 24, share_tokens=True)
         s.owned = [replace(first, id=str(i), species_id=6, growth_ep=1e9, is_roaming=i < 30, is_shiny=True, active_form_id="mega_0001") for i in range(900)]
         s.start_sharing()
         self.settle()
-        p = FriendProfile.from_dict(self.sent[-1])
+        self.assertIsNone(FriendProfile.from_dict(self.sent[-1]).box)
+        s.update_friend_share_config("가" * 24, share_box=True)
+        p = upload()
         self.assertEqual(len(p.roaming), 12)
         self.assertGreater(len(p.box_pets), 200)
         self.assertGreater(p.hidden_count, 0)

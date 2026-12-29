@@ -194,6 +194,10 @@ def run_gui() -> int:
     token_timer.timeout.connect(scan_tokens_async)
     token_timer.start()
 
+    store.note_automatic_update()
+    if updater.is_exe():
+        updater.discard()  # Downloaded, but the app ended before it was used
+
     # Refresh friends, send my profile if I share it & check app updates on launch & every 10 minutes
     store.sync_with_network()
     friend_timer = QTimer()

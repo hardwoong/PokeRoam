@@ -213,8 +213,8 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(ui._update_bar.isHidden() or button.isHidden())
 
         def click(**mocks):
-            with patch.object(up, "is_exe", lambda: mocks.pop("exe", True)), patch.object(up, "install", mocks["install"]), \
-                    patch.object(up, "restart", started.append), patch.object(tray_ui.webbrowser, "open", opened.append), \
+            with patch.object(up, "is_exe", lambda: mocks.pop("exe", True)), patch.object(up, "download", mocks["install"]), \
+                    patch.object(up, "swap", lambda: "new.exe"), patch.object(up, "restart", started.append), patch.object(tray_ui.webbrowser, "open", opened.append), \
                     patch.object(tray_ui.threading, "Thread", Now):
                 button.click()
 
@@ -232,7 +232,6 @@ class DesktopTest(unittest.TestCase):
             texts.append(title.text())
             self.assertTrue(button.isHidden())
             ui._update_app()  # A second click during the download would do nothing
-            return "new.exe"
 
         click(exe=False, install=fail)  # From the source folder: only the page
         self.assertEqual((len(opened), started, ended), (1, [], []))
@@ -245,6 +244,120 @@ class DesktopTest(unittest.TestCase):
         click(install=install)
         self.assertEqual((len(opened), started, ended), (2, ["new.exe"], [1]))
         self.assertIn("41%", texts[0])
+
+    def test_automatic_update(self):
+        from types import SimpleNamespace
+        from pokeroam import game_state, tray_ui
+        from pokeroam.friend_sync import AppVersionInfo
+        up, store, settings = tray_ui.updater, self.store, self.store.settings
+        done, now = [], [1000.0]
+        sprites = QtSpriteManager(lambda call: None)
+        self.addCleanup(sprites.shutdown)
+        ui = DashboardWindow(store=store, sprites=sprites, games=self.games,
+                             on_refresh_tokens=lambda: None, on_quit=lambda: done.append("quit"))
+        self.addCleanup(ui.deleteLater)
+
+        class Now:
+            def __init__(self, target, **_):
+                self.start = target
+
+        def fail(*_):
+            raise OSError("no")
+
+        def patched(owner, name, value):
+            patcher = patch.object(owner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        patched(up, "is_exe", lambda: True)
+        patched(up, "download", lambda version, progress: done.append(version))
+        patched(up, "swap", lambda: done.append("swap") or "new.exe")
+        patched(up, "discard", lambda: done.append("discard"))
+        patched(up, "restart", lambda exe: done.append("restart"))
+        patched(tray_ui.threading, "Thread", Now)
+        patched(tray_ui, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def look(version):  # What the check every 10 minutes does with the answer
+            done.clear()
+            with patch.object(game_state, "fetch_remote_version", lambda: version and AppVersionInfo(version, "")):
+                store.check_for_app_update()
+
+        def tick(times):
+            done.clear()
+            for _ in range(times):
+                ui._restart_when_calm()
+
+        self.assertFalse(settings.auto_update)
+        look("99.0")
+        self.assertEqual(done, [])  # Nobody is updated without asking
+        look(None)
+        self.assertEqual(store.available_update.version, "99.0")  # Offline for a moment
+        with patch.object(up, "is_exe", lambda: False):
+            settings.auto_update = True
+            look("99.0")
+            self.assertEqual(done, [])  # From the source folder
+        settings.auto_updated_to = "99.0"
+        look("99.0")
+        self.assertEqual(done, [])  # Only one restart for a version
+        settings.auto_updated_to = "98.0"
+        look("99.0")
+        self.assertEqual((done, ui._update_step), (["99.0"], "ready"))
+        look("99.0")
+        self.assertEqual(done, [])  # It is there already
+
+        # In use: the window, the pond, a waiting event, a trade
+        ui.show()
+        tick(4)
+        ui.hide()
+        self.games.pond = object()
+        tick(4)
+        self.games.pond = None
+        self.games.plan = ("ditto", None, None)
+        tick(4)
+        self.games.plan = None
+        store.is_trading = True
+        tick(4)
+        store.is_trading = False
+        self.assertEqual((done, ui._update_step), ([], "ready"))
+        tick(1)
+        self.assertEqual(done, [])  # A moment later it is still calm
+        ui._restart_when_calm()
+        self.assertEqual((done, settings.auto_updated_to), (["swap", "restart", "quit"], "99.0"))
+
+        # Switched off or overtaken while it waits
+        for change in (lambda: setattr(settings, "auto_update", False),
+                       lambda: setattr(store, "available_update", AppVersionInfo("99.2", ""))):
+            ui._update_step, settings.auto_update = None, True
+            look("99.1")
+            self.assertEqual(ui._update_step, "ready")
+            change()
+            tick(1)
+            self.assertEqual((done, ui._update_step), (["discard"], None))
+
+        # A failed download is not reported and tried again an hour later
+        settings.auto_update = True
+        with patch.object(up, "download", fail):
+            look("99.3")
+        self.assertIsNone(ui._update_step)
+        look("99.3")
+        self.assertEqual(done, [])
+        now[0] += 3601
+        look("99.3")
+        self.assertEqual((done, ui._update_step), (["99.3"], "ready"))
+        with patch.object(up, "swap", fail):  # A failure after a click is
+            ui._update_btn.click()
+        self.assertEqual((ui._update_step, settings.auto_updated_to), ("failed", "99.0"))
+
+        events = len(store.recent_events)
+        store.note_automatic_update()
+        self.assertEqual(len(store.recent_events), events)  # Another version runs
+        settings.auto_updated_to = store.local_app_version
+        store.note_automatic_update()
+        store.note_automatic_update()
+        self.assertEqual((len(store.recent_events), settings.auto_updated_to), (events + 1, ""))
+        kept = type(settings).from_dict(settings.to_dict())
+        self.assertTrue(kept.auto_update)
+        self.assertFalse(type(settings).from_dict({}).auto_update)
 
     def test_waiting_kind_switched_off(self):
         g, settings = self.games, self.store.settings.mini_games
@@ -1062,7 +1175,11 @@ class SpecialFormTest(unittest.TestCase):
             press(window._friends_content, L("네, 교환할게요", "Yes, trade"))
             self.assertEqual((store.open_trades[0].step, store.open_trades[0].pet.id, store.trade_offers), ("accepting", "2", []))
             window._tabs.setCurrentIndex(1)
-            self.assertTrue(any("그린" in x.text() for x in window._box_content.findChildren(QLabel)))
+            self.assertTrue(any("🔁" in x.text() for x in window._box_content.findChildren(QLabel)))
+            window._detail.open(133, "2")
+            self.assertTrue(any("그린" in x.text() for x in window._detail.findChildren(QLabel)))
+            self.assertFalse(any("박사님" in b.text() or "Professor" in b.text() for b in window._detail.findChildren(QPushButton)))
+            window._detail.back()
             tray.tray.hide()
             window.close()
             overlay.close()
@@ -1115,20 +1232,108 @@ class SpecialFormTest(unittest.TestCase):
             window.refresh_ui()
             self.assertIs(window._pages.currentWidget(), window._tabs)
 
-            # The question for people who were sharing already
+            # Friends see the roaming party only, until the switch is turned on
             share = store.friend_share
-            window._render_friends()
-            self.assertTrue(window._ask_box.isHidden() and window._chk_share_box.isChecked())
             share.sharing_enabled, share.last_published_at = True, 1.0
             window._render_friends()
-            self.assertFalse(window._ask_box.isHidden() or window._chk_share_box.isChecked())
-            window._pub_btn.click()  # saving the other fields is not an answer
+            self.assertFalse(window._chk_share_box.isChecked())
+            window._pub_btn.click()  # saving the other fields does not change it
             self.assertIsNone(share.share_box)
             publish.reset_mock()
-            window._ask_all_btn.click()
-            self.assertTrue(share.share_box and window._ask_box.isHidden() and window._chk_share_box.isChecked() and publish.called)
+            window._chk_share_box.click()
+            self.assertTrue(share.share_box and window._chk_share_box.isChecked() and publish.called)
             window._chk_share_box.click()
             self.assertIs(share.share_box, False)
+            window.deleteLater()
+            overlay.close()
+            overlay.deleteLater()
+            self.app.processEvents()
+
+    def test_owned_tab(self):
+        """The Party tab lists everyone like the Pokédex, and the page of a Pokémon has all its buttons."""
+        store = GameStore(self.folder/"state.json")
+        species = (6, 133, 25, 143, 94, 1)
+        store.owned = [replace(store.owned[0], id=str(i), species_id=s, gender="male", growth_ep=100.0, active_form_id=None,
+                               unlocked_form_ids=[], is_roaming=i < 2, is_shiny=False) for i, s in enumerate(species)]
+        with patch.object(GameStore, "publish_my_profile"):
+            overlay = RoamingOverlay(store, Sprites())
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            store.on_state_changed = window.refresh_ui
+            store.on_ceremony = None  # the dialog would wait for a click
+            page = window._detail
+
+            def clean():
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+            def cells():
+                clean()
+                return [c for c in window._box_content.findChildren(QFrame) if c.objectName() == "ownedPet"]
+
+            def words(widget):
+                return [x.text() for x in widget.findChildren(QLabel)]
+
+            def buttons():
+                clean()
+                return {b.text(): b for b in page.scroll.widget().findChildren(QPushButton)}
+
+            def press(text):
+                QTest.mouseClick(next(b for t, b in buttons().items() if text in t), Qt.MouseButton.LeftButton)
+                clean()
+
+            window._tabs.setCurrentIndex(1)
+            self.assertEqual(len(cells()), 6)
+            self.assertLessEqual(window._box_content.minimumSizeHint().width(), 366)
+            self.assertEqual([("👑" in words(c)) for c in cells()], [True] + [False] * 5)
+            self.assertFalse(any("▲" in words(c) for c in cells()))
+            store.inventory.evo_items = {"water-stone": 1}
+            window.refresh_ui()
+            self.assertEqual([("▲" in words(c)) for c in cells()], [False, True, False, False, False, False])
+
+            # Sending out and resting stay one click away, and nobody changes places
+            QTest.mouseClick(cells()[3].findChild(QPushButton), Qt.MouseButton.LeftButton)
+            self.assertTrue(store.owned[3].is_roaming)
+            self.assertFalse(page.is_open)
+            self.assertEqual([p.id for p in store.owned], list("012345"))
+
+            QTest.mouseClick(cells()[1], Qt.MouseButton.LeftButton)
+            self.assertIs(window._pages.currentWidget(), page)
+            press(L("쉬기", "Rest"))
+            self.assertFalse(store.owned[1].is_roaming)
+            press("→")  # the Water Stone
+            self.assertEqual((store.owned[1].species_id, store.inventory.count("water-stone")), (134, 0))
+            self.assertFalse(any("→" in t for t in buttons()))
+            press(L("대표로 지정", "Set as Lead"))
+            self.assertEqual((store.owned[0].id, store.owned[0].is_roaming), ("1", True))
+            self.assertFalse(any("👑" in t for t in buttons()))
+            page.back()
+
+            store.inventory.mega_stones, store.inventory.rare_candies = 1, 1
+            page.open(6, "0")
+            level = next(p for p in store.owned if p.id == "0").level
+            press("🍬")
+            self.assertEqual(next(p for p in store.owned if p.id == "0").level, level + 5)
+            self.assertFalse(any("🍬" in t for t in buttons()))
+            press("X")
+            self.assertEqual(len(next(p for p in store.owned if p.id == "0").unlocked_form_ids), 1)
+
+            # Sending one away asks first, and leaving the page takes the question back
+            press(L("박사님께 보내기", "Send to Professor"))
+            press(L("취소", "Cancel"))
+            press(L("박사님께 보내기", "Send to Professor"))
+            page.back()
+            page.open(6, "0")
+            self.assertFalse(any(t == L("보내기", "Confirm") for t in buttons()))
+            self.assertEqual(len(store.owned), 6)
+            press(L("박사님께 보내기", "Send to Professor"))
+            QTest.mouseClick(buttons()[L("보내기", "Confirm")], Qt.MouseButton.LeftButton)
+            self.assertFalse(page.is_open)
+            self.assertEqual((len(store.owned), len(cells())), (5, 5))
+
+            # The last one cannot leave
+            store.owned = store.owned[:1]
+            page.open(store.owned[0].species_id, store.owned[0].id)
+            self.assertFalse(any(L("박사님", "Professor") in t for t in buttons()))
+            page.back()
             window.deleteLater()
             overlay.close()
             overlay.deleteLater()
@@ -1186,8 +1391,8 @@ class SpecialFormTest(unittest.TestCase):
             store.start_expedition("viridian_forest", [pet.id])
             self.assertTrue(store.is_on_expedition(pet.id))
             window.refresh_ui()
-            rows = [r for r in window._box_content.findChildren(QFrame) if r.objectName() == "petRow"]
-            self.assertGreaterEqual(len(rows), len(store.owned))
+            cells = [c for c in window._box_content.findChildren(QFrame) if c.objectName() == "ownedPet"]
+            self.assertGreaterEqual(len(cells), len(store.owned))
             window.deleteLater()
             overlay.close()
             overlay.deleteLater()

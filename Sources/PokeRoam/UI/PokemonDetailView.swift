@@ -39,7 +39,10 @@ struct PokemonDetailView: View {
                 ScrollView {
                     VStack(spacing: 10) {
                         hero(species)
-                        if let pet { petCard(pet) }
+                        if let pet {
+                            PetCareCard(store: store, uiState: uiState, pet: pet, species: species)
+                            petCard(pet)
+                        }
                         if let want = detail.friendPet, let friend = store.state.friends.first(where: { $0.id == detail.friendId }) {
                             TradeRequestButton(store: store, uiState: uiState, friend: friend, want: want)
                         }
@@ -138,6 +141,20 @@ struct PokemonDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 ProgressView(value: pet.levelProgress).progressViewStyle(.linear).tint(.green)
+            }
+            if let evo = pet.autoEvolutionDisplay {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(L("다음 진화", "Next evolution"))
+                        Spacer()
+                        Text(pet.isHoldingEverstone ? L("진화 잠금", "Evo Locked") : evo.label)
+                            .monospacedDigit()
+                            .foregroundStyle(pet.isHoldingEverstone ? .orange : .secondary)
+                    }
+                    .font(.caption2)
+                    ProgressView(value: evo.progress).progressViewStyle(.linear)
+                        .tint(pet.isHoldingEverstone ? .gray : (evo.tintKind == .friendship ? .pink : (evo.tintKind == .walk ? .teal : .accentColor)))
+                }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
                 fact(L("성격", "Nature"), pet.nature.displayName)

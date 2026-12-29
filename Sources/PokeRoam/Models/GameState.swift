@@ -292,6 +292,9 @@ struct AppSettings: Codable, Equatable {
     var language: AppLanguage = .system
     var manualHatchAndEvo: Bool = true
     var miniGames: MiniGameSettings = MiniGameSettings()
+    var autoUpdate: Bool = false
+    /// The version the app last restarted for on its own. Empty once that version runs.
+    var autoUpdatedTo: String = ""
 
     init() {}
 
@@ -309,6 +312,8 @@ struct AppSettings: Codable, Equatable {
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         manualHatchAndEvo = try c.decodeIfPresent(Bool.self, forKey: .manualHatchAndEvo) ?? true
         miniGames = try c.decodeIfPresent(MiniGameSettings.self, forKey: .miniGames) ?? MiniGameSettings()
+        autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? false
+        autoUpdatedTo = try c.decodeIfPresent(String.self, forKey: .autoUpdatedTo) ?? ""
     }
 }
 
@@ -1717,7 +1722,6 @@ final class GameStore: ObservableObject {
     /// The only way sharing turns on. Until then my profile never leaves this Mac.
     func startSharing() {
         state.friendShare.sharingEnabled = true
-        state.friendShare.shareBox = state.friendShare.shareBox ?? true  // Listed above the start button, with a switch
         state.friendShare.lastPublishedAt = nil  // The code is shown again once this upload has arrived
         saveNow()
         publishMyProfile()
@@ -2205,10 +2209,19 @@ final class GameStore: ObservableObject {
             guard let remote = await FriendSyncService.shared.fetchRemoteVersion() else { return }
             if FriendSyncService.isRemoteNewer(remote: remote.version, local: current) {
                 self.availableUpdate = remote
+                AppUpdater.shared.updateIfAutomatic(to: remote.version)
             } else {
                 self.availableUpdate = nil
             }
         }
+    }
+
+    /// At launch: says so when the app was updated while nobody was looking.
+    func noteAutomaticUpdate() {
+        guard state.settings.autoUpdatedTo == localAppVersion else { return }
+        state.settings.autoUpdatedTo = ""
+        pushEvent(L("⬆️ v\(localAppVersion)로 자동 업데이트했어요", "⬆️ Updated to v\(localAppVersion) automatically"))
+        scheduleSave()
     }
 
     private func recordSeenFromFriendProfile(_ profile: FriendProfile) {

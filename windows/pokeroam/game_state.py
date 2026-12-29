@@ -370,6 +370,9 @@ class AppSettings:
     manual_hatch_and_evo: bool = True
     # Shared macOS and Windows settings, including disabled event names.
     mini_games: dict = field(default_factory=dict)
+    auto_update: bool = False
+    # The version the app last restarted for on its own. Empty once that version runs.
+    auto_updated_to: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -385,6 +388,8 @@ class AppSettings:
             "language": self.language,
             "manualHatchAndEvo": self.manual_hatch_and_evo,
             "miniGames": self.mini_games,
+            "autoUpdate": self.auto_update,
+            "autoUpdatedTo": self.auto_updated_to,
         }
 
     @classmethod
@@ -402,6 +407,8 @@ class AppSettings:
             language=str(d.get("language", "system")),
             manual_hatch_and_evo=bool(d.get("manualHatchAndEvo", True)),
             mini_games=load_settings(d.get("miniGames")),
+            auto_update=bool(d.get("autoUpdate", False)),
+            auto_updated_to=str(d.get("autoUpdatedTo", "")),
         )
 
 
@@ -474,6 +481,7 @@ class GameStore(TradeMixin):
         self.last_expedition_reward: Optional[ExpeditionClaimResult] = None
         self.pending_eggs: List[PendingEgg] = []
         self.on_ceremony: Optional[Callable[[dict], None]] = None
+        self.on_new_version: Optional[Callable[[], None]] = None
         self._last_social_diary_ts: float = 0.0
         self.friend_sync: FriendSyncService = FriendSyncService(self.save_path.parent)
         self.is_publishing_profile: bool = False
@@ -1690,8 +1698,6 @@ class GameStore(TradeMixin):
     def start_sharing(self) -> None:
         """The only way sharing turns on. Until then my profile never leaves this computer."""
         self.friend_share.sharing_enabled = True
-        if self.friend_share.share_box is None:
-            self.friend_share.share_box = True  # Listed above the start button, with a switch
         self.friend_share.last_published_at = None  # The code is shown again once this upload has arrived
         self.save_now()
         self.publish_my_profile()
@@ -2229,15 +2235,26 @@ class GameStore(TradeMixin):
             remote = fetch_remote_version()
 
             def on_done() -> None:
-                if remote and remote.version and is_remote_newer(remote.version, current):
-                    self.available_update = remote
-                else:
-                    self.available_update = None
+                if not remote or not remote.version:
+                    return  # Offline for a moment, which says nothing about new versions
+                newer = is_remote_newer(remote.version, current)
+                self.available_update = remote if newer else None
                 self._emit_state_changed()
+                if newer and self.on_new_version:
+                    self.on_new_version()
 
             self.main_thread_invoke(on_done)
 
         threading.Thread(target=worker, daemon=True, name="pokeroam-update-check").start()
+
+    def note_automatic_update(self) -> None:
+        """At launch: says so when the app was updated while nobody was looking."""
+        version = self.local_app_version
+        if self.settings.auto_updated_to != version:
+            return
+        self.settings.auto_updated_to = ""
+        self.push_event(L(f"⬆️ v{version}로 자동 업데이트했어요", f"⬆️ Updated to v{version} automatically"))
+        self.save_now()
 
     def _record_seen_from_profile(self, profile: FriendProfile) -> None:
         cat = PokemonCatalog.shared()

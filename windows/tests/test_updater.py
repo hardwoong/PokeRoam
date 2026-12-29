@@ -58,6 +58,18 @@ class UpdaterTest(unittest.TestCase):
         self.install()
         self.assertEqual(self.files(), {".exe": self.new, ".old": self.new})
 
+    def test_download_waits_next_to_the_app(self):
+        updater.download("9.9.9", api=self.url+"/tags", exe=self.exe)
+        self.assertEqual(self.files(), {".exe": b"old", ".new": self.new})
+        updater.discard(self.exe)
+        updater.discard(self.exe)
+        self.assertEqual(self.files(), {".exe": b"old"})
+        self.assertRaises(OSError, updater.swap, self.exe)  # Nothing there to swap in
+        self.assertEqual(self.files(), {".exe": b"old"})
+        updater.download("9.9.9", api=self.url+"/tags", exe=self.exe)
+        self.assertEqual(updater.swap(self.exe), self.exe)
+        self.assertEqual(self.files(), {".exe": self.new, ".old": b"old"})
+
     def test_bad_releases_change_nothing(self):
         for changes in ({"digest": "sha256:"+"0"*64}, {"digest": None}, {"name": "PokeRoam-v9.9.9-macOS-arm64.zip"},
                         {"browser_download_url": self.url.replace("127.0.0.1", "localhost")+"/new.exe"},

@@ -118,7 +118,7 @@ struct FriendShareConfig: Codable, Equatable {
     /// What versions before 2.0 read, where it was on without asking. Kept equal so they stay quiet too.
     private(set) var autoPublish: Bool = false
     var shareTokens: Bool = false
-    /// Whether friends see everything I own. Nil until it was asked: sharing from 2.1.0 or older covered the roaming party only.
+    /// Whether friends see everything I own. Nil, like false, shows the roaming party only.
     var shareBox: Bool? = nil
     /// Set while the server may hold my profile, and removed once it has been cleared.
     var lastPublishedAt: Double? = nil

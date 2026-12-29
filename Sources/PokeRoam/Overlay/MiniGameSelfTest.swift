@@ -413,6 +413,10 @@ enum MiniGameSelfTest {
         for id in [134, 135, 134] { ui.openDetail(PokemonDetail(speciesId: id)) }
         ui.closeDetail()
         check(ui.detailStack == [owned], "one step back returns to the owned Pokémon")
+        ui.confirmReleasePetId = owned.petId
+        ui.closeDetail()
+        check(ui.confirmReleasePetId == nil, "leaving the page takes back the question about sending it away")
+        ui.openDetail(owned)
         ui.toggleSettings()
         check(ui.detailStack.isEmpty && ui.selectedTab == .settings, "changing tabs closes the pages")
         ui.toggleSettings()
@@ -514,7 +518,7 @@ enum MiniGameSelfTest {
             store.updateSettings { $0.language = lang }
             store.state.coins = 12_345
             store.availableUpdate = AppVersionInfo(version: "2.10.0", notes: "")
-            for step in [AppUpdater.Step.idle, .working, .failed(.badDownload), .failed(.wrongPlace)] {
+            for step in [AppUpdater.Step.idle, .working, .ready, .failed(.badDownload), .failed(.wrongPlace)] {
                 AppUpdater.shared.step = step
                 let name = "\(step)".prefix { $0.isLetter } + (step == .failed(.wrongPlace) ? "_place" : "")
                 await draw("ui_update_\(name)_\(lang)", MenuBarPopoverView(store: store, uiState: ui).frame(height: 200, alignment: .top))
@@ -561,6 +565,24 @@ enum MiniGameSelfTest {
             ui.openDetail(page)
             await draw("ui_detail_\(name)", MenuBarPopoverView(store: store, uiState: ui))
         }
+        // Everything that can be done with one Pokémon, which goes on in a second line
+        let saved = store.state
+        if let i = store.state.owned.firstIndex(where: { $0.speciesId == 6 }) ?? store.state.owned.indices.first {
+            store.state.owned[i].speciesId = 6
+            store.state.owned[i].activeFormId = nil
+            store.state.inventory.megaStones = 2
+            store.state.inventory.maxSoups = 1
+            store.state.inventory.rareCandies = 3
+            for lang in [AppLanguage.ko, .en] {
+                store.updateSettings { $0.language = lang }
+                let ui = PopoverUIState()
+                ui.openDetail(PokemonDetail(speciesId: 6, petId: store.state.owned[i].id))
+                await draw("ui_detail_care_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+                ui.confirmReleasePetId = store.state.owned[i].id
+                await draw("ui_detail_send_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            }
+        }
+        store.state = saved
         await snapshotFlipCards()
         for lang in [AppLanguage.en, .ko] {
             store.updateSettings { $0.language = lang }
@@ -586,11 +608,33 @@ enum MiniGameSelfTest {
             return check(false, "run scripts/test_update.sh")
         }
         AppUpdater.testAPI = api
+        let updater = AppUpdater.shared
+        AppUpdater.calmCheck = 0.2
+        if env["UPDATE_TEST_SELF"] == "automatic" {
+            // The same, but alone and only after the user has stopped using the app
+            let free = Date().addingTimeInterval(2)
+            updater.isBusy = { Date() < free }
+            store.state.settings.autoUpdate = true
+            store.availableUpdate = AppVersionInfo(version: "9.9.9", notes: "")
+            updater.updateIfAutomatic(to: "9.9.9")
+            _ = await waitFor("the download") { updater.step == .ready }
+            while Date() < free {
+                if FriendSyncService.loadLocalVersion().version != "1.0.0" { return check(false, "the app was replaced while in use") }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            _ = await waitFor("the app to end") { updater.step != .ready }
+            return check(false, "the app could not replace itself")
+        }
         if env["UPDATE_TEST_SELF"] != nil {
             // This app replaces itself, ends and opens the new one, which leaves a note for the script
-            AppUpdater.shared.update(to: "9.9.9")
-            _ = await waitFor("the app to end") { AppUpdater.shared.step != .working }
+            updater.update(to: "9.9.9")
+            _ = await waitFor("the app to end") { updater.step != .working }
             return check(false, "the app could not replace itself")
+        }
+        func replace(_ app: URL, with version: String) async throws -> URL {
+            let fresh = try await AppUpdater.prepare(version, nextTo: app)
+            try AppUpdater.swap(fresh, app)
+            return fresh
         }
         let dir = URL(fileURLWithPath: folder)
         let place = dir.appendingPathComponent("place"), app = place.appendingPathComponent("PokeRoam.app")
@@ -612,7 +656,7 @@ enum MiniGameSelfTest {
         reset()
         for (release, why, expected) in bad {
             do {
-                _ = try await AppUpdater.replace(app, with: release)
+                _ = try await replace(app, with: release)
                 check(false, "\(why) is refused")
             } catch {
                 check(error as? AppUpdater.Failure == expected, "\(why): \(error)")
@@ -622,7 +666,7 @@ enum MiniGameSelfTest {
         for release in ["9.9.9", "2.0.2"] where release == "9.9.9" || env["UPDATE_TEST_REAL"] != nil {
             reset()
             do {
-                let old = try await AppUpdater.replace(app, with: release)
+                let old = try await replace(app, with: release)
                 check(version(app) == release && version(old) == "1.0.0", "\(release) takes the place of the old app")
                 check(getxattr(app.path, "com.apple.quarantine", nil, 0, 0, 0) < 0, "\(release) opens without the first launch warning")
                 try? files.removeItem(at: old.deletingLastPathComponent())
@@ -635,6 +679,59 @@ enum MiniGameSelfTest {
         for path in ["/private/var/folders/x/AppTranslocation/1/d/PokeRoam.app", "/usr/bin", "/System/Applications/Chess.app"] {
             check((try? AppUpdater.replaceableApp(URL(fileURLWithPath: path))) == nil, "\(path) cannot be replaced")
         }
+
+        // The automatic update, up to the moment of the restart
+        reset()
+        AppUpdater.testApp = app
+        updater.isBusy = { true }
+        func offer(_ version: String) {
+            store.availableUpdate = AppVersionInfo(version: version, notes: "")
+            updater.updateIfAutomatic(to: version)
+        }
+        check(!store.state.settings.autoUpdate, "nobody is updated without asking")
+        offer("9.9.9")
+        check(updater.step == .idle, "switched off, nothing is downloaded")
+        store.state.settings.autoUpdate = true
+        store.state.settings.autoUpdatedTo = "9.9.9"
+        offer("9.9.9")
+        check(updater.step == .idle, "it restarts only once for a version")
+        store.state.settings.autoUpdatedTo = "9.9.8"
+        offer("9.9.9")
+        check(updater.step == .working, "a version after that one is downloaded")
+        _ = await waitFor("the download") { updater.step == .ready }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        check(updater.step == .ready && version(app) == "1.0.0", "it waits while the app is in use")
+        store.state.settings.autoUpdate = false
+        _ = await waitFor("the update to be called off") { updater.step == .idle }
+        check(version(app) == "1.0.0", "switched off while it waits, the app stays")
+        store.state.settings.autoUpdate = true
+        offer("9.9.9")
+        _ = await waitFor("the second download") { updater.step == .ready }
+        store.availableUpdate = AppVersionInfo(version: "9.9.10", notes: "")
+        _ = await waitFor("the older one to be dropped") { updater.step == .idle }
+        check(version(app) == "1.0.0" && store.state.settings.autoUpdatedTo == "9.9.8", "an even newer version goes first")
+        AppUpdater.testApp = URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/1/d/PokeRoam.app")
+        offer("9.9.9")
+        _ = await waitFor("the hint") { updater.step != .working }
+        check(updater.step == .failed(.wrongPlace), "the user is told to move the app")
+        AppUpdater.testApp = app
+        updater.step = .idle
+        offer("9.9.1")
+        _ = await waitFor("the bad download") { updater.step != .working }
+        check(updater.step == .idle && version(app) == "1.0.0", "a failure nobody waits for is not reported")
+        offer("9.9.9")
+        check(updater.step == .idle, "after a failure it waits before the next try")
+
+        let events = store.recentEvents.count
+        store.noteAutomaticUpdate()
+        check(store.recentEvents.count == events && store.state.settings.autoUpdatedTo == "9.9.8", "no news while the old app still runs")
+        store.state.settings.autoUpdatedTo = store.localAppVersion
+        store.noteAutomaticUpdate()
+        store.noteAutomaticUpdate()
+        check(store.recentEvents.count == events + 1 && store.state.settings.autoUpdatedTo.isEmpty, "the new version is announced once")
+        let kept = try? JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(store.state.settings))
+        check(kept?.autoUpdate == true, "the checkbox is saved")
+        check((try? JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)))?.autoUpdate == false, "older saves start with it off")
 
         // An app that macOS cannot open: the old one comes back and opens
         reset()
@@ -748,14 +845,14 @@ enum MiniGameSelfTest {
         }
         store.state.owned = [pet(10, 0, roaming: false), pet(25, 5_000, roaming: true), pet(6, 90_000, roaming: false, shiny: true, form: "mega_0001")]
 
-        // Sharing that was on before the question existed goes on with the party alone
+        // Unless I choose otherwise, friends see the roaming party alone
         _ = await server("/__mode?reset=1")
         store.state.friendShare = FriendShareConfig()
         store.state.friendShare.sharingEnabled = true
         store.publishMyProfile()
         await settled()
         var seen = await onServer(store.state.friendShare.friendCode)
-        check(store.state.friendShare.shareBox == nil && seen?.roaming.count == 1 && seen?.box == nil && seen?.hiddenCount == 2, "nothing more is shown without being asked")
+        check(store.state.friendShare.shareBox == nil && seen?.roaming.count == 1 && seen?.box == nil && seen?.hiddenCount == 2, "only the roaming party is shown at first")
         store.updateFriendShareConfig(nickname: "그린", shareBox: true, token: nil)
         store.publishMyProfile()
         await settled()
@@ -780,15 +877,16 @@ enum MiniGameSelfTest {
         store.stopSharing()
         await settled()
         await freshShare(on: true)
-        check(store.state.friendShare.shareBox == true, "new sharing shows everything, as listed above the start button")
+        seen = await onServer(store.state.friendShare.friendCode)
+        check(store.state.friendShare.shareBox != true && seen?.roaming.isEmpty == false && seen?.box == nil, "new sharing shows the roaming party only")
         store.stopSharing()
         await settled()
         check(isEmpty(await onServer(store.state.friendShare.friendCode)), "stopping takes the list down too")
 
-        // The largest profile still fits
+        // With everything shown, the largest profile still fits
         store.state.owned = (0..<900).map { pet(6, 1e9, roaming: $0 < 30, shiny: true, form: "mega_0001") }
         store.state.friendShare.shareTokens = true
-        store.updateFriendShareConfig(nickname: String(repeating: "가", count: 24), token: nil)
+        store.updateFriendShareConfig(nickname: String(repeating: "가", count: 24), shareBox: true, token: nil)
         store.startSharing()
         await settled()
         seen = await onServer(store.state.friendShare.friendCode)
@@ -1544,7 +1642,7 @@ enum MiniGameSelfTest {
             store.state.friendShare.lastPublishedAt = 1_766_000_000
             store.state.friendShare.shareBox = nil
             ui.showShareSetup = false
-            await draw("ui_box_ask_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            await draw("ui_box_friends_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
             ui.friendBoxId = store.state.friends[0].id
             await draw("ui_box_list_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
             store.state.seenSpeciesIds.insert(6)

@@ -213,6 +213,7 @@ class PokemonDetailPage(QWidget):
     def _start_page(self) -> None:
         """Every page starts with the ordinary colors and the pixel art."""
         self._shiny = False
+        self._asks_send_away = False
         self._flip = self._shown = self._friend_pet = self._friend_id = None
 
     def _pet(self) -> Optional[OwnedPokemon]:
@@ -236,6 +237,7 @@ class PokemonDetailPage(QWidget):
             len(self.store.discovered_species_ids), len(self.store.seen_species_ids), len(self.store.discovered_shiny_ids),
             self._friend_pet, friend and (self.store.friend_share.sharing_enabled, friend.cached_profile and friend.cached_profile.can_trade),
             pet and (pet.active_form_id, pet.level, self._exp_to_next(pet), int(pet.friendship), pet.steps_walked),
+            pet and self._care_state(pet),
         )
         if state == self._shown:
             return
@@ -250,6 +252,8 @@ class PokemonDetailPage(QWidget):
         box.setSpacing(8)
         box.addWidget(self._hero(species, pet))
         if pet:
+            from .owned_view import care_card
+            box.addWidget(care_card(self.store, pet, species, self._asks_send_away, self._ask_send_away, self.back))
             box.addWidget(self._pet_card(pet))
         if friend:
             from .trade_view import request_widget
@@ -258,6 +262,9 @@ class PokemonDetailPage(QWidget):
         box.addWidget(self._evolution_card(species))
         box.addWidget(self._expedition_card(species))
         box.addStretch()
+        old = self.scroll.takeWidget()
+        if old:
+            old.deleteLater()  # its button may be the one that was just pressed
         self.scroll.setWidget(page)
         page.adjustSize()
         self.scroll.verticalScrollBar().setValue(position)
@@ -347,10 +354,36 @@ class PokemonDetailPage(QWidget):
 
     # MARK: My Pokémon
 
+    def _care_state(self, pet: OwnedPokemon) -> tuple:
+        """What decides which buttons there are."""
+        store = self.store
+        party = store.roaming_pokemon
+        return (
+            self._asks_send_away, pet.is_roaming, party[0].id if party else None, len(store.owned) > 1,
+            store.is_on_expedition(pet.id), store.is_in_trade(pet.id), pet.is_holding_everstone, tuple(pet.unlocked_form_ids),
+            repr(store.inventory), store.coins >= 999, store.settings.manual_hatch_and_evo and repr(store.ready_auto_evolution(pet)),
+        )
+
+    def _ask_send_away(self, asks: bool) -> None:
+        self._asks_send_away = asks
+        self.refresh()
+
     @staticmethod
     def _exp_to_next(pet: OwnedPokemon) -> int:
         goal = PokemonCatalog.shared().ep_threshold(pet.species_id, pet.level + 1)
         return math.ceil(max(0.0, goal - pet.growth_ep))
+
+    @staticmethod
+    def _bar(progress: float, color: str) -> QProgressBar:
+        bar = QProgressBar()
+        bar.setRange(0, 1000)
+        bar.setValue(int(progress * 1000))
+        bar.setTextVisible(False)
+        bar.setStyleSheet(
+            "QProgressBar { background-color: #1A1D24; border-radius: 4px; height: 8px; }"
+            f"QProgressBar::chunk {{ background-color: {color}; border-radius: 4px; }}"
+        )
+        return bar
 
     def _pet_card(self, pet: OwnedPokemon) -> QFrame:
         card, box = self._card(L("나와 함께한 기록", "Our Journey"))
@@ -363,15 +396,18 @@ class PokemonDetailPage(QWidget):
             else L(f"다음 레벨까지 {exp:,} EP", f"{exp:,} EP to next level"), 11, GRAY,
         ))
         box.addLayout(line)
-        bar = QProgressBar()
-        bar.setRange(0, 1000)
-        bar.setValue(int(pet.level_progress * 1000))
-        bar.setTextVisible(False)
-        bar.setStyleSheet(
-            "QProgressBar { background-color: #1A1D24; border-radius: 4px; height: 8px; }"
-            "QProgressBar::chunk { background-color: #22C55E; border-radius: 4px; }"
-        )
-        box.addWidget(bar)
+        box.addWidget(self._bar(pet.level_progress, "#22C55E"))
+        evolution = pet.auto_evolution_display
+        if evolution:
+            progress, label, kind = evolution
+            line = QHBoxLayout()
+            line.addWidget(_text(L("다음 진화", "Next evolution"), 11))
+            line.addStretch()
+            locked = pet.is_holding_everstone
+            line.addWidget(_text(L("진화 잠금", "Evo Locked") if locked else label, 11, "#F59E0B" if locked else GRAY))
+            box.addLayout(line)
+            color = "#6B7280" if locked else {"friendship": "#F472B6", "walk": "#14B8A6"}.get(kind, "#4C9AFF")
+            box.addWidget(self._bar(progress, color))
 
         born = datetime.datetime.fromtimestamp(pet.hatched_at + APPLE_EPOCH_OFFSET).date()
         days = max(0, (datetime.date.today() - born).days) + 1  # the day it hatched counts as day 1

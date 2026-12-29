@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import threading
+import time
 import webbrowser
 from typing import Dict, List, Optional
 
@@ -36,7 +37,6 @@ from . import updater
 from .catalog import (
     ALL_EVO_ITEMS,
     EVO_ITEM_BY_ID,
-    RELEASE_COIN_REFUND,
     EvoShopItemDef,
     PokemonCatalog,
     PokemonSpecialForm,
@@ -380,7 +380,6 @@ class DashboardWindow(QWidget):
         self._selected_exp_dest = "viridian_forest"
         self._selected_exp_pets: List[str] = []
         self._show_all_diary = False
-        self._confirm_release_pid: Optional[str] = None
 
         self.setWindowTitle("PokeRoam")
         self.setWindowIcon(build_pokeball_icon(64))
@@ -459,7 +458,13 @@ class DashboardWindow(QWidget):
         root.addLayout(hdr)
 
         # A row of its own while a newer version is out
-        self._update_step = None  # percent of the download while it runs, "failed" after an error
+        # Percent of the download while it runs, "ready" while an automatic update waits, "failed" after an error
+        self._update_step = None
+        self._update_retry_at = 0.0
+        self._waiting_version, self._was_calm = "", False
+        self._calm_timer = QTimer(self)
+        self._calm_timer.setInterval(5_000)
+        self._calm_timer.timeout.connect(self._restart_when_calm)
         self._update_bar = QFrame()
         self._update_bar.setObjectName("updateBar")
         self._update_bar.setStyleSheet("QFrame#updateBar { background-color: #1D3A2B; border-radius: 8px; }")
@@ -475,7 +480,7 @@ class DashboardWindow(QWidget):
         ubl.addLayout(words, 1)
         self._update_btn = QPushButton("")
         self._update_btn.setStyleSheet("background-color: #22C55E; color: #0B1F13; font-weight: bold;")
-        self._update_btn.clicked.connect(self._update_app)
+        self._update_btn.clicked.connect(lambda: self._update_app())
         ubl.addWidget(self._update_btn)
         self._update_bar.setVisible(False)
         root.addWidget(self._update_bar)
@@ -524,6 +529,7 @@ class DashboardWindow(QWidget):
         self._build_dex_skeleton()
         self._build_settings_skeleton()
         self.store.on_ceremony = self._show_ceremony_dialog
+        self.store.on_new_version = self._update_if_automatic
         self.refresh_ui()
 
     def _show_ceremony_dialog(self, payload: dict) -> None:
@@ -645,6 +651,9 @@ class DashboardWindow(QWidget):
         if isinstance(step, int):
             title = L(f"v{upd.version} 받는 중 {step}%", f"Downloading v{upd.version}: {step}%")
             detail = L("다 받으면 앱이 다시 켜져요.", "The app restarts when it is done.")
+        elif step == "ready":
+            title, button = L(f"v{upd.version} 준비됐어요", f"v{upd.version} is ready"), L("지금 다시 켜기", "Restart Now")
+            detail = L("쓰지 않을 때 앱이 알아서 다시 켜져요.", "The app restarts when you are not using it.")
         elif step == "failed":
             title, button = L("업데이트하지 못했어요", "The update did not work"), L("직접 받기", "Download")
             detail = L("지금 앱은 그대로예요. 직접 받아 주세요.", "Nothing was changed. Please download it.")
@@ -667,30 +676,73 @@ class DashboardWindow(QWidget):
         if not updater.is_exe() or self._update_step == "failed":
             self._show_update_step(None)
             webbrowser.open(updater.RELEASE_PAGE)
-            return
+        elif self._update_step == "ready":
+            self._restart_updated(self._waiting_version)
+        else:
+            self._download_update(upd.version, self._restart_updated, lambda: self._show_update_step("failed"))
+
+    def _update_if_automatic(self) -> None:
+        """The checkbox in the settings: does the same alone, at a moment when nobody uses the app. It restarts only
+        once for a version. If the new app turns out to be an old one, the rest is up to the button."""
+        upd, settings = self.store.available_update, self.store.settings
+        if (upd and settings.auto_update and settings.auto_updated_to != upd.version and self._update_step is None
+                and time.monotonic() >= self._update_retry_at and updater.is_exe()):
+            self._download_update(upd.version, lambda: self._wait_for_calm(upd.version), self._try_update_later)
+
+    def _download_update(self, version: str, done, failed) -> None:
         self._show_update_step(0)
+        on_main = self.store.main_thread_invoke
 
         def worker() -> None:
             try:
-                exe = updater.install(upd.version, lambda p: self.store.main_thread_invoke(lambda: self._show_update_step(p)))
+                updater.download(version, lambda p: on_main(lambda: self._show_update_step(p)))
             except Exception:
-                self.store.main_thread_invoke(lambda: self._show_update_step("failed"))
+                on_main(failed)
             else:
-                self.store.main_thread_invoke(lambda: self._restart_updated(exe))
+                on_main(done)
 
         threading.Thread(target=worker, daemon=True, name="pokeroam-update").start()
 
-    def _restart_updated(self, exe) -> None:
+    def _try_update_later(self) -> None:
+        """Nobody asked for it right now, so there is nothing to report. The button is still there."""
+        self._update_retry_at = time.monotonic() + 3600
+        self._show_update_step(None)
+
+    def _wait_for_calm(self, version: str) -> None:
+        self._waiting_version, self._was_calm = version, False
+        self._show_update_step("ready")
+        self._calm_timer.start()
+
+    def _restart_when_calm(self) -> None:
+        upd = self.store.available_update
+        if not self.store.settings.auto_update or not upd or upd.version != self._waiting_version:
+            # Switched off, or an even newer version came out
+            self._calm_timer.stop()
+            updater.discard()
+            self._show_update_step(None)
+            return
+        in_use = (self.isVisible() and not self.isMinimized()) or QApplication.activeModalWidget() is not None \
+            or self.games.in_use or self.store.is_trading or self.store.is_cloud_syncing
+        if not in_use and self._was_calm:
+            self._restart_updated(self._waiting_version, self._try_update_later)
+        self._was_calm = not in_use
+
+    def _restart_updated(self, automatic_version: str = "", failed=None) -> None:
+        self._calm_timer.stop()
         try:
+            exe = updater.swap()
+            if automatic_version:
+                self.store.settings.auto_updated_to = automatic_version
+                self.store.save_now()
             updater.restart(exe)
         except OSError:
-            self._show_update_step("failed")
+            failed() if failed else self._show_update_step("failed")
         else:
             self.on_quit()
 
     def _show_update_step(self, step) -> None:
         self._update_step = step
-        self.refresh_ui()
+        self._refresh_update_bar()
 
     # MARK: - Tab Skeletons
 
@@ -713,6 +765,7 @@ class DashboardWindow(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._box_content = QWidget()
         self._box_layout = QVBoxLayout(self._box_content)
         self._box_layout.setContentsMargins(0, 0, 4, 0)
@@ -794,29 +847,6 @@ class DashboardWindow(QWidget):
         code_row.addWidget(self._clear_share_btn)
         code_row.addStretch()
         sl.addLayout(code_row)
-
-        # Asked once while sharing goes on from a version that only showed the roaming party
-        self._ask_box = QWidget()
-        self._ask_box.setObjectName("askBox")
-        self._ask_box.setStyleSheet("QWidget#askBox { background: transparent; }")
-        ask = QVBoxLayout(self._ask_box)
-        ask.setContentsMargins(0, 2, 0, 2)
-        ask.setSpacing(5)
-        self._ask_box_lbl = QLabel()
-        self._ask_box_lbl.setStyleSheet("font-size: 11px;")
-        self._ask_box_lbl.setWordWrap(True)
-        ask.addWidget(self._ask_box_lbl)
-        ask_row = QHBoxLayout()
-        self._ask_all_btn, self._ask_party_btn = QPushButton(), QPushButton()
-        self._ask_all_btn.setStyleSheet("background-color: rgba(20,184,166,0.25); color: #5EEAD4; font-weight: bold; font-size: 11px;")
-        self._ask_party_btn.setStyleSheet("font-size: 11px;")
-        self._ask_all_btn.clicked.connect(lambda: self._on_share_box(True))
-        self._ask_party_btn.clicked.connect(lambda: self._on_share_box(False))
-        ask_row.addWidget(self._ask_all_btn)
-        ask_row.addWidget(self._ask_party_btn)
-        ask_row.addStretch()
-        ask.addLayout(ask_row)
-        sl.addWidget(self._ask_box)
 
         # Shown while a profile under an earlier code is still waiting to be emptied
         self._abandoned_lbl = QLabel()
@@ -939,9 +969,18 @@ class DashboardWindow(QWidget):
         lay.addWidget(scroll)
 
     def _build_settings_skeleton(self) -> None:
-        lay = QVBoxLayout(self._settings_tab)
-        lay.setContentsMargins(0, 6, 0, 0)
+        page = QVBoxLayout(self._settings_tab)
+        page.setContentsMargins(0, 6, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(0, 0, 4, 0)
         lay.setSpacing(10)
+        scroll.setWidget(content)
+        page.addWidget(scroll)
 
         card = QFrame()
         card.setObjectName("card")
@@ -963,6 +1002,22 @@ class DashboardWindow(QWidget):
         r0.addStretch()
         r0.addWidget(self._lang_combo)
         cl.addLayout(r0)
+
+        # Updates
+        r0 = QHBoxLayout()
+        self._chk_update = QCheckBox()
+        self._chk_update.toggled.connect(self._on_auto_update)
+        r0.addWidget(self._chk_update)
+        r0.addStretch()
+        version = QLabel(f"v{self.store.local_app_version}")
+        version.setStyleSheet("font-size: 11px; color: #9AA4B2;")
+        r0.addWidget(version)
+        cl.addLayout(r0)
+        self._update_hint = QLabel("")
+        self._update_hint.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        self._update_hint.setWordWrap(True)
+        cl.addWidget(self._update_hint)
+        self._show_auto_update_texts()
 
         # Sprite scale
         r1 = QHBoxLayout()
@@ -1021,7 +1076,7 @@ class DashboardWindow(QWidget):
         self._chk_mouse.toggled.connect(lambda v: self._set_setting("mouse_reaction_enabled", v))
         cl.addWidget(self._chk_mouse)
 
-        self._chk_hover = QCheckBox(L("마우스 올리면 이름·레벨 표시", "Show name & level on hover"))
+        self._chk_hover = QCheckBox(L("마우스 올리면 이름·레벨 표시", "Show name && level on hover"))
         self._chk_hover.toggled.connect(lambda v: self._set_setting("show_name_labels_on_hover", v))
         cl.addWidget(self._chk_hover)
 
@@ -1033,7 +1088,7 @@ class DashboardWindow(QWidget):
         self._chk_top.toggled.connect(lambda v: self._set_setting("always_on_top", v))
         cl.addWidget(self._chk_top)
 
-        self._chk_manual = QCheckBox(L("부화·진화 직접 눌러서 연출 보기 (경험치 무손실)", "Watch Hatch & Evolution ceremonies manually (zero XP loss)"))
+        self._chk_manual = QCheckBox(L("부화·진화 직접 눌러서 연출 보기 (경험치 무손실)", "Watch hatching && evolution manually (zero XP loss)"))
         self._chk_manual.toggled.connect(lambda v: self._set_setting("manual_hatch_and_evo", v))
         cl.addWidget(self._chk_manual)
 
@@ -1358,6 +1413,7 @@ class DashboardWindow(QWidget):
         self._home_layout.addStretch()
 
     def _render_box(self) -> None:
+        from .owned_view import owned_grid
         self._clear_layout(self._box_layout)
         self._box_layout.addWidget(self._make_expedition_card())
 
@@ -1368,10 +1424,7 @@ class DashboardWindow(QWidget):
         hdr.setStyleSheet("font-size: 11px; color: #9AA4B2;")
         self._box_layout.addWidget(hdr)
 
-        for pet in self.store.owned:
-            sp = PokemonCatalog.shared().species(pet.species_id)
-            if sp:
-                self._box_layout.addWidget(self._make_pet_row(pet, sp, show_release=True))
+        self._box_layout.addWidget(owned_grid(self.store, self.sprites, self._detail.open))
         self._box_layout.addStretch()
 
     def _make_expedition_card(self) -> QFrame:
@@ -1548,8 +1601,9 @@ class DashboardWindow(QWidget):
         lay.addLayout(foot)
         return card
 
-    def _make_pet_row(self, pet: OwnedPokemon, sp: PokemonSpecies, show_release: bool = False) -> QFrame:
+    def _make_pet_row(self, pet: OwnedPokemon, sp: PokemonSpecies) -> QFrame:
         from .detail_view import on_click
+        from .owned_view import action_buttons, roam_widget, trade_note
         active_form = pet.active_special_form
         row = QFrame()
         row.setObjectName("petRow")
@@ -1649,191 +1703,20 @@ class DashboardWindow(QWidget):
         mid.addLayout(prog_row)
         hl.addLayout(mid, 1)
 
-        pid = pet.id
-        if self.store.is_on_expedition(pid):
-            away_lbl = QLabel(L("탐험 중", "Away"))
-            away_lbl.setStyleSheet(
-                "font-size: 10px; font-weight: bold; padding: 3px 7px; border-radius: 6px; "
-                "background: rgba(20,184,166,0.22); color: #5EEAD4;"
-            )
-            hl.addWidget(away_lbl)
-        else:
-            btn = QPushButton(L("쉬기", "Rest") if pet.is_roaming else L("출동", "Roam"))
-            btn.setFixedWidth(48)
-            if not pet.is_roaming:
-                btn.setStyleSheet("background-color: #2E64B5; font-weight: bold;")
-            btn.clicked.connect(lambda: self.store.toggle_roaming(pid))
-            hl.addWidget(btn)
+        hl.addWidget(roam_widget(self.store, pet))
         outer.addLayout(hl)
-
-        # Item usage, Evolution Items, Everstone & Mega/Gigantamax form controls
-        # Only show actionable buttons (when item is owned or form is unlocked) to keep rows clean
-        pet_gender = pet.gender or "genderless"
-        usable_item_evos = [
-            evo
-            for evo in sp.eligible_item_evolutions(pet_gender)
-            if evo.item_id and self.store.inventory.count(evo.item_id) > 0
-        ]
-        visible_special_forms = [
-            form
-            for form in sp.special_forms
-            if (form.form_id in pet.unlocked_form_ids)
-            or (
-                self.store.inventory.mega_stones > 0
-                if form.kind == "mega"
-                else self.store.inventory.max_soups > 0
-            )
-        ]
-        can_evolve_gimmighoul = sp.id == 999 and self.store.coins >= 999
-        ready_auto_evo = self.store.ready_auto_evolution(pet) if self.store.settings.manual_hatch_and_evo else None
-        can_equip_everstone = (
-            sp.has_any_evolution(pet_gender)
-            and not pet.is_holding_everstone
-            and self.store.inventory.everstones > 0
-        )
-        has_actions = (
-            (ready_auto_evo is not None)
-            or bool(usable_item_evos)
-            or bool(visible_special_forms)
-            or (self.store.inventory.rare_candies > 0 and not pet.is_mastered)
-            or pet.is_holding_everstone
-            or can_equip_everstone
-            or can_evolve_gimmighoul
-        )
-        trade = next((t for t in self.store.open_trades if t.pet.id == pid), None)
-        if trade:
-            tl = QLabel(L(f"🔁 {trade.friend_name}님과 교환 중이에요. 끝날 때까지 이대로 있어요.", f"🔁 In a trade with {trade.friend_name}. It stays as it is until then."))
-            tl.setTextFormat(Qt.TextFormat.PlainText)
-            tl.setStyleSheet("font-size: 10px; color: #A5B4FC;")
-            outer.addWidget(tl)
-        elif has_actions:
-            act_row = QHBoxLayout()
-            act_row.setSpacing(5)
-
-            cat = PokemonCatalog.shared()
-            if ready_auto_evo is not None:
-                tsp = cat.species(ready_auto_evo.to_id)
-                tname = tsp.display_name if tsp else ""
-                mbtn = QPushButton(L(f"✨ 진화! (→ {tname})", f"✨ Evolve! (→ {tname})"))
-                mbtn.setStyleSheet(
-                    "font-size: 10px; font-weight: bold; padding: 3px 8px; background: rgba(245,158,11,0.28); color: #F59E0B;"
-                )
-                mbtn.clicked.connect(lambda _c=False, p=pid: self.store.trigger_manual_evolution(p))
-                act_row.addWidget(mbtn)
-            for evo in usable_item_evos:
-                if not evo.item_id or evo.item_id not in EVO_ITEM_BY_ID:
-                    continue
-                item_def = EVO_ITEM_BY_ID[evo.item_id]
-                target_sp = cat.species(evo.to_id)
-                if target_sp is None:
-                    continue
-                qty = self.store.inventory.count(evo.item_id)
-                evbtn = QPushButton(f"{item_def.display_name} → {target_sp.display_name}")
-                evbtn.setToolTip(L(
-                    f"클릭해서 {target_sp.name_ko}(으)로 진화 (보유 {qty}개)",
-                    f"Click to evolve into {target_sp.name_en} (Owned: {qty})",
-                ))
-                evbtn.setStyleSheet(
-                    "font-size: 10px; padding: 3px 7px; background: rgba(20,184,166,0.25); color: #5EEAD4;"
-                )
-                evbtn.clicked.connect(lambda _c=False, p=pid, e=evo: self.store.use_evo_item(p, e))
-                act_row.addWidget(evbtn)
-
-            if pet.is_holding_everstone or can_equip_everstone:
-                ebtn = QPushButton(L("진화 잠금 해제", "Remove Everstone") if pet.is_holding_everstone else L("변함없는돌 장착", "Give Everstone"))
-                ebtn.setStyleSheet(
-                    "font-size: 10px; padding: 3px 7px; background: rgba(245,158,11,0.24); color: #F59E0B;"
-                    if pet.is_holding_everstone
-                    else "font-size: 10px; padding: 3px 7px;"
-                )
-                ebtn.clicked.connect(lambda: self.store.toggle_everstone(pid))
-                act_row.addWidget(ebtn)
-
-            if self.store.inventory.rare_candies > 0 and not pet.is_mastered:
-                cbtn = QPushButton(L("🍬 사탕 +5Lv", "🍬 Candy +5Lv"))
-                cbtn.setStyleSheet(
-                    "font-size: 10px; padding: 3px 7px; background: rgba(76,154,255,0.22); color: #7CC0FF;"
-                )
-                cbtn.clicked.connect(lambda: self.store.use_rare_candy(pid))
-                act_row.addWidget(cbtn)
-
-            if can_evolve_gimmighoul:
-                gbtn = QPushButton(L("🪙999 타부자고 진화", "🪙999 → Gholdengo"))
-                gbtn.setStyleSheet(
-                    "font-size: 10px; padding: 3px 7px; background: rgba(245,158,11,0.24); color: #F59E0B;"
-                )
-                gbtn.clicked.connect(lambda: self.store.evolve_gimmighoul_with_999_coins(pid))
-                act_row.addWidget(gbtn)
-
-            if pet.unlocked_form_ids and pet.active_form_id is not None:
-                nbtn = QPushButton(L("일반 폼", "Base Form"))
-                nbtn.setStyleSheet("font-size: 10px; padding: 3px 7px;")
-                nbtn.clicked.connect(lambda: self.store.set_active_form(pid, None))
-                act_row.addWidget(nbtn)
-
-            for form in visible_special_forms:
-                unlocked = form.form_id in pet.unlocked_form_ids
-                is_active = pet.active_form_id == form.form_id
-                icon = "💎" if form.kind == "mega" else "🌋"
-                flbl = form.display_name(sp)
-                label = (
-                    (L(f"{icon} {flbl} 적용중", f"{icon} {flbl} Active") if is_active else f"{icon} {flbl}")
-                    if unlocked
-                    else L(f"{icon} {flbl} 해금", f"{icon} Unlock {flbl}")
-                )
-                fbtn = QPushButton(label)
-                if form.kind == "mega":
-                    fbtn.setStyleSheet(
-                        "font-size: 10px; padding: 3px 7px; background: rgba(168,85,247,0.26); color: #D8B4FE;"
-                    )
-                else:
-                    fbtn.setStyleSheet(
-                        "font-size: 10px; padding: 3px 7px; background: rgba(239,68,68,0.26); color: #FCA5A5;"
-                    )
-                if unlocked:
-                    next_fid = None if is_active else form.form_id
-                    fbtn.clicked.connect(lambda _c=False, p=pid, fid=next_fid: self.store.set_active_form(p, fid))
-                else:
-                    fbtn.clicked.connect(lambda _c=False, p=pid, fm=form: self.store.unlock_special_form(p, fm))
-                act_row.addWidget(fbtn)
-
-            act_row.addStretch()
-            outer.addLayout(act_row)
-
-        if show_release and len(self.store.owned) > 1 and not self.store.is_on_expedition(pet.id) and not trade:
-            refund = RELEASE_COIN_REFUND.get(sp.rarity, 30) * (2 if pet.is_shiny else 1)
-            rel_row = QHBoxLayout()
-            rel_row.setSpacing(6)
-            if self._confirm_release_pid == pet.id:
-                rl = QLabel(L(f"박사님께 보낼까요? (+{refund}코인)", f"Send to Professor? (+{refund} Coins)"))
-                rl.setStyleSheet("font-size: 10px; color: #F59E0B;")
-                rel_row.addWidget(rl)
-                rel_row.addStretch()
-                cbtn = QPushButton(L("취소", "Cancel"))
-                cbtn.setStyleSheet("font-size: 10px; padding: 2px 7px;")
-                def _cancel_rel() -> None:
-                    self._confirm_release_pid = None
-                    self.refresh_ui()
-                cbtn.clicked.connect(_cancel_rel)
-                rel_row.addWidget(cbtn)
-                okb = QPushButton(L("보내기", "Confirm"))
-                okb.setStyleSheet("font-size: 10px; padding: 2px 8px; background: rgba(239,68,68,0.26); color: #FCA5A5; font-weight: bold;")
-                def _do_rel(_c=False, p=pid) -> None:
-                    self._confirm_release_pid = None
-                    self.store.send_to_professor(p)
-                okb.clicked.connect(_do_rel)
-                rel_row.addWidget(okb)
-            else:
-                rel_row.addStretch()
-                rbtn = QPushButton(L(f"박사님께 보내기 (+{refund} 코인)", f"Send to Professor (+{refund} Coins)"))
-                rbtn.setStyleSheet("font-size: 9px; padding: 2px 6px; background: transparent; color: #9AA4B2;")
-                def _ask_rel(_c=False, p=pid) -> None:
-                    self._confirm_release_pid = p
-                    self.refresh_ui()
-                rbtn.clicked.connect(_ask_rel)
-                rel_row.addWidget(rbtn)
-            outer.addLayout(rel_row)
-
+        note = trade_note(self.store, pet)
+        if note:
+            outer.addWidget(note)
+        else:
+            buttons = action_buttons(self.store, pet, sp)
+            if buttons:
+                act_row = QHBoxLayout()
+                act_row.setSpacing(5)
+                for button in buttons:
+                    act_row.addWidget(button)
+                act_row.addStretch()
+                outer.addLayout(act_row)
         return row
 
     def _make_visiting_guest_row(self, guest, sp: PokemonSpecies) -> QFrame:
@@ -1959,8 +1842,8 @@ class DashboardWindow(QWidget):
                 self._shop_layout.addWidget(self._make_general_shop_row(item))
 
             tip = QLabel(L(
-                "구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 사용할 수 있어요.",
-                "Use purchased Rare Candies & Everstones under each Pokémon in the Home or Party tab.",
+                "구매한 이상한사탕과 변함없는돌은 [홈]의 포켓몬 아래 버튼이나, [보유]에서 포켓몬을 누르면 나오는 화면에서 써요.",
+                "Use Rare Candies & Everstones under each Pokémon on the Home tab, or click a Pokémon on the Party tab.",
             ))
             tip.setStyleSheet("font-size: 10px; color: #9AA4B2; padding: 2px;")
             tip.setWordWrap(True)
@@ -2280,12 +2163,7 @@ class DashboardWindow(QWidget):
         self._clear_share_btn.setEnabled(not busy)
         self._clear_share_btn.setText(L("비우는 중…", "Clearing…") if busy else L("서버 프로필 비우기", "Clear Server Profile"))
         self._chk_share_box.setText(L("보유 포켓몬 모두 보여주기 (끄면 활동 파티만)", "Show all my Pokémon (off: roaming party only)"))
-        self._chk_share_box.setChecked(not on if share.share_box is None else share.share_box)
-        self._ask_box.setVisible(on and share.share_box is None)
-        self._chk_share_box.setVisible(self._ask_box.isHidden())
-        self._ask_box_lbl.setText(L("보유 포켓몬도 친구에게 모두 보여줄까요? 지금은 활동 파티만 보여요.", "Show friends all your Pokémon? They only see your roaming party now."))
-        self._ask_all_btn.setText(L("모두 보여주기", "Show All"))
-        self._ask_party_btn.setText(L("파티만", "Party Only"))
+        self._chk_share_box.setChecked(share.share_box is True)
         self._share_info_lbl.setVisible(not (on and on_server))
         info = L("프로필이 서버에 올라가면 친구 코드가 여기에 나와요.", "Your Friend Code appears here once your profile is on the server.") if on else L(
             "친구가 내 코드로 내 포켓몬을 부를 수 있게 해요. 시작하기 전에는 내 프로필을 보내지 않아요.\n"
@@ -2572,6 +2450,7 @@ class DashboardWindow(QWidget):
             (self._chk_multi, s.show_across_all_screens),
             (self._chk_top, s.always_on_top),
             (self._chk_manual, s.manual_hatch_and_evo),
+            (self._chk_update, s.auto_update and updater.is_exe()),
         ]:
             chk.blockSignals(True)
             chk.setChecked(val)
@@ -2623,10 +2502,12 @@ class DashboardWindow(QWidget):
             ("2.5x (쾌속)", "2.5x (Fast)"),
         ]):
             self._pace_combo.setItemText(i, L(ko, en))
+        self._show_auto_update_texts()
         self._chk_mouse.setText(L("마우스 근처에 오면 반응 (♥ + 깡총)", "React to cursor nearby (♥ + Hop)"))
-        self._chk_hover.setText(L("마우스 올리면 이름·레벨 표시", "Show name & level on hover"))
+        self._chk_hover.setText(L("마우스 올리면 이름·레벨 표시", "Show name && level on hover"))
         self._chk_multi.setText(L("멀티 모니터 전체 돌아다니기", "Roam across all monitors"))
         self._chk_top.setText(L("항상 앱 창 위에 표시 (기본: 바탕화면만)", "Always on top of windows (default: desktop only)"))
+        self._chk_manual.setText(L("부화·진화 직접 눌러서 연출 보기 (경험치 무손실)", "Watch hatching && evolution manually (zero XP loss)"))
         self._cloud_hdr_lbl.setText(L("<b>☁️ 클라우드 세이브 동기화 (macOS ↔ Windows)</b>", "<b>☁️ Cloud Save Sync (macOS ↔ Windows)</b>"))
         self._cloud_desc_lbl.setText(L(
             "전용 비공개 Gist(pokeroam_save.json)에 포켓몬·도감·코인·알 진행도를 백업합니다. "
@@ -2703,6 +2584,22 @@ class DashboardWindow(QWidget):
         if val is not None:
             self.store.settings.growth_pace = float(val)
             self.store.notify_settings_updated()
+
+    def _show_auto_update_texts(self) -> None:
+        self._chk_update.setText(L("새 버전이 나오면 자동으로 업데이트", "Update automatically"))
+        self._chk_update.setEnabled(updater.is_exe())
+        self._update_hint.setText(L(
+            "미리 받아 두고, 이 창을 닫고 게임이나 낚시도 하지 않을 때 앱을 다시 켜요. 저장 데이터는 그대로예요.",
+            "Downloads the new version, then restarts while this window is closed and no game or fishing is on. Your save stays.",
+        ) if updater.is_exe() else L(
+            "소스로 실행 중이라 쓸 수 없어요. 받은 폴더에서 git pull을 해 주세요.",
+            "Not available when run from source. Run git pull in the folder instead.",
+        ))
+
+    def _on_auto_update(self, on: bool) -> None:
+        self._set_setting("auto_update", on)
+        if on:
+            self.store.check_for_app_update()
 
     def _set_setting(self, attr: str, value: bool) -> None:
         setattr(self.store.settings, attr, value)

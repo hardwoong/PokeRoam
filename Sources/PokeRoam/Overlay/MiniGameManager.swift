@@ -84,6 +84,12 @@ final class MiniGameManager: ObservableObject {
         if stage?.isRaisedForEvent != isShowing { stage?.isRaisedForEvent = isShowing }
     }
 
+    /// True while a restart of the app would take something away from the user.
+    var isInUse: Bool {
+        game != nil || isStarting || fishing != nil || events?.isActive == true || events?.isWaiting == true
+            || effects?.isIdle == false || stage?.isDraggingPet == true
+    }
+
     /// Boss key, monitor change or quitting: everything goes back to normal without paying or charging anything.
     func cancelAll() {
         events?.cancel()

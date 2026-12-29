@@ -12,7 +12,8 @@ final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
     static let releasePage = URL(string: "https://github.com/hardwoong/PokeRoam/releases/latest")!
 
-    enum Step: Equatable { case idle, working, failed(Failure) }
+    /// `ready`: the automatic update is downloaded and waits until nobody uses the app.
+    enum Step: Equatable { case idle, working, ready, failed(Failure) }
 
     enum Failure: Error, Equatable {
         /// The app runs from a place where it cannot be replaced, for example straight out of the Downloads folder.
@@ -25,37 +26,103 @@ final class AppUpdater: ObservableObject {
 
     #if DEBUG
     @Published var step: Step = .idle
-    /// Where the tests keep their releases instead of GitHub.
+    /// Where the tests keep their releases instead of GitHub, and the app they replace.
     static var testAPI: URL?
+    static var testApp: URL?
+    static var calmCheck: TimeInterval = 5
     #else
     @Published private(set) var step: Step = .idle
+    private static let calmCheck: TimeInterval = 5
     #endif
 
+    /// Set by the app: true while the menu is open, a game runs and so on. A restart would interrupt the user then.
+    var isBusy: () -> Bool = { false }
+    private var restartsNow = false
+    private var retryAt = Date.distantPast
+
     private init() {}
+
+    private static var app: URL {
+        #if DEBUG
+        if let testApp { return testApp }
+        #endif
+        return Bundle.main.bundleURL
+    }
 
     /// The button: updates and restarts. After a failure it opens the download page, and the next click tries again.
     func update(to version: String) {
         switch step {
         case .working:
             return
+        case .ready:
+            restartsNow = true
         case .failed:
             step = .idle
             NSWorkspace.shared.open(Self.releasePage)
-            return
         case .idle:
-            step = .working
+            start(version, automatic: false)
         }
+    }
+
+    /// The checkbox in the settings: does the same alone, at a moment when nobody uses the app. It restarts only once
+    /// for a version. If the old app comes back because the new one cannot open, the rest is up to the button.
+    func updateIfAutomatic(to version: String) {
+        let settings = GameStore.shared.state.settings
+        guard settings.autoUpdate, settings.autoUpdatedTo != version, step == .idle, Date() >= retryAt else { return }
+        #if DEBUG
+        guard Self.testAPI != nil || !GameStore.isIsolatedDevRun else { return }
+        #endif
+        start(version, automatic: true)
+    }
+
+    private func start(_ version: String, automatic: Bool) {
+        step = .working
+        restartsNow = false
         Task {
             do {
-                let app = try Self.replaceableApp(Bundle.main.bundleURL)
-                let old = try await Self.replace(app, with: version)
-                try Self.reopen(app, old: old)
+                let app = try Self.replaceableApp(Self.app)
+                let fresh = try await Self.prepare(version, nextTo: app)
+                if automatic {
+                    guard await waitForCalm(version) else {
+                        try? FileManager.default.removeItem(at: fresh.deletingLastPathComponent())
+                        step = .idle
+                        return
+                    }
+                }
+                try Self.swap(fresh, app)
+                if automatic {
+                    GameStore.shared.state.settings.autoUpdatedTo = version
+                    GameStore.shared.saveNow()
+                }
+                try Self.reopen(app, old: fresh)
                 NSApp.terminate(nil)
             } catch {
                 NSLog("PokeRoam update failed: \(error)")
-                step = .failed(error as? Failure ?? .badDownload)
+                let failure = error as? Failure ?? .badDownload
+                if automatic && !restartsNow && failure != .wrongPlace {
+                    // Nobody asked for it right now, so there is nothing to report. The button is still there.
+                    retryAt = Date().addingTimeInterval(3_600)
+                    step = .idle
+                } else {
+                    step = .failed(failure)
+                }
             }
         }
+    }
+
+    /// Returns false when the update is off the table: switched off, or an even newer version came out.
+    private func waitForCalm(_ version: String) async -> Bool {
+        step = .ready
+        var wasCalm = false
+        while !restartsNow {
+            guard GameStore.shared.state.settings.autoUpdate,
+                  GameStore.shared.availableUpdate?.version == version else { return false }
+            let isCalm = !isBusy()
+            if isCalm && wasCalm { return true }
+            wasCalm = isCalm
+            try? await Task.sleep(nanoseconds: UInt64(Self.calmCheck * 1_000_000_000))
+        }
+        return true
     }
 
     // MARK: Steps
@@ -69,8 +136,8 @@ final class AppUpdater: ObservableObject {
         return app
     }
 
-    /// Puts the release in the place of `app`. Returns where the old app is now, in a folder of its own.
-    nonisolated static func replace(_ app: URL, with version: String) async throws -> URL {
+    /// Downloads the release and checks it. Returns the new app, in a folder of its own.
+    nonisolated static func prepare(_ version: String, nextTo app: URL) async throws -> URL {
         let zip = try await download(version)
         defer { try? FileManager.default.removeItem(at: zip) }
         // A folder on the same disk, so that the apps can trade places in one step
@@ -81,11 +148,18 @@ final class AppUpdater: ObservableObject {
             let fresh = folder.appendingPathComponent("PokeRoam.app")
             try unpack(zip, into: folder)
             try verify(fresh, version: version)
-            guard renamex_np(fresh.path, app.path, UInt32(RENAME_SWAP)) == 0 else { throw Failure.notReplaced }
             return fresh
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
+        }
+    }
+
+    /// The new app takes the place of `app`, which is then where the new one was.
+    nonisolated static func swap(_ fresh: URL, _ app: URL) throws {
+        guard renamex_np(fresh.path, app.path, UInt32(RENAME_SWAP)) == 0 else {
+            try? FileManager.default.removeItem(at: fresh.deletingLastPathComponent())
+            throw Failure.notReplaced
         }
     }
 

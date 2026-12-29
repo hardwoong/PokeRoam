@@ -80,11 +80,13 @@ final class PopoverUIState: ObservableObject {
     func openDetail(_ detail: PokemonDetail) {
         guard detailStack.last != detail else { return }
         detailShowsShiny = false
+        confirmReleasePetId = nil
         detailStack = detailStack.filter { $0.petId != nil } + [detail]
     }
 
     func closeDetail() {
         detailShowsShiny = false
+        confirmReleasePetId = nil
         _ = detailStack.popLast()
     }
 
@@ -532,6 +534,9 @@ struct MenuBarPopoverView: View {
         case .working:
             title = L("v\(version) 받는 중", "Downloading v\(version)")
             detail = L("다 받으면 앱이 다시 켜져요.", "The app restarts when it is done.")
+        case .ready:
+            title = L("v\(version) 준비됐어요", "v\(version) is ready")
+            detail = L("쓰지 않을 때 앱이 알아서 다시 켜져요.", "The app restarts when you are not using it.")
         case .failed(.wrongPlace):
             title = L("앱을 응용 프로그램 폴더로 옮겨 주세요", "Move the app to the Applications folder")
             detail = L("옮긴 뒤 다시 켜면 버튼으로 업데이트돼요.", "Open it from there, and this button works.")
@@ -549,7 +554,7 @@ struct MenuBarPopoverView: View {
             if updater.step == .working {
                 ProgressView().controlSize(.small)
             } else {
-                Button(updater.step == .idle ? L("업데이트", "Update") : L("직접 받기", "Download")) {
+                Button(updateButtonLabel) {
                     updater.update(to: version)
                 }
                 .font(.caption.weight(.semibold))
@@ -561,6 +566,14 @@ struct MenuBarPopoverView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
         .background(Color.green.opacity(0.14))
+    }
+
+    private var updateButtonLabel: String {
+        switch updater.step {
+        case .idle, .working: return L("업데이트", "Update")
+        case .ready: return L("지금 다시 켜기", "Restart Now")
+        case .failed: return L("직접 받기", "Download")
+        }
     }
 
     private var headerBar: some View {
@@ -841,7 +854,7 @@ struct MenuBarPopoverView: View {
             } else {
                 ForEach(party) { pet in
                     if let species = PokemonCatalog.shared.species(id: pet.speciesId) {
-                        petRow(pet: pet, species: species, compact: true)
+                        petRow(pet: pet, species: species)
                     }
                 }
             }
@@ -1004,9 +1017,11 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 4)
 
-                ForEach(store.state.owned) { pet in
-                    if let species = PokemonCatalog.shared.species(id: pet.speciesId) {
-                        petRow(pet: pet, species: species, compact: false)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                    ForEach(store.state.owned) { pet in
+                        if let species = PokemonCatalog.shared.species(id: pet.speciesId) {
+                            OwnedPetCell(store: store, uiState: uiState, pet: pet, species: species)
+                        }
                     }
                 }
             }
@@ -1284,7 +1299,7 @@ struct MenuBarPopoverView: View {
         .buttonStyle(.plain)
     }
 
-    private func petRow(pet: OwnedPokemon, species: PokemonSpecies, compact: Bool) -> some View {
+    private func petRow(pet: OwnedPokemon, species: PokemonSpecies) -> some View {
         let activeForm = pet.activeSpecialForm
         let isLead = store.roamingPokemon.first?.id == pet.id
         return VStack(alignment: .leading, spacing: 6) {
@@ -1298,7 +1313,7 @@ struct MenuBarPopoverView: View {
                         species: species,
                         isShiny: pet.isShiny,
                         specialForm: activeForm,
-                        size: compact ? 42 : 46,
+                        size: 42,
                         animated: true
                     )
                 }
@@ -1408,261 +1423,15 @@ struct MenuBarPopoverView: View {
                     }
                 }
 
-                if store.isOnExpedition(pet.id) {
-                    HStack(spacing: 3) {
-                        EvoItemSpriteView(slug: "town-map", size: 12)
-                        Text(L("탐험 중", "Away"))
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Color.teal.opacity(0.18))
-                    .foregroundStyle(.teal)
-                    .clipShape(Capsule())
-                } else {
-                    Button {
-                        store.toggleRoaming(for: pet.id)
-                    } label: {
-                        Text(pet.isRoaming ? L("쉬기", "Rest") : L("출동", "Roam"))
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(pet.isRoaming ? Color.secondary.opacity(0.16) : Color.accentColor.opacity(0.2))
-                            .foregroundStyle(pet.isRoaming ? .primary : Color.accentColor)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+                RoamButton(store: store, pet: pet)
             }
 
-            // Item usage, Evolution Items, Everstone & Mega/Gigantamax form controls
-            // Only show actionable buttons (when item is owned or form is unlocked) to keep rows clean
-            let usableItemEvos = species.eligibleItemEvolutions(for: pet.gender).filter { evo in
-                guard let itemId = evo.itemId else { return false }
-                return store.state.inventory.count(of: itemId) > 0
-            }
-            let visibleSpecialForms = species.specialForms.filter { form in
-                let unlocked = pet.unlockedFormIds.contains(form.formId)
-                let hasItem = form.kind == .mega
-                    ? store.state.inventory.megaStones > 0
-                    : store.state.inventory.maxSoups > 0
-                return unlocked || hasItem
-            }
-            let canEvolveGimmighoul = (species.id == 999 && store.state.coins >= 999)
-            let readyAutoEvo = store.state.settings.manualHatchAndEvo ? store.readyAutoEvolution(for: pet) : nil
-            let canEquipEverstone = species.hasAnyEvolution(for: pet.gender) && !pet.isHoldingEverstone && store.state.inventory.everstones > 0
-            let hasActions = readyAutoEvo != nil
-                || !usableItemEvos.isEmpty
-                || !visibleSpecialForms.isEmpty
-                || (store.state.inventory.rareCandies > 0 && !pet.isMastered)
-                || pet.isHoldingEverstone
-                || canEquipEverstone
-                || canEvolveGimmighoul
-            if let trade = store.openTrades.first(where: { $0.pet.id == pet.id }) {
-                Text(L("🔁 \(trade.friendName)님과 교환 중이에요. 끝날 때까지 이대로 있어요.", "🔁 In a trade with \(trade.friendName). It stays as it is until then."))
-                    .font(.caption2)
-                    .foregroundStyle(.indigo)
-                    .lineLimit(1)
-            } else if hasActions {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        if let readyEvo = readyAutoEvo,
-                           let targetSp = PokemonCatalog.shared.species(id: readyEvo.toId) {
-                            Button {
-                                _ = store.triggerManualEvolution(for: pet.id)
-                            } label: {
-                                Text(L("✨ 진화! (→ \(targetSp.nameKo))", "✨ Evolve! (→ \(targetSp.nameEn))"))
-                                    .font(.caption2.weight(.bold))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3.5)
-                                    .background(Color.yellow.opacity(0.26))
-                                    .foregroundStyle(.orange)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        ForEach(Array(usableItemEvos.enumerated()), id: \.offset) { _, evo in
-                            if let itemId = evo.itemId,
-                               let itemDef = PokemonCatalog.evoItemById[itemId],
-                               let targetSp = PokemonCatalog.shared.species(id: evo.toId) {
-                                let ownedQty = store.state.inventory.count(of: itemId)
-                                Button {
-                                    store.useEvoItem(on: pet.id, evolution: evo)
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        EvoItemSpriteView(slug: itemId, size: 12)
-                                        Text("\(itemDef.displayName) → \(targetSp.displayName)")
-                                    }
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.mint.opacity(0.24))
-                                    .foregroundStyle(Color.teal)
-                                    .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .help(L("클릭해서 \(targetSp.nameKo)(으)로 진화 (보유 \(ownedQty)개)", "Click to evolve into \(targetSp.nameEn) (Owned: \(ownedQty))"))
-                            }
-                        }
-                        if pet.isHoldingEverstone || canEquipEverstone {
-                            Button {
-                                store.toggleEverstone(on: pet.id)
-                            } label: {
-                                HStack(spacing: 3) {
-                                    ItemSpriteView(kind: .everstone, size: 12)
-                                    Text(pet.isHoldingEverstone ? L("진화 잠금 해제", "Remove Everstone") : L("변함없는돌 장착", "Give Everstone"))
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(pet.isHoldingEverstone ? Color.orange.opacity(0.24) : Color.secondary.opacity(0.18))
-                                .foregroundStyle(pet.isHoldingEverstone ? .orange : .primary)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        if store.state.inventory.rareCandies > 0 && !pet.isMastered {
-                            Button {
-                                store.useRareCandy(on: pet.id)
-                            } label: {
-                                HStack(spacing: 3) {
-                                    ItemSpriteView(kind: .rareCandy, size: 12)
-                                    Text(L("사탕 +5Lv", "Candy +5Lv"))
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.blue.opacity(0.18))
-                                .foregroundStyle(.blue)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        if canEvolveGimmighoul {
-                            Button {
-                                store.evolveGimmighoulWith999Coins(petId: pet.id)
-                            } label: {
-                                HStack(spacing: 3) {
-                                    ItemSpriteView(kind: .gimmighoulCoin, size: 12)
-                                    Text(L("999 타부자고 진화", "999 → Gholdengo"))
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.yellow.opacity(0.25))
-                                .foregroundStyle(.orange)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        if !pet.unlockedFormIds.isEmpty && pet.activeFormId != nil {
-                            Button {
-                                store.setActiveForm(petId: pet.id, formId: nil)
-                            } label: {
-                                Text(L("일반 폼", "Base Form"))
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.secondary.opacity(0.16))
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        ForEach(visibleSpecialForms) { form in
-                            let unlocked = pet.unlockedFormIds.contains(form.formId)
-                            let isActive = pet.activeFormId == form.formId
-                            let spriteKind: ItemSpriteKind = form.kind == .mega ? .megaStone : .maxSoup
-                            let tint: Color = form.kind == .mega ? .purple : .red
-                            let formLabel = form.displayName(for: species)
-
-                            Button {
-                                if unlocked {
-                                    store.setActiveForm(petId: pet.id, formId: isActive ? nil : form.formId)
-                                } else {
-                                    store.unlockSpecialForm(petId: pet.id, form: form)
-                                }
-                            } label: {
-                                let label = unlocked
-                                    ? (isActive ? L("\(formLabel) 적용중", "\(formLabel) Active") : formLabel)
-                                    : L("\(formLabel) 해금", "Unlock \(formLabel)")
-                                HStack(spacing: 3) {
-                                    ItemSpriteView(kind: spriteKind, size: 12)
-                                    Text(label)
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(isActive ? tint.opacity(0.32) : tint.opacity(0.16))
-                                .foregroundStyle(tint)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .help(unlocked ? L("클릭해서 폼 전환", "Click to switch form") : L("클릭해서 \(formLabel) 해금", "Click to unlock \(formLabel)"))
-                        }
-                    }
-                }
-            }
-            if !compact && store.state.owned.count > 1 && !store.isOnExpedition(pet.id) && !store.isInTrade(pet.id) {
-                let refund = species.rarity.releaseCoinRefund * (pet.isShiny ? 2 : 1)
-                if uiState.confirmReleasePetId == pet.id {
-                    HStack(spacing: 6) {
-                        Text(L("박사님께 보낼까요? (+\(refund)코인)", "Send to Professor? (+\(refund) Coins)"))
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.orange)
-                        Spacer()
-                        Button(L("취소", "Cancel")) {
-                            uiState.confirmReleasePetId = nil
-                        }
-                        .font(.caption2)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        Button(L("보내기", "Confirm")) {
-                            uiState.confirmReleasePetId = nil
-                            _ = store.sendToProfessor(petId: pet.id)
-                        }
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
-                        .background(Color.red.opacity(0.24))
-                        .foregroundStyle(.red)
-                        .clipShape(Capsule())
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.top, 2)
-                }
-            }
+            PetActions(store: store, pet: pet, species: species)
         }
         .padding(8)
         .background(Color.primary.opacity(0.04))
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .contextMenu {
-            if !isLead && !store.isOnExpedition(pet.id) {
-                Button(L("👑 대표 포켓몬으로 지정", "👑 Set as Lead Pokémon")) {
-                    store.setLeadPokemon(pet.id)
-                }
-            }
-            if !store.isOnExpedition(pet.id) {
-                Button(pet.isRoaming ? L("바탕화면에서 쉬기", "Rest from Desktop") : L("바탕화면으로 출동", "Send to Desktop")) {
-                    store.toggleRoaming(for: pet.id)
-                }
-            }
-            if store.state.owned.count > 1 && !store.isOnExpedition(pet.id) && !store.isInTrade(pet.id) {
-                let refund = species.rarity.releaseCoinRefund * (pet.isShiny ? 2 : 1)
-                Divider()
-                Button(role: .destructive) {
-                    if compact {
-                        uiState.selectedTab = .box
-                    }
-                    uiState.confirmReleasePetId = pet.id
-                } label: {
-                    Text(L("박사님께 보내기 (+\(refund) 코인)", "Send to Professor (+\(refund) Coins)"))
-                }
-            }
-        }
+        .contextMenu { PetMenu(store: store, uiState: uiState, pet: pet, species: species) }
     }
 
     // MARK: - Shop Tab (Gimmighoul Coins)
@@ -1750,8 +1519,8 @@ struct MenuBarPopoverView: View {
                     }
 
                     Text(L(
-                        "구매한 이상한사탕·변함없는돌은 [홈] 또는 [보유] 탭에서 해당 포켓몬 아래 버튼으로 바로 사용할 수 있어요.",
-                        "Use purchased Rare Candies & Everstones directly under each Pokémon in the Home or Party tab."
+                        "구매한 이상한사탕과 변함없는돌은 [홈]의 포켓몬 아래 버튼이나, [보유]에서 포켓몬을 누르면 나오는 화면에서 써요.",
+                        "Use Rare Candies & Everstones under each Pokémon on the Home tab, or click a Pokémon on the Party tab."
                     ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -2111,7 +1880,7 @@ struct MenuBarPopoverView: View {
         Toggle(
             L("보유 포켓몬 모두 보여주기 (끄면 활동 파티만)", "Show all my Pokémon (off: roaming party only)"),
             isOn: Binding(
-                get: { store.state.friendShare.shareBox ?? !store.state.friendShare.sharingEnabled },
+                get: { store.state.friendShare.shareBox == true },
                 set: { applyShareSettings(shareBox: $0) }
             )
         )
@@ -2160,17 +1929,6 @@ struct MenuBarPopoverView: View {
                 }
                 shareButton(L("공유 중지", "Stop Sharing"), tint: .orange, staysEnabled: true) { store.stopSharing() }
                 Spacer()
-            }
-            if share.shareBox == nil {
-                Divider()
-                Text(L("보유 포켓몬도 친구에게 모두 보여줄까요? 지금은 활동 파티만 보여요.", "Show friends all your Pokémon? They only see your roaming party now."))
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    shareButton(L("모두 보여주기", "Show All"), tint: .teal) { applyShareSettings(shareBox: true) }
-                    shareButton(L("파티만", "Party Only"), tint: .secondary) { applyShareSettings(shareBox: false) }
-                    Spacer()
-                }
             }
         } else {
             Text(L(
@@ -2696,6 +2454,35 @@ struct MenuBarPopoverView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L("업데이트", "Updates"))
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("v\(store.localAppVersion)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Toggle(L("새 버전이 나오면 자동으로 업데이트", "Update automatically"), isOn: Binding(
+                        get: { store.state.settings.autoUpdate },
+                        set: { val in
+                            store.updateSettings { $0.autoUpdate = val }
+                            if val { store.checkForAppUpdate() }
+                        }
+                    ))
+                    .font(.caption)
+                    Text(L(
+                        "미리 받아 두고, 이 창을 닫고 게임이나 낚시도 하지 않을 때 앱을 다시 켜요. 저장 데이터는 그대로예요.",
+                        "Downloads the new version, then restarts while this window is closed and no game or fishing is on. Your save stays."
+                    ))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)
                 .background(Color.secondary.opacity(0.08))

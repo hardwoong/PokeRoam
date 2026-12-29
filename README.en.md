@@ -10,7 +10,7 @@
 
 <sub>v2.3.1 · macOS 14+ / Windows 10–11 · Unsigned builds · [First launch](#quick-start)</sub>
 
-<img src="docs/images/en/home.png" width="300" alt="Home showing Egg progress, token boosts and an example party">
+<img src="assets/demo-roam-en.gif" width="800" alt="A real recording: the editor goes down and Pokémon walk around the desktop behind it">
 
 </div>
 
@@ -50,6 +50,8 @@ Free, unofficial fan project. No account required. Token usage is calculated loc
 ## Tour
 
 <div align="center">
+<img src="docs/images/en/home.png" width="300" alt="Home showing Egg progress, token boosts and an example party"><br>
+<sub><b>Home</b>: the Egg, today's token boost, and the Pokémon on your desktop</sub><br><br>
 <img src="docs/images/en/shop.png" width="340" alt="PokeRoam Evolution Shop tab — Gimmighoul Coins, owned-Pokémon recommendations, Mega Stone, Max Soup, Linking Cord"><br>
 <sub><b>Evolution Shop</b> — Owned-Pokémon recommendations · Mega Stone · Max Soup · Linking Cord</sub>
 </div>
@@ -134,7 +136,7 @@ cd PokeRoam\windows
   | **Trading Pokémon** | When you offer, accept, decline, or cancel. While you share your profile, it also checks for offers at launch, every 10 minutes, and every 15 to 20 seconds while the Friends tab is open | `pokeroam-sync.swpark0430.workers.dev` | Both Friend Codes and the two Pokémon (species, level, gender, nature, shiny, form, steps, hatch date, Everstone). Only the two of you can see them |
   | **Getting pictures** | When a Pokémon or item appears for the first time | `raw.githubusercontent.com` | The address of the picture |
   | **Checking for updates** | At launch and every 10 minutes | `raw.githubusercontent.com` | Nothing. It only downloads `version.json` |
-  | **Installing an update** | When you press `Update` | `api.github.com`, `github.com` | Nothing. It downloads the new version and checks it against the checksum on GitHub |
+  | **Installing an update** | When you press `Update`, or when a new version is out if you turned on automatic updates | `api.github.com`, `github.com` | Nothing. It downloads the new version and checks it against the checksum on GitHub |
   | **Cloud Save** | Only when you press it in Settings | `api.github.com` | Your whole save, to your own secret Gist |
 
 - **Who can see a shared profile:** anyone who has your 6-character code. All of the server code is in `server/`.

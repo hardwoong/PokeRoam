@@ -64,8 +64,12 @@ env "${ENV[@]}" ${REAL:+UPDATE_TEST_REAL=1} "${BIN}" --minigame-test
 
 # The real thing: the app is opened like any other, replaces itself, ends, and the new one opens. Several times, because
 # opening an app in the moment after it ended once did nothing although `open` reported success.
-ARGS=(); for e in "${ENV[@]}" UPDATE_TEST_SELF=1; do ARGS+=(--env "$e"); done
-for round in 1 2 3 4 5; do
+# The last two rounds are the automatic update, which waits until the app is not in use.
+SAVE="${DIR}/home/Library/Application Support/PokeRoam/state.json"
+for round in 1 2 3 4 5 6 7; do
+  HOW=button; [ "${round}" -gt 5 ] && HOW=automatic
+  rm -f "${SAVE}"
+  ARGS=(); for e in "${ENV[@]}" UPDATE_TEST_SELF="${HOW}"; do ARGS+=(--env "$e"); done
   SELF="${DIR}/self${round}/PokeRoam.app"
   make_app "self${round}" 1.0.0 $ID
   cp "${BIN}" "${SELF}/Contents/MacOS/PokeRoam"
@@ -75,7 +79,10 @@ for round in 1 2 3 4 5; do
   open -g -n "${ARGS[@]}" --stdout "${DIR}/self.log" "${SELF}" --args --minigame-test
   for _ in $(seq 1 50); do [ -e "${DIR}/opened-9.9.9" ] && break; sleep 0.2; done
   if [ ! -e "${DIR}/opened-9.9.9" ] || ! grep -q 9.9.9 "${SELF}/Contents/Resources/version.json"; then
-    echo "[FAIL] round ${round}: the app did not replace itself and open again"; cat "${DIR}/self.log"; exit 1
+    echo "[FAIL] round ${round} (${HOW}): the app did not replace itself and open again"; cat "${DIR}/self.log"; exit 1
+  fi
+  if [ "${HOW}" = automatic ] && ! grep -Eq '"autoUpdatedTo" ?: ?"9.9.9"' "${SAVE}"; then
+    echo "[FAIL] round ${round}: it is not saved that the app restarted for this version"; exit 1
   fi
 done
-echo "[PASS] the app replaced itself and opened again, 5 of 5"
+echo "[PASS] the app replaced itself and opened again, 5 of 5 with the button and 2 of 2 alone"

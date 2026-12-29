@@ -125,6 +125,11 @@ class DesktopGames:
         if ticket:
             ticket.settle()
 
+    @property
+    def in_use(self):
+        """True while a restart of the app would take something away from the user."""
+        return bool(self.play or self.pond or self.event or self.plan or self.notice or self.overlay.dragged_id is not None)
+
     def reset(self):
         self.cancel_event()
         self.close_pond()

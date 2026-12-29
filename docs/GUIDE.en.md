@@ -66,7 +66,7 @@ Settings open from the gear in the top right on macOS, and from the `Config` tab
 
 - **Move:** press and drag a Pokémon.
 - **Pet:** move the cursor close to it. A heart appears and friendship goes up. Some Pokémon need this to evolve.
-- **Choose your Lead:** click a Pokémon's picture on the Home or Party tab to make it your 👑 Lead. This is the one that visits your friends.
+- **Choose your Lead:** click a Pokémon's picture on the Home tab, or click a Pokémon on the Party tab and press `👑 Set as Lead`. This is the one that visits your friends.
 - **Hide everything (Boss Key):** `⌘ + ⌥ + ⇧ + P` on macOS, `Ctrl + Alt + Shift + P` on Windows. Press it again to bring them back.
 
 ---
@@ -105,10 +105,10 @@ You can also get Rare Candies and Egg experience. Longer expeditions give more.
 <img src="images/en/detail-dex.png" width="330" alt="Pokédex page of Eevee">
 </p>
 
-- **Open:** click a Pokédex cell or the name of a Pokémon you own. `Back` returns to the list.
+- **Open:** click a cell on the Dex or Party tab, or a name on the Home tab. `Back` returns to the list.
 - **Official artwork:** the page starts with pixel art. Click the picture to turn it over like a card and see the official artwork. It is downloaded the first time only.
 - **Pokédex:** types, category, height and weight, the original Pokédex entry, evolution conditions, and good expeditions. Click an evolution to jump to its page.
-- **Your Pokémon:** also shows nature, friendship (shown as `Bond`), steps walked together, and the day it hatched.
+- **Your Pokémon:** the buttons for evolving, Rare Candies, Everstones, Mega Evolution, choosing your Lead, and `Send to Professor` are at the top. Only what you can use right now is shown. The page also shows nature, friendship (shown as `Bond`), steps walked together, and the day it hatched.
 - **Not met yet:** only a silhouette, types, and rarity.
 - **Shiny:** once you have met a Shiny, press `✨ Show shiny` to see it.
 
@@ -171,7 +171,7 @@ Pick your player first. Only Pokémon out on your desktop can play.
 <p align="center"><img src="images/forms.png" width="620" alt="Mega and Gigantamax forms"></p>
 
 1. Buy a **Mega Stone** (700 coins) or **Max Soup** (800 coins) in the `Evolution` section of the shop.
-2. On the Party tab, press the `Unlock` button under that Pokémon. If it has several forms, as Charizard does, choose X or Y.
+2. On the Party tab, click that Pokémon and press `Unlock`. If it has several forms, as Charizard does, choose X or Y.
 3. Once unlocked, a form is yours for good, and you can switch back to the normal look at any time.
 
 The 93 Mega forms have a rainbow outline. The 31 Gigantamax forms have a crimson outline and clouds. The pictures are downloaded once, the first time they are needed.
@@ -205,7 +205,7 @@ The 93 Mega forms have a rainbow outline. The 31 Gigantamax forms have a crimson
 | Shiny Charm | 1,200 | Permanently raises the Shiny chance of every Egg. Up to 4 (from 1/256 to 1/16) |
 | Evolution Stones and items | 300 to 400 | The top of the Evolution shop suggests what you can use right now |
 
-To use `Send to Professor`, right-click a Pokémon on the Party tab on macOS, or press the button on the Party tab on Windows. Pokémon you send away do not come back.
+`Send to Professor` is on the page that opens when you click a Pokémon on the Party tab. Pokémon you send away do not come back.
 
 ---
 
@@ -213,7 +213,7 @@ To use `Send to Professor`, right-click a Pokémon on the Party tab on macOS, or
 
 1. Press `Start Sharing My Profile` on the Friends tab to get your 6-character code, then send it to a friend. No account or sign-in is needed.
 2. Enter a friend's code to see their party. macOS and Windows work together. You can do this without sharing your own profile.
-3. Press `See all Pokémon` on a friend's card to see everything they own. Press a Pokémon to open its page.
+3. If your friend turned on `Show all my Pokémon`, their card has a `See all Pokémon` button that shows everything they own. Press a Pokémon to open its page.
 4. Press `Invite` to bring a friend's Lead Pokémon to your desktop. Up to three can visit at once.
 
 ### Trading Pokémon
@@ -226,7 +226,7 @@ To use `Send to Professor`, right-click a Pokémon on the Party tab on macOS, or
 - Level, nature, shiny color, forms, and a held Everstone stay the same. Bond starts over.
 - Haunter, Kadabra, Machoke, Graveler, Boldore, Gurdurr, Phantump, and Pumpkaboo evolve as soon as they are traded, unless they hold an Everstone. Without anyone to trade with, a `Linking Cord` still evolves them.
 
-**What others can see:** your name, operating system, roaming party and other Pokémon you own (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Turn off `Show all my Pokémon` to show your roaming party only. Anyone with your code can see it, and it updates by itself while sharing is on. Token counts are shown only if you turn them on.
+**What others can see:** your name, operating system, roaming Pokémon (species, level, gender, shiny, form), and your Pokédex, shiny, and owned counts. Turn on `Show all my Pokémon` to show resting Pokémon and those on expeditions too. Anyone with your code can see it, and it updates by itself while sharing is on. Token counts are shown only if you turn them on.
 
 **To stop:** press `Stop Sharing`. Updates stop, your profile on the server is emptied, and your open trade offers are cancelled. If that fails, a `Clear Server Profile` button stays there, so press it again when you are online. Friends may see the old profile until their app refreshes.
 
@@ -240,6 +240,8 @@ Pokémon you first see with a friend are marked with a faded Poké Ball in your 
 
 **How do I update?**
 When a new version is out, a green row appears at the top of the window. Press `Update`, and the app downloads the new version and restarts. Your save data stays.
+
+Turn on `Update automatically` in the settings, and the app does this by itself. It downloads the new version first, then restarts while the window is closed and no game, fishing, or desktop event is going on. It is off by default.
 
 Up to v2.0.2 there is no such button. In that case, or when the update did not work, download it yourself.
 

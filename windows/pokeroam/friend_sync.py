@@ -230,7 +230,7 @@ class FriendShareConfig:
     # Off until the user presses the start button on the Friends tab
     sharing_enabled: bool = False
     share_tokens: bool = False
-    # Whether friends see everything I own. None until it was asked: sharing from 2.1.0 or older covered the roaming party only.
+    # Whether friends see everything I own. None, like False, shows the roaming party only.
     share_box: Optional[bool] = None
     # Set while the server may hold my profile, and removed once it has been cleared
     last_published_at: Optional[float] = None

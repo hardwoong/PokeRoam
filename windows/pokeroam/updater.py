@@ -53,8 +53,14 @@ def _asset(version: str, api: str) -> dict:
 def install(version: str, progress: Callable[[int], None] = lambda percent: None, api: str = API,
             exe: Optional[Path] = None) -> Path:
     """Puts the release in the place of the exe and returns it. Call restart() next."""
-    exe = Path(exe or sys.executable)
-    new, old = exe.with_suffix(".new"), exe.with_suffix(".old")
+    download(version, progress, api, exe)
+    return swap(exe)
+
+
+def download(version: str, progress: Callable[[int], None] = lambda percent: None, api: str = API,
+             exe: Optional[Path] = None) -> None:
+    """Puts the checked release next to the exe. Call swap() or discard() next."""
+    new = Path(exe or sys.executable).with_suffix(".new")
     try:
         asset = _asset(version, api)
         checksum, done, shown = hashlib.sha256(), 0, -1
@@ -69,6 +75,15 @@ def install(version: str, progress: Callable[[int], None] = lambda percent: None
                     shown = percent
         if "sha256:" + checksum.hexdigest() != asset["digest"].lower():
             raise UpdateError("the download is damaged")
+    except Exception:
+        discard(exe)
+        raise
+
+
+def swap(exe: Optional[Path] = None) -> Path:
+    exe = Path(exe or sys.executable)
+    new, old = exe.with_suffix(".new"), exe.with_suffix(".old")
+    try:
         os.chmod(new, exe.stat().st_mode)
         old.unlink(missing_ok=True)
         os.rename(exe, old)
@@ -79,11 +94,15 @@ def install(version: str, progress: Callable[[int], None] = lambda percent: None
             raise
         return exe
     except Exception:
-        try:
-            new.unlink(missing_ok=True)
-        except OSError:
-            pass
+        discard(exe)
         raise
+
+
+def discard(exe: Optional[Path] = None) -> None:
+    try:
+        Path(exe or sys.executable).with_suffix(".new").unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def restart(exe: Path, args: List[str] = ()) -> None:

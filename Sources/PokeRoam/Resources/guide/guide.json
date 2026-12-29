@@ -68,8 +68,8 @@
    {
     "ko": "대표 정하기",
     "en": "Choose your Lead",
-    "valueKo": "홈이나 보유 탭에서 포켓몬 그림을 누르면 👑 대표가 돼요. 친구 바탕화면에 놀러 가는 포켓몬이에요.",
-    "valueEn": "Click a Pokémon's picture on the Home or Party tab to make it your 👑 Lead. It is the one that visits friends."
+    "valueKo": "홈에서 포켓몬 그림을 누르거나, 보유 탭에서 포켓몬을 누르고 **👑 대표로 지정**을 누르면 돼요. 친구 바탕화면에 놀러 가는 포켓몬이에요.",
+    "valueEn": "Click a Pokémon's picture on the Home tab, or click a Pokémon on the Party tab and press **👑 Set as Lead**. It is the one that visits friends."
    },
    {
     "ko": "한 번에 숨기기",
@@ -321,8 +321,8 @@
     "en": "**1.** Buy a Mega Stone (700 coins) or Max Soup (800 coins) in the Evolution shop."
    },
    {
-    "ko": "**2.** 보유 탭에서 그 포켓몬 아래의 **해금** 버튼을 눌러요.",
-    "en": "**2.** On the Party tab, press the **Unlock** button under that Pokémon."
+    "ko": "**2.** 보유 탭에서 그 포켓몬을 누르고 **해금** 버튼을 눌러요.",
+    "en": "**2.** On the Party tab, click that Pokémon and press **Unlock**."
    },
    {
     "ko": "한 번 열면 계속 쓸 수 있고, 일반 모습과 언제든 바꿀 수 있어요.",
@@ -383,15 +383,15 @@
    {
     "ko": "박사님께 보내기",
     "en": "Send to Professor",
-    "valueKo": "보유 포켓몬을 우클릭해요. 30~250코인을 받고, 보낸 포켓몬은 돌아오지 않아요.",
-    "valueEn": "Right-click a Pokémon on the Party tab. You get 30 to 250 coins, and it does not come back.",
+    "valueKo": "보유 탭에서 포켓몬을 누르면 버튼이 있어요. 30~250코인을 받고, 보낸 포켓몬은 돌아오지 않아요.",
+    "valueEn": "Click a Pokémon on the Party tab to find the button. You get 30 to 250 coins, and it does not come back.",
     "os": "mac"
    },
    {
     "ko": "박사님께 보내기",
     "en": "Send to Professor",
-    "valueKo": "보유 탭의 버튼을 눌러요. 30~250코인을 받고, 보낸 포켓몬은 돌아오지 않아요.",
-    "valueEn": "Press the button on the Party tab. You get 30 to 250 coins, and the Pokémon does not come back.",
+    "valueKo": "보유 탭에서 포켓몬을 누르면 버튼이 있어요. 30~250코인을 받고, 보낸 포켓몬은 돌아오지 않아요.",
+    "valueEn": "Click a Pokémon on the Party tab to find the button. You get 30 to 250 coins, and the Pokémon does not come back.",
     "os": "windows"
    }
   ]
@@ -413,8 +413,8 @@
     "en": "**Stop Sharing** also empties your profile on the server. You can enter a friend's code without sharing your own profile."
    },
    {
-    "ko": "친구 카드의 **보유 포켓몬 모두 보기**를 누르면 친구가 가진 포켓몬이 모두 보여요. 내 목록은 **보유 포켓몬 모두 보여주기**를 꺼서 숨길 수 있어요.",
-    "en": "Press **See all Pokémon** on a friend's card to see everything they own. Turn off **Show all my Pokémon** to hide your own list."
+    "ko": "친구에게는 출동 중인 포켓몬만 보여요. **보유 포켓몬 모두 보여주기**를 켜면 쉬는 포켓몬도 보이고, 친구 카드에 **보유 포켓몬 모두 보기**가 생겨요.",
+    "en": "Friends see only your roaming Pokémon. Turn on **Show all my Pokémon** to show the resting ones too. Their cards then get a **See all Pokémon** button."
    },
    {
     "ko": "**놀러오기**를 누르면 친구의 대표 포켓몬이 내 바탕화면으로 와요. 최대 3마리까지예요.",
@@ -461,15 +461,15 @@
    {
     "ko": "업데이트는 어떻게 하나요?",
     "en": "How do I update?",
-    "valueKo": "새 버전이 나오면 위쪽에 초록색 줄이 생겨요. 업데이트를 누르면 받아서 앱을 다시 켜요. 저장 데이터는 그대로예요.",
-    "valueEn": "When a new version is out, a green row appears at the top. Press Update, and the app downloads it and restarts. Your save stays.",
+    "valueKo": "새 버전이 나오면 위쪽에 초록색 줄이 생겨요. 업데이트를 누르면 받아서 앱을 다시 켜요. 저장 데이터는 그대로예요. 설정에서 자동 업데이트를 켜 두면 앱을 쓰지 않을 때 알아서 해요.",
+    "valueEn": "When a new version is out, a green row appears at the top. Press Update, and the app downloads it and restarts. Your save stays. Turn on automatic updates in the settings, and it happens by itself while you are not using the app.",
     "os": "mac"
    },
    {
     "ko": "업데이트는 어떻게 하나요?",
     "en": "How do I update?",
-    "valueKo": "새 버전이 나오면 위쪽에 초록색 줄이 생겨요. 업데이트를 누르면 받아서 앱을 다시 켜요. 소스 폴더로 쓰면 git pull을 하고 다시 켜요. 저장 데이터는 그대로예요.",
-    "valueEn": "When a new version is out, a green row appears at the top. Press Update, and the app downloads it and restarts. If you run it from the source folder, run git pull and restart. Your save stays.",
+    "valueKo": "새 버전이 나오면 위쪽에 초록색 줄이 생겨요. 업데이트를 누르면 받아서 앱을 다시 켜요. 소스 폴더로 쓰면 git pull을 하고 다시 켜요. 저장 데이터는 그대로예요. 설정에서 자동 업데이트를 켜 두면 앱을 쓰지 않을 때 알아서 해요.",
+    "valueEn": "When a new version is out, a green row appears at the top. Press Update, and the app downloads it and restarts. If you run it from the source folder, run git pull and restart. Your save stays. Turn on automatic updates in the settings, and it happens by itself while you are not using the app.",
     "os": "windows"
    },
    {
