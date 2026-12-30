@@ -65,7 +65,7 @@ extension GameStore {
         state.owned.contains { $0.fusedPartnerId != nil && ($0.id == petId || $0.fusedPartnerId == petId) }
     }
 
-    private func canChange(_ petId: UUID) -> Bool { !isOnExpedition(petId) && !isInTrade(petId) }
+    func canChange(_ petId: UUID) -> Bool { !isOnExpedition(petId) && !isInTrade(petId) }
 
     /// The looks it can take right now, and with whom: the highest level, and rather one that is resting.
     func fusions(for pet: OwnedPokemon) -> [(form: PokemonSpecialForm, partner: OwnedPokemon)] {
@@ -124,7 +124,7 @@ extension GameStore {
         saveNow()
     }
 
-    private func changedLook(_ pet: OwnedPokemon) {
+    func changedLook(_ pet: OwnedPokemon) {
         if let form = pet.activeSpecialForm { onPokemonTransformed?(pet, form) }
         onOverlayConfigChanged?()
         saveNow()

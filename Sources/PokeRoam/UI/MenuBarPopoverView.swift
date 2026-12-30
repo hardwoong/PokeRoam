@@ -31,11 +31,13 @@ extension MainTab {
 enum ShopSubTab: String, CaseIterable {
     case general
     case evolution
+    case other
 
     var label: String {
         switch self {
         case .general: return L("일반 상점", "General")
         case .evolution: return L("진화 상점", "Evolution")
+        case .other: return L("기타 상점", "Other")
         }
     }
 }
@@ -438,6 +440,7 @@ struct MenuBarPopoverView: View {
     @ObservedObject var store: GameStore
     @ObservedObject var uiState: PopoverUIState
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var loginItem = LoginItem.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1017,13 +1020,7 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 4)
 
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                    ForEach(store.state.owned) { pet in
-                        if let species = PokemonCatalog.shared.species(id: pet.speciesId) {
-                            OwnedPetCell(store: store, uiState: uiState, pet: pet, species: species)
-                        }
-                    }
-                }
+                OwnedList(store: store, uiState: uiState)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -1503,7 +1500,7 @@ struct MenuBarPopoverView: View {
                 .background(Color.yellow.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                // Sub-tab Picker: 일반 상점 vs 진화 상점
+                // Sub-tab Picker: 일반 상점, 진화 상점, 기타 상점
                 Picker("", selection: $uiState.shopSubTab) {
                     ForEach(ShopSubTab.allCases, id: \.self) { sub in
                         Text(sub.label).tag(sub)
@@ -1511,7 +1508,8 @@ struct MenuBarPopoverView: View {
                 }
                 .pickerStyle(.segmented)
 
-                if uiState.shopSubTab == .general {
+                switch uiState.shopSubTab {
+                case .general:
                     // General Shop Items (growth & egg boosters; Mega/Gmax live in Evolution Shop)
                     let generalItems: [ShopItem] = [.rareCandy, .everstone, .rareEggCharm, .shinyCharm]
                     ForEach(generalItems) { item in
@@ -1525,8 +1523,10 @@ struct MenuBarPopoverView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
-                } else {
+                case .evolution:
                     evolutionShopContent
+                case .other:
+                    otherShopContent
                 }
             }
             .padding(.horizontal, 12)
@@ -1635,23 +1635,10 @@ struct MenuBarPopoverView: View {
         let recommendedEvo = store.recommendedEvoItemsForOwned()
         let megaTargets = ownedNamesNeedingSpecialForm(.mega)
         let gmaxTargets = ownedNamesNeedingSpecialForm(.gmax)
-        let fusionItems = store.recommendedFusionItems()
-        let totalRecommended = recommendedEvo.count + fusionItems.count + (megaTargets.isEmpty ? 0 : 1) + (gmaxTargets.isEmpty ? 0 : 1)
+        let totalRecommended = recommendedEvo.count + (megaTargets.isEmpty ? 0 : 1) + (gmaxTargets.isEmpty ? 0 : 1)
 
         // Recommended section for currently owned Pokémon (includes Mega Stone, Max Soup, and 26 Evo Items!)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Text(L("⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템", "⭐ Usable on Your Pokémon Now"))
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.teal)
-                Spacer()
-                if totalRecommended > 0 {
-                    Text(L("\(totalRecommended)종", "\(totalRecommended)"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
+        recommendedBox(count: totalRecommended) {
             if totalRecommended == 0 {
                 Text(L(
                     "현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.",
@@ -1679,14 +1666,8 @@ struct MenuBarPopoverView: View {
                     let targetNames = ownedNamesUsingEvoItem(item.id)
                     evoShopRow(item: item, subtitleOverride: L("사용 가능: \(targetNames.joined(separator: ", "))", "Usable on: \(targetNames.joined(separator: ", "))"), highlight: true)
                 }
-                ForEach(fusionItems, id: \.item.id) { fusion in
-                    evoShopRow(item: fusion.item, subtitleOverride: L("사용 가능: \(fusion.use)", "Usable on: \(fusion.use)"), highlight: true)
-                }
             }
         }
-        .padding(10)
-        .background(Color.teal.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
 
         // Special Forms (Mega Stone & Max Soup)
         VStack(alignment: .leading, spacing: 6) {
@@ -1699,9 +1680,47 @@ struct MenuBarPopoverView: View {
             generalShopRow(item: .maxSoup, subtitleOverride: nil, highlight: false)
         }
 
-        // Full 26 Evolution Items grouped by category, then what fuses two Pokémon
-        ForEach(EvoItemCategory.allCases, id: \.self) { category in
-            let items = (PokemonCatalog.allEvoItems + PokemonCatalog.fusionItems).filter { $0.category == category }
+        // Full 26 Evolution Items grouped by category
+        shopSections(EvoItemCategory.evolution, PokemonCatalog.allEvoItems)
+    }
+
+    /// What is not for evolving: key items that change the look.
+    @ViewBuilder
+    private var otherShopContent: some View {
+        let recommended = store.recommendedKeyItems()
+        if !recommended.isEmpty {
+            recommendedBox(count: recommended.count) {
+                ForEach(recommended, id: \.item.id) { item, use in
+                    evoShopRow(item: item, subtitleOverride: L("사용 가능: \(use)", "Usable on: \(use)"), highlight: true)
+                }
+            }
+        }
+        shopSections(EvoItemCategory.other, PokemonCatalog.keyItems)
+    }
+
+    private func recommendedBox(count: Int, @ViewBuilder rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text(L("⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템", "⭐ Usable on Your Pokémon Now"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.teal)
+                Spacer()
+                if count > 0 {
+                    Text(L("\(count)종", "\(count)"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            rows()
+        }
+        .padding(10)
+        .background(Color.teal.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func shopSections(_ categories: [EvoItemCategory], _ allItems: [EvoShopItemDef]) -> some View {
+        ForEach(categories, id: \.self) { category in
+            let items = allItems.filter { $0.category == category }
             VStack(alignment: .leading, spacing: 6) {
                 Text(category.title)
                     .font(.caption.weight(.bold))
@@ -1746,7 +1765,7 @@ struct MenuBarPopoverView: View {
     private func evoShopRow(item: EvoShopItemDef, subtitleOverride: String?, highlight: Bool) -> some View {
         let canAfford = store.state.coins >= item.price
         let ownedCount = store.state.inventory.count(of: item.id)
-        let isKeyItem = item.category == .fusion
+        let isKeyItem = EvoItemCategory.other.contains(item.category)
 
         return HStack(spacing: 10) {
             EvoItemSpriteView(slug: item.id, size: 24)
@@ -2398,18 +2417,7 @@ struct MenuBarPopoverView: View {
     }
 
     private func genChip(gen: Int, title: String) -> some View {
-        Button {
-            uiState.selectedGen = gen
-        } label: {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(uiState.selectedGen == gen ? Color.accentColor : Color.secondary.opacity(0.14))
-                .foregroundStyle(uiState.selectedGen == gen ? .white : .primary)
-                .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
+        ChoiceChip(title: title, isOn: uiState.selectedGen == gen) { uiState.selectedGen = gen }
     }
 
     private var filteredDexSpecies: [PokemonSpecies] {
@@ -2425,6 +2433,47 @@ struct MenuBarPopoverView: View {
     }
 
     // MARK: - Settings Tab
+
+    private var loginItemCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(L("컴퓨터를 켜면 자동으로 실행", "Open at login"), isOn: Binding(
+                get: { loginItem.status == .on },
+                set: { loginItem.set($0) }
+            ))
+            .font(.caption)
+            .disabled(loginItem.status == .wrongPlace)
+            switch loginItem.status {
+            case .on, .off:
+                EmptyView()
+            case .wrongPlace:
+                loginItemHint(L("앱을 응용 프로그램 폴더로 옮기면 쓸 수 있어요.", "Move the app to the Applications folder to use this."))
+            case .blocked:
+                loginItemHint(L("시스템 설정의 로그인 항목에서 꺼져 있어요.", "Turned off in System Settings under Login Items."), opensSettings: true)
+            case .failed:
+                loginItemHint(L("켜지 못했어요. 시스템 설정의 로그인 항목에 직접 추가해 주세요.", "That did not work. Add the app in System Settings under Login Items."), opensSettings: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .onAppear { loginItem.refresh() }
+        .onChange(of: uiState.isOpen) { loginItem.refresh() }
+    }
+
+    private func loginItemHint(_ text: String, opensSettings: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            Text(text)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if opensSettings {
+                Spacer(minLength: 0)
+                Button(L("열기", "Open")) { loginItem.system.openSettings() }
+                    .controlSize(.small)
+            }
+        }
+    }
 
     private var settingsTab: some View {
         ScrollView {
@@ -2473,6 +2522,8 @@ struct MenuBarPopoverView: View {
                 .padding(12)
                 .background(Color.secondary.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                loginItemCard
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import QuartzCore
+import ServiceManagement
 import SQLite3
 import SwiftUI
 
@@ -185,6 +186,9 @@ enum MiniGameSelfTest {
         }
         if includes("forms") || part == "fusion" {
             testFusions()
+            testFormChanges()
+            testLoginItem()
+            testOwnedSort()
             await snapshotFusions()
         }
         if part == "fusion" { return }
@@ -257,7 +261,7 @@ enum MiniGameSelfTest {
             check(SpriteAction.allCases.allSatisfy { set.clip(for: $0)?.frame(direction: 2, index: 1) != nil }, "\(name) can move")
             actor.position = CGPoint(x: stage.stageBounds.midX, y: stage.stageBounds.midY)
             actor.behavior = .scripted
-            for (action, direction) in [(SpriteAction.idle, 0), (.walk, 2)] where direction == 0 || form.kind == .fusion || [12, 6, 130].contains(species.id) {
+            for (action, direction) in [(SpriteAction.idle, 0), (.walk, 2)] where direction == 0 || !form.kind.isPowerUp || [12, 6, 130].contains(species.id) {
                 actor.currentAction = action
                 actor.direction = direction
                 stage.renderActor(actor, now: now + Double(direction), dt: 0.4)
@@ -274,6 +278,25 @@ enum MiniGameSelfTest {
         OwnedPokemon(id: UUID(), speciesId: id, isShiny: false, hatchedAt: Date(), growthEP: ep, isRoaming: roaming)
     }
 
+    /// The Party tab goes by generation and Pokédex number at first.
+    private static func testOwnedSort() {
+        let pets = [(906, 0.0, 5.0), (25, 100, 1), (6, 100, 4), (25, 90_000, 3), (152, 100, 2), (1, 100, 0)].map { species, ep, born in
+            OwnedPokemon(id: UUID(), speciesId: species, isShiny: false, hatchedAt: Date(timeIntervalSince1970: born), growthEP: ep, isRoaming: true)
+        }
+        func places(_ sort: OwnedSort) -> [[Int]] {
+            sort.groups(pets).map { $0.members.map { member in pets.firstIndex { $0.id == member.pet.id }! } }
+        }
+        check(places(.generation) == [[5, 2, 3, 1], [4], [0]] && OwnedSort.generation.groups(pets).map(\.generation) == [1, 2, 9], "split by generation, then by Pokédex number")
+        let levels = places(.level).flatMap { $0 }.map { pets[$0].level }
+        check(places(.level).first?.first == 3 && levels.count == 6 && levels == levels.sorted(by: >), "highest level first")
+        check(places(.newest) == [[0, 2, 3, 4, 1, 5]], "newest first")
+        check(OwnedSort.generation.groups([]).isEmpty, "nobody, no groups")
+        func settings(_ json: String) -> AppSettings? { try? JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)) }
+        check(settings("{}")?.ownedSort == .generation && settings(#"{"ownedSort":"by color","walkSpeed":2}"#).map { $0.ownedSort == .generation && $0.walkSpeed == 2 } == true,
+              "an older or unknown setting falls back")
+        check(settings(#"{"ownedSort":"level"}"#)?.ownedSort == .level, "the choice is kept")
+    }
+
     /// Two Pokémon become one and two again, and neither can get lost.
     private static func testFusions() {
         let saved = store.state
@@ -286,7 +309,7 @@ enum MiniGameSelfTest {
         check(forms.count == 7 && forms.allSatisfy { _, form in PokemonCatalog.fusionItems.contains { $0.id == form.itemId } }, "every fusion has its item")
         check(Set(catalog.species(id: 646)!.fusions.map(\.partnerId)) == [643, 644] && Set(catalog.species(id: 800)!.fusions.map(\.partnerId)) == [791, 792]
             && Set(catalog.species(id: 898)!.fusions.map(\.partnerId)) == [896, 897] && catalog.species(id: 800)!.ultraForm != nil, "who fuses with whom")
-        check(PokemonCatalog.allEvoItems.count == 26 && PokemonCatalog.fusionItems.allSatisfy { PokemonCatalog.evoItemById[$0.id] == nil }
+        check(PokemonCatalog.allEvoItems.count == 26 && PokemonCatalog.keyItems.allSatisfy { PokemonCatalog.evoItemById[$0.id] == nil }
             && PokemonCatalog.fusionItems.allSatisfy { !catalog.fusionRecipes($0.id).isEmpty }, "the items are kept apart from the evolution items")
 
         // The item is bought once and stays
@@ -397,10 +420,92 @@ enum MiniGameSelfTest {
         check(Set(store.fusions(for: steeds[0]).map(\.partner.speciesId)) == [896, 897], "one item for both steeds")
     }
 
+    /// Deoxys changes at a meteorite it does not use up, and back only at the one for its usual look.
+    private static func testFormChanges() {
+        let saved = store.state
+        defer {
+            store.state = saved
+            stage.syncActorsWithStore()
+        }
+        let catalog = PokemonCatalog.shared
+        let looks = catalog.species(id: 386)!.formChanges
+        check(catalog.allSpecies.filter { !$0.formChanges.isEmpty }.map(\.id).sorted() == [386, 483, 484, 487, 720] && looks.map(\.itemId) == ["meteorite-attack", "meteorite-defense", "meteorite-speed"],
+              "Deoxys has three more looks")
+        check(looks.allSatisfy { $0.hasCustomSprite && $0.shinyPath != nil } && PokemonCatalog.meteorites.count == 4, "and four meteorites")
+        let sections = EvoItemCategory.evolution + EvoItemCategory.other
+        check(sections.count == EvoItemCategory.allCases.count && Set(sections) == Set(EvoItemCategory.allCases)
+            && PokemonCatalog.allEvoItems.allSatisfy { EvoItemCategory.evolution.contains($0.category) }
+            && PokemonCatalog.keyItems.allSatisfy { EvoItemCategory.other.contains($0.category) }, "every item is in one of the shops")
+
+        let deoxys = fusionPet(386, 5_000, roaming: true), other = fusionPet(133)
+        func now() -> OwnedPokemon { store.state.owned.first { $0.id == deoxys.id }! }
+        func offered() -> [String] { store.formChanges(for: now()).map(\.item.id) }
+        store.state.trades = []
+        store.state.activeExpedition = nil
+        store.state.owned = [deoxys, other]
+        store.state.inventory = ItemInventory()
+        store.state.coins = 1_100
+        check(offered().isEmpty && !store.changeForm(deoxys.id, with: "meteorite-attack"), "no change without a meteorite")
+        check(store.recommendedKeyItems().map(\.item.id) == ["meteorite-attack", "meteorite-defense", "meteorite-speed"], "the shop points at the other looks")
+        check(store.buyEvoItem("meteorite-attack") && !store.buyEvoItem("meteorite-attack") && store.state.coins == 600
+            && store.sellEvoItem("meteorite-attack") == nil, "a meteorite is bought once and stays")
+        check(store.changeForm(deoxys.id, with: "meteorite-attack") && now().displayNameKo == "테오키스 어택폼", "Attack Forme")
+        check(store.state.inventory.count(of: "meteorite-attack") == 1 && now().level == deoxys.level && now().isRoaming, "nothing is used up or lost")
+        check(offered().isEmpty && store.recommendedKeyItems().map(\.item.id) == ["meteorite-normal", "meteorite-defense", "meteorite-speed"],
+              "the way back has its own meteorite")
+        check(!store.unlockSpecialForm(petId: deoxys.id, form: looks[1]), "a look is not unlocked like a Mega form")
+
+        // Saved, and given to a friend who saw it like this
+        var read = try! JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(store.state))
+        read.repairFusions()
+        check(read.owned == store.state.owned, "the look survives a restart")
+        check(now().fits(now().looks), "a friend can ask for this look")
+
+        check(store.buyEvoItem("meteorite-normal") && offered() == ["meteorite-normal"], "the meteorite for the usual look")
+        check(store.changeForm(deoxys.id, with: "meteorite-normal") && now().activeFormId == nil && now().unlockedFormIds.isEmpty, "and back")
+        store.state.inventory.evoItems = Dictionary(uniqueKeysWithValues: PokemonCatalog.meteorites.map { ($0.id, 1) })
+        for look in looks {
+            check(store.changeForm(deoxys.id, with: look.itemId!) && now().activeSpecialForm == look && offered().count == 3, "\(look.nameKo)")
+        }
+        check(store.recommendedKeyItems().isEmpty && store.formChanges(for: other).isEmpty, "nothing for other Pokémon")
+        let expedition = ExpeditionDestination.all[0].id
+        store.state.owned[0].isRoaming = false
+        check(store.startExpedition(destinationId: expedition, pokemonIds: [deoxys.id]) && offered().isEmpty
+            && !store.changeForm(deoxys.id, with: "meteorite-normal"), "not while it is away")
+        store.state.activeExpedition = nil
+
+        // One item for there and back
+        for (species, item, there, back) in [(720, "prison-bottle", "굴레를 벗어난 후파", "굴레에 빠진 후파"), (487, "griseous-core", "오리진폼", "어나더폼"),
+                                             (483, "adamant-crystal", "오리진폼", "디아루가"), (484, "lustrous-globe", "오리진폼", "펄기아")] {
+            let pet = fusionPet(species, 5_000, roaming: true), kind = catalog.species(id: species)!, look = kind.formChanges[0]
+            func now() -> OwnedPokemon { store.state.owned[0] }
+            func buttons() -> [String] {
+                store.formChanges(for: now()).map { change in
+                    let spoken = L10n.currentLanguage
+                    defer { L10n.currentLanguage = spoken }
+                    L10n.currentLanguage = .ko
+                    return PokemonCatalog.lookName(change.item, change.form, of: kind)
+                }
+            }
+            store.state.owned = [pet, other]
+            store.state.inventory = ItemInventory()
+            store.state.coins = 1_000
+            check(kind.formChanges.count == 1 && kind.specialForms.count == 1 && look.itemId == item && look.hasCustomSprite && look.shinyPath != nil,
+                  "\(look.nameKo) walks, Shiny too")
+            check(buttons().isEmpty && !store.changeForm(pet.id, with: item) && store.recommendedKeyItems().map(\.item.id) == [item], "\(item) is missing")
+            check(store.buyEvoItem(item) && !store.buyEvoItem(item) && store.state.coins == 0 && store.sellEvoItem(item) == nil, "\(item) is bought once")
+            check(buttons() == [there] && store.recommendedKeyItems().isEmpty, "\(item) offers \(there)")
+            check(store.changeForm(pet.id, with: item) && now().activeSpecialForm == look && now().displayNameKo == look.nameKo && now().fits(now().looks), look.nameKo)
+            check(buttons() == [back] && store.recommendedKeyItems().isEmpty && store.state.inventory.count(of: item) == 1, "and offers \(back)")
+            check(store.changeForm(pet.id, with: item) && now() == pet, "exactly as before")
+            check(!store.changeForm(pet.id, with: "meteorite-normal") && !store.changeForm(other.id, with: item), "only the right item")
+        }
+    }
+
     private static func snapshotFusions() async {
         guard snapshotDir != nil else { return }
         let saved = store.state
-        for item in PokemonCatalog.fusionItems {
+        for item in PokemonCatalog.keyItems {
             let picture = await SpriteManager.shared.evoItemImage(slug: item.id)
             check(picture != nil, "\(item.nameEn) has a picture")
         }
@@ -425,7 +530,7 @@ enum MiniGameSelfTest {
                 }
                 let shop = PopoverUIState()
                 shop.selectedTab = .shop
-                shop.shopSubTab = .evolution
+                shop.shopSubTab = .other
                 await draw("ui_fusion_\(step)_shop_\(lang)", MenuBarPopoverView(store: store, uiState: shop))
                 await draw("ui_fusion_\(step)_home_\(lang)", MenuBarPopoverView(store: store, uiState: PopoverUIState()))
             }
@@ -435,6 +540,31 @@ enum MiniGameSelfTest {
         await pages("ready", [("kyurem", kyurem)])
         check(store.fuse(kyurem.id, into: "fusion_0001") && store.fuse(necrozma.id, into: "fusion_0001") && store.fuse(calyrex.id, into: "fusion_0002"), "three fusions")
         await pages("done", [("kyurem", kyurem), ("zekrom", zekrom), ("necrozma", necrozma), ("calyrex", calyrex)])
+        // All four looks next to each other, one of them Shiny
+        let team = [nil, "change_0001", "change_0002", "change_0003"].map { form in
+            OwnedPokemon(id: UUID(), speciesId: 386, isShiny: form == "change_0003", hatchedAt: Date(), growthEP: 60_000, isRoaming: true,
+                         unlockedFormIds: form.map { [$0] } ?? [], activeFormId: form)
+        }
+        store.state.owned = team
+        store.state.discoveredSpeciesIds.insert(386)
+        store.state.inventory.evoItems = ["meteorite-attack": 1, "meteorite-normal": 1]
+        await pages("deoxys", [("normal", team[0]), ("attack", team[1])])
+        store.state.inventory.evoItems = Dictionary(uniqueKeysWithValues: PokemonCatalog.meteorites.map { ($0.id, 1) })
+        await pages("deoxys_all", [("speed", team[3])])
+        let four = [(720, "change_0001"), (487, nil), (483, "change_0001"), (484, "change_0001")].map { species, form in
+            OwnedPokemon(id: UUID(), speciesId: species, isShiny: species == 484, hatchedAt: Date(), growthEP: 60_000, isRoaming: true,
+                         unlockedFormIds: form.map { [$0] } ?? [], activeFormId: form)
+        }
+        store.state.owned = four
+        store.state.discoveredSpeciesIds.formUnion(four.map(\.speciesId))
+        store.state.inventory.evoItems = [:]
+        await pages("origin_none", [])
+        store.state.inventory.evoItems = Dictionary(uniqueKeysWithValues: PokemonCatalog.formItems.map { ($0.id, 1) })
+        await pages("origin", [("hoopa", four[0]), ("giratina", four[1]), ("dialga", four[2]), ("palkia", four[3])])
+        let evolution = PopoverUIState()
+        evolution.selectedTab = .shop
+        evolution.shopSubTab = .evolution
+        await draw("ui_shop_evolution", MenuBarPopoverView(store: store, uiState: evolution))
         store.state = saved
         stage.syncActorsWithStore()
     }
@@ -714,6 +844,14 @@ enum MiniGameSelfTest {
         let rested = store.expeditionEligiblePokemon.map(\.id)
         ui.selectedExpeditionPetIds = Array(rested.suffix(2))
         await draw("ui_tab_box", MenuBarPopoverView(store: store, uiState: ui))
+        for sort in OwnedSort.allCases {
+            store.updateSettings { $0.ownedSort = sort }
+            for lang in [AppLanguage.ko, .en] {
+                store.updateSettings { $0.language = lang }
+                await draw("ui_box_\(sort)_\(lang)", OwnedList(store: store, uiState: ui).frame(width: 366))
+            }
+        }
+        store.updateSettings { $0.ownedSort = .generation; $0.language = spoken }
         let language = store.state.settings.language
         store.updateSettings { $0.language = .en }
         await draw("ui_tab_box_en", MenuBarPopoverView(store: store, uiState: ui))
@@ -776,6 +914,69 @@ enum MiniGameSelfTest {
     // MARK: Updating
 
     /// Works on throwaway apps next to the releases that scripts/test_update.sh serves.
+    /// Opening at login, with a stand-in for the list macOS keeps. The real one is never touched.
+    private static func testLoginItem() {
+        let item = LoginItem.shared, real = item.system, settings = store.state.settings
+        defer { item.system = real; store.state.settings = settings }
+        var listed = SMAppService.Status.notFound, build = "one", opened = 0, refuses = false
+        var app = URL(fileURLWithPath: "/Applications/PokeRoam.app")
+        item.system = LoginItem.System(
+            status: { listed },
+            register: { if refuses || listed == .requiresApproval { throw CocoaError(.featureUnsupported) } else { listed = .enabled } },
+            unregister: { listed = .notRegistered },
+            openSettings: { opened += 1 }, app: { app }, build: { build }
+        )
+        func saved() -> String { store.state.settings.loginItemBuild }
+
+        item.keepAfterUpdate()
+        item.refresh()
+        check(item.status == .off && listed == .notFound, "nobody is put on the list without asking")
+        item.set(true)
+        check(item.status == .on && saved() == "one", "the checkbox puts the app on the list")
+        item.set(false)
+        check(item.status == .off && saved().isEmpty, "and takes it off")
+
+        item.set(true)
+        (listed, build) = (.notFound, "two")
+        item.keepAfterUpdate()
+        check(item.status == .on && saved() == "two", "an update that drops the app from the list puts it back")
+        build = "three"
+        item.keepAfterUpdate()
+        check(item.status == .on && saved() == "three", "an update that keeps it on the list changes nothing")
+        listed = .notRegistered
+        item.keepAfterUpdate()
+        check(item.status == .off && saved().isEmpty, "taken off the list by the user, it stays off")
+        build = "four"
+        item.keepAfterUpdate()
+        check(listed == .notRegistered, "also after the next update")
+
+        item.set(true)
+        (listed, build) = (.requiresApproval, "five")
+        item.keepAfterUpdate()
+        check(item.status == .blocked && saved().isEmpty && opened == 0, "switched off in System Settings, it stays off")
+        item.set(true)
+        check(item.status == .blocked && opened == 1, "the checkbox then leads to System Settings")
+        (listed, refuses) = (.notFound, true)
+        item.set(true)
+        check(item.status == .failed && saved().isEmpty, "a refusal is shown")
+        item.refresh()
+        check(item.status == .off, "the hint goes away the next time")
+
+        (refuses, app) = (false, URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/1/d/PokeRoam.app"))
+        item.set(true)
+        check(item.status == .wrongPlace && listed == .notFound, "a hidden copy of the app is not put on the list")
+        store.state.settings.loginItemBuild = "five"
+        item.keepAfterUpdate()
+        check(saved() == "five", "and does not forget the choice")
+        app = URL(fileURLWithPath: "/work/.build/debug")
+        item.refresh()
+        check(item.status == .wrongPlace, "neither is a build outside an app")
+        let kept = try? JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(store.state.settings))
+        check(kept?.loginItemBuild == "five", "the choice is saved")
+        check((try? JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)))?.loginItemBuild == "", "older saves start with it off")
+        check(real.build().count == 40, "each build of the app can be told apart")
+    }
+
     private static func testUpdater() async {
         let env = ProcessInfo.processInfo.environment, files = FileManager.default
         guard let api = env["UPDATE_TEST_API"].flatMap(URL.init(string:)), let folder = env["UPDATE_TEST_DIR"] else {

@@ -80,8 +80,8 @@ def trimmed(images: List[QImage]) -> List[QImage]:
 
 
 def outlined(image: QImage, kind: str, pad: int = 0) -> QImage:
-    """A glow as a pixel outline around the body: crimson for Gigantamax, rainbow for Mega Evolution, none for fusions."""
-    if kind == "fusion":
+    """A glow as a pixel outline around the body: crimson for Gigantamax, rainbow for Mega Evolution, none for the others."""
+    if kind not in ("mega", "gmax"):
         return image
     base = _canvas(image.width() + pad * 2, image.height() + pad * 2)
     p = QPainter(base)

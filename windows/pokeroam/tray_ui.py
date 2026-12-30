@@ -5,7 +5,7 @@ import datetime
 import threading
 import time
 import webbrowser
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QRectF, Qt, QSize, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPixmap
@@ -33,11 +33,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import updater
+from . import autostart, updater
 from .catalog import (
     ALL_EVO_ITEMS,
     EVO_ITEM_BY_ID,
-    FUSION_ITEMS,
+    EVOLUTION_CATEGORIES,
+    KEY_ITEMS,
+    OTHER_CATEGORIES,
     EvoShopItemDef,
     PokemonCatalog,
     PokemonSpecialForm,
@@ -1007,6 +1009,18 @@ class DashboardWindow(QWidget):
         r0.addWidget(self._lang_combo)
         cl.addLayout(r0)
 
+        # Start with Windows
+        self._chk_start = QCheckBox()
+        self._chk_start.setEnabled(autostart.is_available())
+        self._chk_start.toggled.connect(self._on_autostart)
+        cl.addWidget(self._chk_start)
+        self._start_hint = QLabel()
+        self._start_hint.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        self._start_hint.setWordWrap(True)
+        self._start_hint.hide()
+        cl.addWidget(self._start_hint)
+        self._show_autostart_texts()
+
         # Updates
         r0 = QHBoxLayout()
         self._chk_update = QCheckBox()
@@ -1417,7 +1431,7 @@ class DashboardWindow(QWidget):
         self._home_layout.addStretch()
 
     def _render_box(self) -> None:
-        from .owned_view import owned_grid
+        from .owned_view import owned_grid, sort_row
         self._clear_layout(self._box_layout)
         self._box_layout.addWidget(self._make_expedition_card())
 
@@ -1428,6 +1442,7 @@ class DashboardWindow(QWidget):
         hdr.setStyleSheet("font-size: 11px; color: #9AA4B2;")
         self._box_layout.addWidget(hdr)
 
+        self._box_layout.addWidget(sort_row(self.store))
         self._box_layout.addWidget(owned_grid(self.store, self.sprites, self._detail.open))
         self._box_layout.addStretch()
 
@@ -1835,10 +1850,11 @@ class DashboardWindow(QWidget):
 
         self._shop_layout.addWidget(bal)
 
-        # Sub-tab switcher: 일반 상점 vs 진화 상점
+        # Sub-tab switcher: 일반 상점, 진화 상점, 기타 상점
         sub_row = QHBoxLayout()
         sub_row.setSpacing(6)
-        for sub_key, sub_label in [("general", L("일반 상점", "General")), ("evolution", L("진화 상점", "Evolution"))]:
+        for sub_key, sub_label in [("general", L("일반 상점", "General")), ("evolution", L("진화 상점", "Evolution")),
+                                   ("other", L("기타 상점", "Other"))]:
             sbtn = QPushButton(sub_label)
             active = self._shop_sub_tab == sub_key
             sbtn.setStyleSheet(
@@ -1866,8 +1882,10 @@ class DashboardWindow(QWidget):
             tip.setStyleSheet("font-size: 10px; color: #9AA4B2; padding: 2px;")
             tip.setWordWrap(True)
             self._shop_layout.addWidget(tip)
-        else:
+        elif self._shop_sub_tab == "evolution":
             self._render_evolution_shop()
+        else:
+            self._render_other_shop()
 
         self._shop_layout.addStretch()
 
@@ -1984,7 +2002,7 @@ class DashboardWindow(QWidget):
     ) -> QFrame:
         can_buy = self.store.coins >= item.price
         owned_cnt = self.store.inventory.count(item.item_id)
-        is_key_item = item.category == "fusion"
+        is_key_item = item.category in OTHER_CATEGORIES
 
         card = QFrame()
         card.setObjectName("petRow" if highlight else "card")
@@ -2019,7 +2037,7 @@ class DashboardWindow(QWidget):
         dl.setWordWrap(True)
         info.addWidget(nl)
         info.addWidget(dl)
-        if is_key_item and not highlight:
+        if item.category == "fusion" and not highlight:
             recipes = QLabel("\n".join(fusion_recipes(item.item_id)))
             recipes.setStyleSheet("font-size: 10px; color: #5EEAD4;")
             recipes.setWordWrap(True)
@@ -2053,21 +2071,9 @@ class DashboardWindow(QWidget):
         gmax_targets = self._owned_names_needing_special_form("gmax")
         mega_item = next(x for x in SHOP_ITEMS if x.item_id == "megaStone")
         gmax_item = next(x for x in SHOP_ITEMS if x.item_id == "maxSoup")
-        fusion_items = self.store.recommended_fusion_items()
-        total_rec = len(recommended) + len(fusion_items) + (1 if mega_targets else 0) + (1 if gmax_targets else 0)
+        total_rec = len(recommended) + (1 if mega_targets else 0) + (1 if gmax_targets else 0)
 
-        rec_box = QFrame()
-        rec_box.setStyleSheet("background: rgba(20,184,166,0.10); border-radius: 10px;")
-        rl = QVBoxLayout(rec_box)
-        rl.setContentsMargins(10, 8, 10, 8)
-        rl.setSpacing(6)
-        rh = QLabel(L(
-            f"<b>⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템</b> ({total_rec}종)",
-            f"<b>⭐ Usable on Your Pokémon Now</b> ({total_rec})",
-        ))
-        rh.setStyleSheet("font-size: 11px; color: #5EEAD4; background: transparent;")
-        rl.addWidget(rh)
-
+        rl = self._add_recommended_box(total_rec)
         if total_rec == 0:
             empty = QLabel(L(
                 "현재 보유한 포켓몬 중 진화·특수폼 도구가 필요한 포켓몬이 없어요. 아래에서 미리 구매해 둘 수 있습니다.",
@@ -2096,9 +2102,6 @@ class DashboardWindow(QWidget):
             for item in recommended:
                 targets = ", ".join(self._owned_names_using_evo_item(item.item_id))
                 rl.addWidget(self._make_evo_shop_row(item, subtitle=L(f"사용 가능: {targets}", f"Usable on: {targets}"), highlight=True))
-            for item, use in fusion_items:
-                rl.addWidget(self._make_evo_shop_row(item, subtitle=L(f"사용 가능: {use}", f"Usable on: {use}"), highlight=True))
-        self._shop_layout.addWidget(rec_box)
 
         shdr = QLabel(L("<b>특수 진화 (메가진화 · 거다이맥스)</b>", "<b>Special Forms (Mega · Gigantamax)</b>"))
         shdr.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 4px 2px 0px 2px;")
@@ -2106,11 +2109,38 @@ class DashboardWindow(QWidget):
         self._shop_layout.addWidget(self._make_general_shop_row(mega_item))
         self._shop_layout.addWidget(self._make_general_shop_row(gmax_item))
 
-        for cat_key in ("stone", "trade", "special", "fusion"):
+        self._add_shop_sections(EVOLUTION_CATEGORIES, ALL_EVO_ITEMS)
+
+    def _render_other_shop(self) -> None:
+        """What is not for evolving: key items that change the look."""
+        recommended = self.store.recommended_key_items()
+        if recommended:
+            box = self._add_recommended_box(len(recommended))
+            for item, use in recommended:
+                box.addWidget(self._make_evo_shop_row(item, subtitle=L(f"사용 가능: {use}", f"Usable on: {use}"), highlight=True))
+        self._add_shop_sections(OTHER_CATEGORIES, KEY_ITEMS)
+
+    def _add_recommended_box(self, count: int) -> QVBoxLayout:
+        box = QFrame()
+        box.setStyleSheet("background: rgba(20,184,166,0.10); border-radius: 10px;")
+        rows = QVBoxLayout(box)
+        rows.setContentsMargins(10, 8, 10, 8)
+        rows.setSpacing(6)
+        title = QLabel(L(
+            f"<b>⭐ 지금 내 포켓몬에게 쓸 수 있는 아이템</b> ({count}종)",
+            f"<b>⭐ Usable on Your Pokémon Now</b> ({count})",
+        ))
+        title.setStyleSheet("font-size: 11px; color: #5EEAD4; background: transparent;")
+        rows.addWidget(title)
+        self._shop_layout.addWidget(box)
+        return rows
+
+    def _add_shop_sections(self, categories: Tuple[str, ...], items: Tuple[EvoShopItemDef, ...]) -> None:
+        for cat_key in categories:
             hdr = QLabel(f"<b>{evo_category_title(cat_key)}</b>")
             hdr.setStyleSheet("font-size: 11px; color: #9AA4B2; padding: 4px 2px 0px 2px;")
             self._shop_layout.addWidget(hdr)
-            for item in ALL_EVO_ITEMS + FUSION_ITEMS:
+            for item in items:
                 if item.category == cat_key:
                     self._shop_layout.addWidget(self._make_evo_shop_row(item))
 
@@ -2479,6 +2509,7 @@ class DashboardWindow(QWidget):
             (self._chk_top, s.always_on_top),
             (self._chk_manual, s.manual_hatch_and_evo),
             (self._chk_update, s.auto_update and updater.is_exe()),
+            (self._chk_start, autostart.is_on()),
         ]:
             chk.blockSignals(True)
             chk.setChecked(val)
@@ -2530,6 +2561,7 @@ class DashboardWindow(QWidget):
             ("2.5x (쾌속)", "2.5x (Fast)"),
         ]):
             self._pace_combo.setItemText(i, L(ko, en))
+        self._show_autostart_texts()
         self._show_auto_update_texts()
         self._chk_mouse.setText(L("마우스 근처에 오면 반응 (♥ + 깡총)", "React to cursor nearby (♥ + Hop)"))
         self._chk_hover.setText(L("마우스 올리면 이름·레벨 표시", "Show name && level on hover"))
@@ -2612,6 +2644,18 @@ class DashboardWindow(QWidget):
         if val is not None:
             self.store.settings.growth_pace = float(val)
             self.store.notify_settings_updated()
+
+    def _show_autostart_texts(self) -> None:
+        self._chk_start.setText(L("컴퓨터를 켜면 자동으로 실행", "Start with Windows"))
+        self._start_hint.setText(L("켜거나 끄지 못했어요. Windows가 막았어요.", "Windows did not allow this change."))
+
+    def _on_autostart(self, on: bool) -> None:
+        try:
+            autostart.set_on(on)
+        except OSError:
+            pass
+        self._start_hint.setVisible(autostart.is_on() != on)
+        self.refresh_ui()
 
     def _show_auto_update_texts(self) -> None:
         self._chk_update.setText(L("새 버전이 나오면 자동으로 업데이트", "Update automatically"))

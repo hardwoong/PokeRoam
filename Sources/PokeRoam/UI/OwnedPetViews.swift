@@ -59,6 +59,74 @@ struct OwnedPetCell: View {
     }
 }
 
+struct ChoiceChip: View {
+    let title: String
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(isOn ? Color.accentColor : Color.secondary.opacity(0.14))
+                .foregroundStyle(isOn ? .white : .primary)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Everyone I own, with the order to choose on top.
+struct OwnedList: View {
+    @ObservedObject var store: GameStore
+    @ObservedObject var uiState: PopoverUIState
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 5) {
+                ForEach(OwnedSort.allCases, id: \.self) { sort in
+                    ChoiceChip(title: sort.title, isOn: store.state.settings.ownedSort == sort) {
+                        store.updateSettings { $0.ownedSort = sort }
+                    }
+                }
+                Spacer()
+            }
+            // One grid each: with headers in between, a single one guesses its own height wrong
+            ForEach(store.state.settings.ownedSort.groups(store.state.owned)) { group in
+                VStack(spacing: 6) {
+                    if let generation = group.generation {
+                        OwnedGroupHeader(generation: generation, count: group.members.count)
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                        ForEach(group.members, id: \.pet.id) { pet, species in
+                            OwnedPetCell(store: store, uiState: uiState, pet: pet, species: species)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Starts the Pokémon of one generation on the Party tab.
+struct OwnedGroupHeader: View {
+    let generation: Int
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(L("\(generation)세대", "Gen \(generation)")).fontWeight(.semibold)
+            Text(L("\(count)마리", "\(count)")).foregroundStyle(.secondary)
+            Rectangle().fill(Color.secondary.opacity(0.2)).frame(height: 1)
+        }
+        .font(.caption)
+        .padding(.top, 2)
+        .padding(.horizontal, 2)
+    }
+}
+
 /// Sends a Pokémon to the desktop or lets it rest.
 struct RoamButton: View {
     @ObservedObject var store: GameStore
@@ -214,7 +282,7 @@ struct PetActions: View {
 
     private var visibleSpecialForms: [PokemonSpecialForm] {
         species.specialForms.filter { form in
-            form.kind != .fusion && (pet.unlockedFormIds.contains(form.formId)
+            form.kind.isPowerUp && (pet.unlockedFormIds.contains(form.formId)
                 || (form.kind == .mega ? store.state.inventory.megaStones : store.state.inventory.maxSoups) > 0)
         }
     }
@@ -237,6 +305,7 @@ struct PetActions: View {
             || canEquipEverstone
             || !store.fusions(for: pet).isEmpty
             || store.canSeparate(pet)
+            || !store.formChanges(for: pet).isEmpty
     }
 
     var body: some View {
@@ -292,6 +361,9 @@ struct PetActions: View {
         }
         if store.canSeparate(pet) {
             fusionButton(nil, L("합체 풀기", "Separate")) { store.separate(pet.id) }
+        }
+        ForEach(store.formChanges(for: pet), id: \.item) { item, form in
+            fusionButton(item.id, "→ \(PokemonCatalog.lookName(item, form, of: species))") { store.changeForm(pet.id, with: item.id) }
         }
     }
 
@@ -390,7 +462,7 @@ struct PetActions: View {
 
         fusionButtons
 
-        if !pet.unlockedFormIds.isEmpty && pet.activeFormId != nil && pet.fusedPartnerId == nil {
+        if !pet.unlockedFormIds.isEmpty && pet.activeFormId != nil && pet.fusedPartnerId == nil && pet.activeSpecialForm?.kind != .change {
             Button {
                 store.setActiveForm(petId: pet.id, formId: nil)
             } label: {

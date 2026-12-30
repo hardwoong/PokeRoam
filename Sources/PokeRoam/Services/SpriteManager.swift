@@ -97,7 +97,7 @@ struct PokemonSpriteSet {
     let clips: [SpriteAction: ParsedAnimClip]
     /// Put together by `FrontArt`, already at its final size.
     var isFrontArt = false
-    /// The frames of fused Pokémon are mostly empty, so they would look tiny in a list.
+    /// The frames of fused Pokémon and of changed looks are mostly empty, so they would look tiny in a list.
     var hasWideFrames = false
     /// 0, 1 or 2 for a small, medium or large ground shadow, as set in AnimData.xml.
     var shadowSize = 1
@@ -462,9 +462,10 @@ actor SpriteManager {
         return nsImg
     }
 
-    /// The pictures of these items have a longer name.
+    /// The pictures of these items have another name.
     private static let itemPictures = [
         "n-solarizer": "n-solarizer--merge", "n-lunarizer": "n-lunarizer--merge", "ultranecrozium-z": "ultranecrozium-z--bag",
+        "meteorite-normal": "meteorite", "meteorite-attack": "meteorite", "meteorite-defense": "meteorite", "meteorite-speed": "meteorite",
     ]
 
     func evoItemImage(slug: String) async -> NSImage? {
@@ -740,7 +741,7 @@ actor SpriteManager {
 
         guard !clips.isEmpty else { return nil }
         let set = PokemonSpriteSet(
-            speciesId: species.id, isShiny: useShiny, clips: clips, hasWideFrames: customForm?.kind == .fusion, shadowSize: parser.shadowSize
+            speciesId: species.id, isShiny: useShiny, clips: clips, hasWideFrames: customForm?.kind.isPowerUp == false, shadowSize: parser.shadowSize
         )
         return customForm.map { set.glowing($0.kind) } ?? set
     }

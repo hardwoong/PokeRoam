@@ -94,12 +94,17 @@ enum SpecialFormKind: String, Codable, Hashable {
     case mega
     case gmax
     case fusion
+    case change
+
+    /// Unlocked on one Pokémon by an item that is used up, and drawn with a glow. The others need a key item.
+    var isPowerUp: Bool { self == .mega || self == .gmax }
 
     var icon: String {
         switch self {
         case .mega: return "💎"
         case .gmax: return "🌋"
         case .fusion: return "🧬"
+        case .change: return "🔮"
         }
     }
 
@@ -108,6 +113,7 @@ enum SpecialFormKind: String, Codable, Hashable {
         case .mega: return "메가진화"
         case .gmax: return "거다이맥스"
         case .fusion: return "합체"
+        case .change: return "폼체인지"
         }
     }
 
@@ -116,6 +122,7 @@ enum SpecialFormKind: String, Codable, Hashable {
         case .mega: return L("메가진화", "Mega Evolution")
         case .gmax: return L("거다이맥스", "Gigantamax")
         case .fusion: return L("합체", "Fusion")
+        case .change: return L("폼체인지", "Form Change")
         }
     }
 }
@@ -134,8 +141,9 @@ struct PokemonSpecialForm: Codable, Hashable, Identifiable {
     var artworkId: Int?
     /// Only where the English name does not follow from the species.
     var englishName: String?
-    /// Fusions: the species it fuses with, and the key item for it.
+    /// Fusions: the species it fuses with.
     var partnerId: Int?
+    /// Fusions and form changes: the key item for it.
     var itemId: String?
 
     var id: String { formId }
@@ -197,6 +205,12 @@ enum EvoItemCategory: String, CaseIterable {
     case trade
     case special
     case fusion
+    case meteorite
+    case form
+
+    /// The sections of the Evolution shop, and those of the shop for everything else.
+    static let evolution: [EvoItemCategory] = [.stone, .trade, .special]
+    static let other: [EvoItemCategory] = [.fusion, .meteorite, .form]
 
     var titleKo: String {
         switch self {
@@ -204,6 +218,8 @@ enum EvoItemCategory: String, CaseIterable {
         case .trade: return "통신교환"
         case .special: return "전용 진화 도구"
         case .fusion: return "합체 도구 (영구)"
+        case .meteorite: return "테오키스 운석 (영구)"
+        case .form: return "폼체인지 도구 (영구)"
         }
     }
 
@@ -213,6 +229,8 @@ enum EvoItemCategory: String, CaseIterable {
         case .trade: return L("통신교환", "Trade Evolution")
         case .special: return L("전용 진화 도구", "Special Evolution Items")
         case .fusion: return L("합체 도구 (영구)", "Fusion Items (permanent)")
+        case .meteorite: return L("테오키스 운석 (영구)", "Deoxys Meteorites (permanent)")
+        case .form: return L("폼체인지 도구 (영구)", "Form Change Items (permanent)")
         }
     }
 }

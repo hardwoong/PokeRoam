@@ -45,7 +45,11 @@
 - 업데이트 버튼(2026-12-27): Mac은 `Services/AppUpdater.swift`, Windows는 `windows/pokeroam/updater.py`. GitHub 릴리스 `v버전`의 `-macOS-arm64.zip`, `-Windows-x64.exe` 파일을 받아 체크섬(릴리스 정보의 `digest`)을 확인하고 앱과 자리를 바꾼 뒤 다시 켬. 그래서 릴리스 파일 이름의 끝부분은 바꾸면 안 되고, `version.json`은 릴리스를 연 뒤에 main에 올려야 함. 시험은 `bash scripts/test_update.sh`(Mac), `windows/tests/test_updater.py`, `windows/tests/update_exe.py`(빌드한 exe)
 - 자동 업데이트(2026-12-28): 설정의 체크박스(`autoUpdate`, 처음에는 꺼짐). 새 버전을 미리 받아 두고, 창이 닫혀 있고 게임, 낚시, 이벤트, 교환이 없는 상태가 5초 간격으로 두 번 이어지면 바꾸고 다시 켬. 새 앱이 켜지지 않아 옛 앱이 돌아와도 되풀이하지 않게 버전마다 한 번만 다시 켬(`autoUpdatedTo`). 받기에 실패하면 1시간 뒤 다시. Mac은 `AppUpdater.updateIfAutomatic`, Windows는 `tray_ui.py`의 `_update_if_automatic`
 - 보유 탭(2026-12-28): 도감처럼 4칸 격자. 줄마다 있던 버튼은 상세페이지 맨 위로 옮김. Mac은 `UI/OwnedPetViews.swift`, Windows는 `owned_view.py`
+- 보유 탭 정렬(2026-12-30): 세대별(처음 값, 세대마다 끊고 도감번호순), 레벨순, 최근순. 설정 `ownedSort`에 저장. 화면에서만 정렬하고 `owned` 순서는 그대로 둠(활동 중인 첫 포켓몬이 대표라서). Mac은 `Models/OwnedSort.swift`, Windows는 `owned_view.py`의 `owned_groups`
 - 합체(2026-12-28): 큐레무, 네크로즈마, 버드렉스. 규칙은 Mac `Models/Fusion.swift`, Windows `fusion.py`. 합체한 상대는 `owned`에 그대로 있고, 모습이 바뀐 쪽만 `fusedPartnerId`로 상대를 기억함. 그래서 이 항목을 모르는 예전 버전으로 저장해도 둘 다 남고, 다시 읽을 때 `repairFusions`가 짝이 맞지 않는 합체를 풂. 도구는 `inventory.evoItems`에 1개로 두고 줄이지 않음(진화 도구 26종과 목록은 따로). 모습 정보는 `scripts/build_catalog.py`의 `FUSIONS`. 걷는 도트가 없는 4종은 `Resources/forms`의 `_still` 그림. 시험은 `MINIGAME_TEST_PART=fusion`과 `tests/test_fusion.py`
+- 기타 상점과 테오키스 운석(2026-12-30): 상점에 세 번째 탭을 만들고 진화용이 아닌 영구 도구(`keyItems`, Windows `KEY_ITEMS`)를 모음. 폼 이름은 원작 그대로이고, 운석 4종으로 나눠 파는 것과 값 500코인은 이 앱에서 정한 것. 규칙은 Mac `Models/FormChange.swift`, Windows `form_change.py`, 모습 정보는 `scripts/build_catalog.py`의 `FORM_CHANGES`. 바뀐 폼을 `unlockedFormIds`에도 적는 것은 교환할 때 서버가 그 목록으로 원하는 폼인지 확인하기 때문. 이 폼을 모르는 예전 버전에서는 보통 테오키스로 보임. 시험은 `MINIGAME_TEST_PART=fusion`과 `tests/test_form_change.py`
+- 오리진폼과 후파(2026-12-31): 큰백금옥(기라티나), 큰금강옥(디아루가), 큰백옥(펄기아), 굴레의항아리(후파). 도구 하나로 바꾸고 되돌림(테오키스와 다른 점). 도구와 폼 이름은 원작 그대로이고 값 1,000코인은 이 앱에서 정한 것. 코드는 테오키스와 같은 파일의 `formItems`, Windows `FORM_ITEMS`
+- 컴퓨터를 켜면 자동으로 실행(2026-12-30): 처음에는 꺼짐. 체크 표시는 저장값이 아니라 OS에 등록된 상태를 보여 줌. Mac은 `Services/LoginItem.swift`(SMAppService), 업데이트로 앱 코드가 바뀌어 등록이 풀렸을 때만 다시 등록함. Windows는 `autostart.py`(레지스트리 Run)
 - 상세페이지 뒤로가기(2026-12-24): 진화체를 오가도 페이지가 쌓이지 않아 한 번에 돌아감. 내 포켓몬 페이지만 밑에 남음
 
 ## 시험 방법

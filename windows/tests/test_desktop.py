@@ -25,14 +25,15 @@ except ModuleNotFoundError as exc:
         raise
     raise unittest.SkipTest("Install PySide6 to run Qt integration tests")
 
-from pokeroam import desktop_games, game_window, overlay as overlay_module, sprite_manager, trades, tray_ui
+from pokeroam import autostart, desktop_games, game_window, overlay as overlay_module, sprite_manager, trades, tray_ui
 from pokeroam.catalog import FUSION_ITEMS, PokemonCatalog
 from pokeroam.front_art import build_clips, bundled_form, opaque_rect
 from pokeroam.friend_sync import FriendEntry, FriendProfile, FriendRoamingPet, hidden_note
-from pokeroam.game_state import GameStore
+from pokeroam.game_state import AppSettings, GameStore
 from pokeroam.game_window import game_card
 from pokeroam.l10n import L
 from pokeroam.overlay import Monitor, OverlayPane, RoamingOverlay, merged
+from pokeroam.owned_view import owned_groups
 from pokeroam.sprite_manager import ParsedAnimClip, PokemonSpriteSet, QtSpriteManager
 from pokeroam.trades import TradeOffer
 from pokeroam.tray_ui import DashboardWindow, PokemonThumbLabel
@@ -1251,6 +1252,53 @@ class SpecialFormTest(unittest.TestCase):
             overlay.deleteLater()
             self.app.processEvents()
 
+    def test_owned_sort(self):
+        """By generation and Pokédex number at first, and a click changes it for good."""
+        store = GameStore(self.folder/"state.json")
+        species = ((906, 0, 5), (25, 100, 1), (6, 100, 4), (25, 90_000, 3), (152, 100, 2), (1, 100, 0))
+        store.owned = [replace(store.owned[0], id=str(i), species_id=s, growth_ep=float(ep), hatched_at=float(born), active_form_id=None,
+                               unlocked_form_ids=[], is_roaming=i < 2, is_shiny=False) for i, (s, ep, born) in enumerate(species)]
+        self.assertEqual([(g, [p.id for p, _ in members]) for g, members in owned_groups(store.owned, "generation")],
+                         [(1, ["5", "2", "3", "1"]), (2, ["4"]), (9, ["0"])])
+        by_level = [p for p, _ in owned_groups(store.owned, "level")[0][1]]
+        self.assertEqual(by_level[0].id, "3")
+        self.assertEqual([p.level for p in by_level], sorted((p.level for p in store.owned), reverse=True))
+        self.assertEqual([p.id for p, _ in owned_groups(store.owned, "newest")[0][1]], ["0", "2", "3", "4", "1", "5"])
+        self.assertEqual(AppSettings.from_dict({}).owned_sort, "generation")
+        self.assertEqual(AppSettings.from_dict({"ownedSort": "by color"}).owned_sort, "generation")
+        with patch.object(GameStore, "publish_my_profile"):
+            overlay = RoamingOverlay(store, Sprites())
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            store.on_state_changed = window.refresh_ui
+
+            def shown():
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                box = window._box_content
+                cells = [c.toolTip() for c in box.findChildren(QFrame) if c.objectName() == "ownedPet"]
+                return cells, [x.text() for x in box.findChildren(QLabel) if x.text() in heads]
+
+            def press(text):
+                button = next(b for b in window._box_content.findChildren(QPushButton) if b.text() == text)
+                QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
+            heads = [L(f"{g}세대", f"Gen {g}") for g in range(1, 10)]
+            names = [p.display_name for p in store.owned]
+            window._tabs.setCurrentIndex(1)
+            window.refresh_ui()
+            self.assertEqual(shown(), ([names[i] for i in (5, 2, 3, 1, 4, 0)], [heads[0], heads[1], heads[8]]))
+            if REAL_LETTERS:
+                self.assertLessEqual(window._box_content.minimumSizeHint().width(), 366)
+            press(L("레벨순", "Level"))
+            self.assertEqual(shown(), ([p.display_name for p in by_level], []))
+            press(L("최근순", "Newest"))
+            self.assertEqual(shown(), ([names[i] for i in (0, 2, 3, 4, 1, 5)], []))
+            self.assertEqual([p.id for p in store.owned], list("012345"))  # the lead stays the lead
+            self.assertEqual(GameStore(self.folder/"state.json").settings.owned_sort, "newest")
+            window.deleteLater()
+            overlay.close()
+            overlay.deleteLater()
+            self.app.processEvents()
+
     def test_owned_tab(self):
         """The Party tab lists everyone like the Pokédex, and the page of a Pokémon has all its buttons."""
         store = GameStore(self.folder/"state.json")
@@ -1282,6 +1330,7 @@ class SpecialFormTest(unittest.TestCase):
                 QTest.mouseClick(next(b for t, b in buttons().items() if text in t), Qt.MouseButton.LeftButton)
                 clean()
 
+            store.settings.owned_sort = "newest"  # all born together, so they stay in the order of the list
             window._tabs.setCurrentIndex(1)
             self.assertEqual(len(cells()), 6)
             if REAL_LETTERS:
@@ -1374,8 +1423,42 @@ class SpecialFormTest(unittest.TestCase):
             self.assertEqual((store.coins, store.inventory.count("n-solarizer")), (0, 1))
             row = window._make_evo_shop_row(next(i for i in FUSION_ITEMS if i.item_id == "n-solarizer"))
             self.assertEqual(buttons(row), {})  # neither bought again nor sold
-            window._shop_sub_tab = "evolution"
+            # The key items have a tab of their own
+            def shop(tab):
+                buttons(window._shop_content)[tab].click()
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                return words(window._shop_content)
+
             window._render_shop()
+            key_items = (L("유전자쐐기", "DNA Splicers"), L("운석 (노말폼)", "Meteorite (Normal Forme)"),
+                         L("굴레의항아리", "Prison Bottle"), L("큰백금옥", "Griseous Core"))
+            shown = shop(L("진화 상점", "Evolution"))
+            self.assertTrue(L("연결의끈", "Linking Cord") in shown.replace("연결의 끈", "연결의끈") and not any(name in shown for name in key_items))
+            shown = shop(L("기타 상점", "Other"))
+            self.assertTrue(all(name in shown for name in key_items) and L("불꽃의돌", "Fire Stone") not in shown)
+            if REAL_LETTERS:
+                self.assertLessEqual(window._shop_content.minimumSizeHint().width(), 368)
+
+            # Deoxys: the button of a meteorite, and the way back
+            store.owned[2] = replace(store.owned[2], species_id=386)
+            store.inventory.evo_items.update({"meteorite-attack": 1, "meteorite-normal": 1})
+            page.open(386, "2")
+            press(L("→ 어택폼", "→ Attack Forme"))
+            self.assertEqual(store.owned[2].active_form_id, "change_0001")
+            shown = buttons(page.scroll.widget())
+            self.assertFalse(any(L("일반 폼", "Base Form") in t or L("→ 어택폼", "→ Attack Forme") in t for t in shown))
+            press(L("→ 노말폼", "→ Normal Forme"))
+            self.assertIsNone(store.owned[2].active_form_id)
+            page.back()
+            # Hoopa and the others need one item for both ways
+            store.owned[2] = replace(store.owned[2], species_id=720)
+            store.inventory.evo_items["prison-bottle"] = 1
+            page.open(720, "2")
+            press(L("🏺 → 굴레를 벗어난 후파", "🏺 → Hoopa Unbound"))
+            self.assertEqual(store.owned[2].active_form_id, "change_0001")
+            press(L("🏺 → 굴레에 빠진 후파", "🏺 → Hoopa Confined"))
+            self.assertIsNone(store.owned[2].active_form_id)
+            page.back()
 
             store.inventory.evo_items["ultranecrozium-z"] = 1
             page.open(800, "0")
@@ -1419,6 +1502,39 @@ class SpecialFormTest(unittest.TestCase):
             overlay.deleteLater()
             self.app.processEvents()
 
+    def test_start_with_windows(self):
+        store, on = GameStore(self.folder/"state.json"), []
+
+        def refuse(_):
+            raise PermissionError
+
+        with (patch.object(GameStore, "publish_my_profile"), patch.object(autostart, "is_available", lambda: True),
+              patch.object(autostart, "is_on", lambda: bool(on)),
+              patch.object(autostart, "set_on", lambda wish: on.append(1) if wish else on.clear())):
+            overlay = RoamingOverlay(store, Sprites())
+            window = DashboardWindow(store, self.sprites, lambda: None, overlay.games, lambda: None)
+            box, hint = window._chk_start, window._start_hint
+            window._tabs.setCurrentWidget(window._settings_tab)
+            self.assertFalse(box.isChecked())
+            box.click()
+            self.assertEqual((on, box.isChecked(), hint.isHidden()), ([1], True, True))
+            on.clear()  # switched off in the Task Manager
+            window.refresh_ui()
+            self.assertFalse(box.isChecked())
+            with patch.object(autostart, "set_on", refuse):
+                box.click()
+                self.assertEqual((on, box.isChecked(), hint.isHidden()), ([], False, False))
+            box.click()
+            self.assertEqual((on, box.isChecked(), hint.isHidden()), ([1], True, True))
+            for language in ("en", "ko"):
+                window._lang_combo.setCurrentIndex(window._lang_combo.findData(language))
+                self.assertEqual(box.text(), {"en": "Start with Windows", "ko": "컴퓨터를 켜면 자동으로 실행"}[language])
+            window._lang_combo.setCurrentIndex(window._lang_combo.findData("system"))
+            window.deleteLater()
+            overlay.close()
+            overlay.deleteLater()
+            self.app.processEvents()
+
     def test_detail_page(self):
         store = GameStore(self.folder/"state.json")
         with patch.object(GameStore, "publish_my_profile"):
@@ -1443,6 +1559,7 @@ class SpecialFormTest(unittest.TestCase):
             store.discovered_species_ids = {133}
             store.seen_species_ids = {134}
             page.open(133)
+            self.assertIn("#0133  " + L("1세대", "Gen 1"), texts(page))
             self.assertEqual(texts(page).count("???"), 7)
             cells = [c for c in page.findChildren(QFrame) if c.objectName() == "cell"]
             self.assertEqual(len(cells), 9)
@@ -1460,8 +1577,9 @@ class SpecialFormTest(unittest.TestCase):
                 page.open(species_id)
             page.back()
             self.assertEqual(page.pages, [(pet.species_id, pet.id)])  # one step back to the owned Pokémon
-            for species_id in (384, 869, 1):
+            for species_id, generation in ((384, 3), (869, 8), (1, 1), (599, 5)):
                 page.open(species_id)
+                self.assertIn(f"#{species_id:04d}  " + L(f"{generation}세대", f"Gen {generation}"), texts(page))
                 self.assertFalse(window.grab().isNull())
             while page.is_open:
                 page.back()

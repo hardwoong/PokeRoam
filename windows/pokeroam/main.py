@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import updater
+from . import autostart, updater
 from .catalog import ALL_EVO_ITEMS, PokemonCatalog
 from .friend_sync import extract_gist_id
 from .game_state import GameStore, ProgressionConfig
@@ -195,6 +195,7 @@ def run_gui() -> int:
     token_timer.start()
 
     store.note_automatic_update()
+    autostart.follow_app()
     if updater.is_exe():
         updater.discard()  # Downloaded, but the app ended before it was used
 

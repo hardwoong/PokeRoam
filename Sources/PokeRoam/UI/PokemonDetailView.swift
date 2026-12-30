@@ -79,7 +79,7 @@ struct PokemonDetailView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    Text("#\(species.dex)")
+                    Text("#\(species.dex)  \(L("\(species.generation)세대", "Gen \(species.generation)"))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     if known != .unknown { PokeballBadgeView(caught: known == .caught, size: 12) }

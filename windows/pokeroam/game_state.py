@@ -17,8 +17,8 @@ from .catalog import (
     ALL_EVO_ITEMS,
     DUPLICATE_HATCH_COIN_BONUS,
     EVO_ITEM_BY_ID,
-    FUSION_ITEMS,
     GENDER_SYMBOL,
+    KEY_ITEMS,
     RELEASE_COIN_REFUND,
     EvoShopItemDef,
     PokemonCatalog,
@@ -42,6 +42,7 @@ from .friend_sync import (
     extract_friend_code,
     normalized_source,
 )
+from .form_change import FormChangeMixin
 from .fusion import FusionMixin
 from .l10n import L, is_english, set_language
 from .trades import TradeMixin, looks
@@ -360,6 +361,10 @@ class EggState:
         )
 
 
+# How the Party tab lists my Pokémon
+OWNED_SORTS = ("generation", "level", "newest")
+
+
 @dataclass
 class AppSettings:
     sprite_scale: float = 2.0
@@ -379,6 +384,7 @@ class AppSettings:
     auto_update: bool = False
     # The version the app last restarted for on its own. Empty once that version runs.
     auto_updated_to: str = ""
+    owned_sort: str = OWNED_SORTS[0]
 
     def to_dict(self) -> dict:
         return {
@@ -396,6 +402,7 @@ class AppSettings:
             "miniGames": self.mini_games,
             "autoUpdate": self.auto_update,
             "autoUpdatedTo": self.auto_updated_to,
+            "ownedSort": self.owned_sort,
         }
 
     @classmethod
@@ -415,6 +422,7 @@ class AppSettings:
             mini_games=load_settings(d.get("miniGames")),
             auto_update=bool(d.get("autoUpdate", False)),
             auto_updated_to=str(d.get("autoUpdatedTo", "")),
+            owned_sort=d.get("ownedSort") if d.get("ownedSort") in OWNED_SORTS else OWNED_SORTS[0],
         )
 
 
@@ -461,7 +469,7 @@ class RecentEvent:
     timestamp: float
 
 
-class GameStore(TradeMixin, FusionMixin):
+class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
     def __init__(self, save_path: Optional[Path] = None) -> None:
         self.save_path: Path = save_path or (get_app_data_dir() / "state.json")
         self.owned: List[OwnedPokemon] = []
@@ -1064,7 +1072,7 @@ class GameStore(TradeMixin, FusionMixin):
         self._emit_state_changed()
 
     def buy_evo_item(self, item_id: str) -> bool:
-        key = next((x for x in FUSION_ITEMS if x.item_id == item_id), None)
+        key = next((x for x in KEY_ITEMS if x.item_id == item_id), None)
         item = EVO_ITEM_BY_ID.get(item_id) or key
         if item is None or self.coins < item.price or (key and self.inventory.count(item_id) > 0):
             return False
@@ -1193,7 +1201,7 @@ class GameStore(TradeMixin, FusionMixin):
         if form.form_id in pet.unlocked_form_ids:
             self.set_active_form(pet_id, form.form_id)
             return True
-        if self.is_in_trade(pet_id) or form.kind == "fusion":  # That takes another Pokémon: see `fuse`
+        if self.is_in_trade(pet_id) or not form.is_power_up:  # They take a key item: see `fuse` and `change_form`
             return False
         if form.kind == "mega":
             if self.inventory.mega_stones <= 0:

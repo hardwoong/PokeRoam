@@ -13,7 +13,7 @@ Everything you can do in PokeRoam, whether you just installed it or are coming f
 - [Desktop events](#desktop-events)
 - [Mini-games and fishing](#mini-games-and-fishing)
 - [Mega Evolution and Gigantamax](#mega-evolution-and-gigantamax)
-- [Fusion](#fusion)
+- [Fusion and form changes](#fusion-and-form-changes)
 - [Coins and the shop](#coins-and-the-shop)
 - [Friends](#friends)
 - [FAQ](#faq)
@@ -68,6 +68,7 @@ Settings open from the gear in the top right on macOS, and from the `Config` tab
 - **Move:** press and drag a Pokémon.
 - **Pet:** move the cursor close to it. A heart appears and friendship goes up. Some Pokémon need this to evolve.
 - **Choose your Lead:** click a Pokémon's picture on the Home tab, or click a Pokémon on the Party tab and press `👑 Set as Lead`. This is the one that visits your friends.
+- **Sort the Party tab:** choose `Generation`, `Level`, or `Newest`. At first it is split by generation, in Pokédex order.
 - **Hide everything (Boss Key):** `⌘ + ⌥ + ⇧ + P` on macOS, `Ctrl + Alt + Shift + P` on Windows. Press it again to bring them back.
 
 ---
@@ -108,7 +109,7 @@ You can also get Rare Candies and Egg experience. Longer expeditions give more.
 
 - **Open:** click a cell on the Dex or Party tab, or a name on the Home tab. `Back` returns to the list.
 - **Official artwork:** the page starts with pixel art. Click the picture to turn it over like a card and see the official artwork. It is downloaded the first time only.
-- **Pokédex:** types, category, height and weight, the original Pokédex entry, evolution conditions, and good expeditions. Click an evolution to jump to its page.
+- **Pokédex:** generation, types, category, height and weight, the original Pokédex entry, evolution conditions, and good expeditions. Click an evolution to jump to its page.
 - **Your Pokémon:** the buttons for evolving, Rare Candies, Everstones, Mega Evolution, choosing your Lead, and `Send to Professor` are at the top. Only what you can use right now is shown. The page also shows nature, friendship (shown as `Bond`), steps walked together, and the day it hatched.
 - **Not met yet:** only a silhouette, types, and rarity.
 - **Shiny:** once you have met a Shiny, press `✨ Show shiny` to see it.
@@ -179,7 +180,7 @@ The 93 Mega forms have a rainbow outline. The 31 Gigantamax forms have a crimson
 
 ---
 
-## Fusion
+## Fusion and form changes
 
 Kyurem, Necrozma, and Calyrex fuse with another Pokémon, as in the original games. You need to own both Pokémon.
 
@@ -191,11 +192,22 @@ Kyurem, Necrozma, and Calyrex fuse with another Pokémon, as in the original gam
 | **Ultranecrozium Z** | A fused Necrozma → Ultra Necrozma |
 | **Reins of Unity** | Calyrex + Glastrier → Ice Rider Calyrex<br>Calyrex + Spectrier → Shadow Rider Calyrex |
 
-1. Buy the item in the `Evolution` section of the shop. Fusion items are permanent.
+1. Buy the item in the `Other` section of the shop. Fusion items are permanent.
 2. On the Party tab, click Kyurem, Necrozma, or Calyrex and press `Fuse`. If you have several partners, it takes the one with the highest level among those that are resting.
 3. Press `Separate` to get the partner back with the same level and history. It comes back resting.
 
 While fused, the partner stays on the Party tab as `Fused` and cannot roam or go on expeditions. Neither of the two can be traded or sent to the Professor until you separate them.
+
+**Deoxys** changes its forme at a Meteorite, as in the original games. The `Other` section has four of them, one each for the Normal, Attack, Defense, and Speed Forme, at 500 coins apiece. Once bought, use them on the page of Deoxys as often as you like. Going back to the Normal Forme takes its own Meteorite.
+
+These four change with an item from the `Other` section, too. A single item is enough for both ways.
+
+| Item (1,000 coins) | Form change |
+| :--- | :--- |
+| **Griseous Core** | Giratina: Altered Forme ↔ Origin Forme |
+| **Adamant Crystal** | Dialga ↔ Origin Forme |
+| **Lustrous Globe** | Palkia ↔ Origin Forme |
+| **Prison Bottle** | Hoopa Confined ↔ Hoopa Unbound |
 
 ---
 
@@ -268,6 +280,9 @@ Up to v2.0.2 there is no such button. In that case, or when the update did not w
 
 - **macOS:** download the zip from [Releases](https://github.com/hardwoong/PokeRoam/releases/latest), replace the app, and open it again. The button cannot replace an app that is still in your `Downloads` folder, so move it to the Applications folder.
 - **Windows:** download the new exe from [Releases](https://github.com/hardwoong/PokeRoam/releases/latest), replace the old one, and open it again. If you run it from a cloned folder, run `git pull` and restart the app.
+
+**Can the app open by itself when I turn on my computer?**
+Yes. Turn on `Open at login` (`Start with Windows` on Windows) in the settings. It is off by default. If the checkbox is greyed out on macOS, move the app to the Applications folder.
 
 **Does an expedition reset if I turn off my computer?**
 No. Time keeps passing while it is off. If the time is up when you come back, you can collect the reward right away.

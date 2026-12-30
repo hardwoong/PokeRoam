@@ -1053,7 +1053,7 @@ class RoamingOverlay(QObject):
         is_dragged = actor.pet_id == self.dragged_id
         front = actor.sprite_set.is_front_art
         form = actor.active_form
-        if form is not None and form.kind != "fusion" and not front:
+        if form is not None and form.is_power_up and not front:
             if form.kind == "gmax":
                 form_boost = 1.28 if form.has_custom_sprite else 1.55
             else:

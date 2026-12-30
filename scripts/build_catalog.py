@@ -284,6 +284,36 @@ def add_fusions(catalog, pokemon_csv, tracker):
         by_id[sid]["specialForms"].append(form)
 
 
+# Looks that change back and forth: species, SpriteCollab form, PokeAPI form, key item, names.
+FORM_CHANGES = [
+    (386, "0001", "deoxys-attack", "meteorite-attack", "테오키스 어택폼", "Attack Forme Deoxys"),
+    (386, "0002", "deoxys-defense", "meteorite-defense", "테오키스 디펜스폼", "Defense Forme Deoxys"),
+    (386, "0003", "deoxys-speed", "meteorite-speed", "테오키스 스피드폼", "Speed Forme Deoxys"),
+    (483, "0001", "dialga-origin", "adamant-crystal", "디아루가 오리진폼", "Origin Forme Dialga"),
+    (484, "0001", "palkia-origin", "lustrous-globe", "펄기아 오리진폼", "Origin Forme Palkia"),
+    (487, "0001", "giratina-origin", "griseous-core", "기라티나 오리진폼", "Origin Forme Giratina"),
+    (720, "0001", "hoopa-unbound", "prison-bottle", "굴레를 벗어난 후파", "Hoopa Unbound"),
+]
+
+
+def add_form_changes(catalog, pokemon_csv):
+    """All of them have walking sprites, Shiny too."""
+    ids = {row["identifier"]: int(row["id"]) for row in csv.DictReader(io.StringIO(pokemon_csv))}
+    by_id = {species["id"]: species for species in catalog}
+    for sid, fid, identifier, item, name_ko, name_en in FORM_CHANGES:
+        by_id[sid]["specialForms"].append({
+            "formId": f"change_{fid}",
+            "kind": "change",
+            "nameKo": name_ko,
+            "englishName": name_en,
+            "spritePath": f"{sid:04d}/{fid}",
+            "shinyPath": f"{sid:04d}/{fid}/0001",
+            "hasCustomSprite": True,
+            "artworkId": ids[identifier],
+            "itemId": item,
+        })
+
+
 def build_evolution_edge(cid, evo_rows, items_by_id, child_stage, child_has_further, parent_lvl):
     """
     Produces a rich evolution edge:
@@ -673,6 +703,7 @@ def main():
     pokemon_csv = fetch_text(POKEMON_CSV_URL)
     add_form_pictures(catalog, pokemon_csv)
     add_fusions(catalog, pokemon_csv, tracker)
+    add_form_changes(catalog, pokemon_csv)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
 

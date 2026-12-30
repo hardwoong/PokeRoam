@@ -302,7 +302,7 @@ class PokemonDetailPage(QWidget):
         info.addStretch()
         number = QHBoxLayout()
         number.setSpacing(5)
-        number.addWidget(_text(f"#{species.dex}", 11, GRAY))
+        number.addWidget(_text(f"#{species.dex}  " + L(f"{species.generation}세대", f"Gen {species.generation}"), 11, GRAY))
         if known != "unknown":
             ball = QLabel()
             ball.setPixmap(build_pokeball_pixmap(12, grayscale=known == "seen"))

@@ -15,8 +15,10 @@ from .game_state import get_app_data_dir
 SPRITE_BASE_URL = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
 POKEAPI_SPRITE_BASE = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites"
 ACTIONS = ("Walk", "Idle", "Sleep", "Hop")
-# The pictures of these items have a longer name.
-ITEM_PICTURES = {"n-solarizer": "n-solarizer--merge", "n-lunarizer": "n-lunarizer--merge", "ultranecrozium-z": "ultranecrozium-z--bag"}
+# The pictures of these items have another name.
+ITEM_PICTURES = {"n-solarizer": "n-solarizer--merge", "n-lunarizer": "n-lunarizer--merge", "ultranecrozium-z": "ultranecrozium-z--bag",
+                 "meteorite-normal": "meteorite", "meteorite-attack": "meteorite", "meteorite-defense": "meteorite",
+                 "meteorite-speed": "meteorite"}
 
 ITEM_SPRITE_PATHS: Dict[str, str] = {
     "gimmighoul-coin": "items/gimmighoul-coin.png",
@@ -678,7 +680,7 @@ class QtSpriteManager:
                 )
             return None
         built = self._build_qpixmaps(species.id, raw_res, form.kind if form else None) if raw_res else None
-        if built and form is not None and form.kind == "fusion" and "Idle" in built.clips:
+        if built and form is not None and not form.is_power_up and "Idle" in built.clips:
             # Their frames are mostly empty, so they would look tiny in a list
             from PySide6.QtGui import QPixmap
             from .front_art import trimmed

@@ -40,6 +40,8 @@ EVO_CATEGORY_TITLE_KO: Dict[str, str] = {
     "trade": "통신교환",
     "special": "전용 진화 도구",
     "fusion": "합체 도구 (영구)",
+    "meteorite": "테오키스 운석 (영구)",
+    "form": "폼체인지 도구 (영구)",
 }
 
 EVO_CATEGORY_TITLE_EN: Dict[str, str] = {
@@ -47,7 +49,12 @@ EVO_CATEGORY_TITLE_EN: Dict[str, str] = {
     "trade": "Trade Evolution",
     "special": "Special Evolution Items",
     "fusion": "Fusion Items (permanent)",
+    "meteorite": "Deoxys Meteorites (permanent)",
+    "form": "Form Change Items (permanent)",
 }
+# The sections of the Evolution shop, and those of the shop for everything else
+EVOLUTION_CATEGORIES = ("stone", "trade", "special")
+OTHER_CATEGORIES = ("fusion", "meteorite", "form")
 
 
 def evo_category_title(cat: str) -> str:
@@ -59,7 +66,7 @@ class EvoShopItemDef:
     item_id: str
     name_ko: str
     desc_ko: str
-    category: str  # "stone" | "trade" | "special" | "fusion"
+    category: str  # "stone" | "trade" | "special" | "fusion" | "meteorite" | "form"
     price: int
     name_en: str = ""
     desc_en: str = ""
@@ -116,6 +123,40 @@ FUSION_ITEMS: Tuple[EvoShopItemDef, ...] = (
     EvoShopItemDef("reins-of-unity", "유대의고삐", "인간들이 왕에게 바친 고삐. 풍요의 힘을 증폭시켜서 버드렉스와 애마를 합체시킨다.", "fusion", 1000, "Reins of Unity", "Reins that people presented to the king. They enhance Calyrex's power over bountiful harvests and unite Calyrex with its beloved steed."),
 )
 
+# See form_change.py.
+FORMES = {"normal": ("노말폼", "Normal Forme"), "attack": ("어택폼", "Attack Forme"),
+          "defense": ("디펜스폼", "Defense Forme"), "speed": ("스피드폼", "Speed Forme")}
+METEORITES: Tuple[EvoShopItemDef, ...] = tuple(
+    EvoShopItemDef(f"meteorite-{key}", f"운석 ({ko})", f"테오키스를 {ko}으로 바꾸는 운석.", "meteorite", 500,
+                   f"Meteorite ({en})", f"A meteorite that turns Deoxys into its {en}.")
+    for key, (ko, en) in FORMES.items()
+)
+FORM_ITEMS: Tuple[EvoShopItemDef, ...] = (
+    EvoShopItemDef("prison-bottle", "굴레의항아리", "먼 옛날 후파의 힘을 봉인했다고 여겨지는 항아리.", "form", 1000, "Prison Bottle", "A bottle believed to have been used to seal away Hoopa's power long, long ago."),
+    EvoShopItemDef("griseous-core", "큰백금옥", "눈부시게 빛나는 큰 구슬. 기라티나에게 사용하면 힘이 넘쳐서 모습이 바뀐다.", "form", 1000, "Griseous Core", "This large, glowing gem wells with power and allows Giratina to change form."),
+    EvoShopItemDef("adamant-crystal", "큰금강옥", "눈부시게 빛나는 큰 구슬. 디아루가에게 사용하면 힘이 넘쳐서 모습이 바뀐다.", "form", 1000, "Adamant Crystal", "This large, glowing gem wells with power and allows Dialga to change form."),
+    EvoShopItemDef("lustrous-globe", "큰백옥", "눈부시게 빛나는 큰 구슬. 펄기아에게 사용하면 힘이 넘쳐서 모습이 바뀐다.", "form", 1000, "Lustrous Globe", "This large, glowing orb wells with power and allows Palkia to change form."),
+)
+KEY_ITEMS = FUSION_ITEMS + METEORITES + FORM_ITEMS
+
+
+def look_name(item: EvoShopItemDef, form: Optional["PokemonSpecialForm"], species: "PokemonSpecies") -> str:
+    """"Attack Forme". Dialga and Palkia have no name for their usual look, so it is their own."""
+    if item.category == "meteorite":
+        return L(*FORMES[item.item_id.removeprefix("meteorite-")])
+    if item.item_id == "prison-bottle":
+        return L("굴레를 벗어난 후파", "Hoopa Unbound") if form else L("굴레에 빠진 후파", "Hoopa Confined")
+    if form:
+        return L("오리진폼", "Origin Forme")
+    return L("어나더폼", "Altered Forme") if item.item_id == "griseous-core" else species.display_name
+
+
+def change_icon(item_id: Optional[str]) -> str:
+    if item_id == "prison-bottle":
+        return "🏺"
+    return "☄️" if (item_id or "").startswith("meteorite") else "🔮"
+
+
 FORM_ICON: Dict[str, str] = {"mega": "💎", "gmax": "🌋", "fusion": "🧬"}
 
 
@@ -162,7 +203,7 @@ RARITY_MASTERY_COIN_BONUS: Dict[str, int] = {
 @dataclass(frozen=True)
 class PokemonSpecialForm:
     form_id: str
-    kind: str  # "mega" | "gmax" | "fusion"
+    kind: str  # "mega" | "gmax" | "fusion" | "change"
     name_ko: str
     sprite_path: Optional[str]
     shiny_path: Optional[str]
@@ -171,12 +212,17 @@ class PokemonSpecialForm:
     front_sprite_id: Optional[int] = None
     artwork_id: Optional[int] = None  # PokeAPI id of the official artwork
     english_name: Optional[str] = None  # Only where it does not follow from the species
-    partner_id: Optional[int] = None  # Fusions: the species it fuses with, and the key item for it
-    item_id: Optional[str] = None
+    partner_id: Optional[int] = None  # Fusions: the species it fuses with
+    item_id: Optional[str] = None  # Fusions and form changes: the key item for it
 
     @property
     def icon(self) -> str:
-        return FORM_ICON[self.kind]
+        return FORM_ICON.get(self.kind) or change_icon(self.item_id)
+
+    @property
+    def is_power_up(self) -> bool:
+        """Unlocked on one Pokémon by an item that is used up, and drawn with a glow. The others need a key item."""
+        return self.kind in ("mega", "gmax")
 
     def name_en(self, species: "PokemonSpecies") -> str:
         if self.english_name:

@@ -1,14 +1,15 @@
 """The Party tab, laid out like the Pokédex, and the buttons of an owned Pokémon."""
 from __future__ import annotations
 
-from typing import Callable, List, Optional
+from itertools import groupby
+from typing import Callable, List, Optional, Tuple
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from .catalog import EVO_ITEM_BY_ID, RELEASE_COIN_REFUND, PokemonCatalog, PokemonSpecies
+from .catalog import EVO_ITEM_BY_ID, RELEASE_COIN_REFUND, PokemonCatalog, PokemonSpecies, change_icon, look_name
 from .detail_view import CENTER, GRAY, _text, on_click
-from .game_state import GameStore, OwnedPokemon
+from .game_state import OWNED_SORTS, GameStore, OwnedPokemon
 from .l10n import L
 from .sprite_manager import QtSpriteManager
 from .tray_ui import PokemonThumbLabel
@@ -30,6 +31,54 @@ def refund(pet: OwnedPokemon, sp: PokemonSpecies) -> int:
     return RELEASE_COIN_REFUND.get(sp.rarity, 30) * (2 if pet.is_shiny else 1)
 
 
+def sort_title(sort: str) -> str:
+    return {"generation": L("세대별", "Generation"), "level": L("레벨순", "Level"), "newest": L("최근순", "Newest")}[sort]
+
+
+def owned_groups(owned: List[OwnedPokemon], sort: str) -> List[Tuple[Optional[int], List[Tuple[OwnedPokemon, PokemonSpecies]]]]:
+    """Sorted lists with their generation, or one without. `owned` itself keeps its order, since the first one that roams is the lead."""
+    cat = PokemonCatalog.shared()
+    known = [(pet, sp) for pet, sp in ((pet, cat.species(pet.species_id)) for pet in owned) if sp]
+    keys = {"generation": lambda p: (p[1].id, -p[0].level), "level": lambda p: (-p[0].level, p[1].id), "newest": lambda p: -p[0].hatched_at}
+    known.sort(key=keys[sort])  # Equal ones stay in the order they have in `owned`
+    if sort != "generation":
+        return [(None, known)]
+    known.sort(key=lambda p: p[1].generation)
+    return [(generation, list(members)) for generation, members in groupby(known, key=lambda p: p[1].generation)]
+
+
+def sort_row(store: GameStore) -> QWidget:
+    bar = QWidget()
+    row = QHBoxLayout(bar)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(5)
+
+    def choose(sort: str) -> None:
+        store.settings.owned_sort = sort
+        store.notify_settings_updated()
+
+    for sort in OWNED_SORTS:
+        on = store.settings.owned_sort == sort
+        row.addWidget(_small(sort_title(sort), "#2E64B5" if on else "rgba(255,255,255,0.10)", "#FFFFFF" if on else "#ECEFF4",
+                             lambda chosen=sort: choose(chosen)))
+    row.addStretch()
+    return bar
+
+
+def _group_header(generation: int, count: int) -> QWidget:
+    header = QWidget()
+    row = QHBoxLayout(header)
+    row.setContentsMargins(2, 4, 2, 0)
+    row.setSpacing(5)
+    row.addWidget(_text(L(f"{generation}세대", f"Gen {generation}"), 11, bold=True))
+    row.addWidget(_text(L(f"{count}마리", str(count)), 11, GRAY))
+    line = QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet("background: rgba(255,255,255,0.14); border: none;")
+    row.addWidget(line, 1)
+    return header
+
+
 def owned_grid(store: GameStore, sprites: QtSpriteManager, open_page: Callable[[int, str], None]) -> QWidget:
     page = QWidget()
     grid = QGridLayout(page)
@@ -38,9 +87,14 @@ def owned_grid(store: GameStore, sprites: QtSpriteManager, open_page: Callable[[
     for i in range(COLUMNS):
         grid.setColumnStretch(i, 1)
         grid.setColumnMinimumWidth(i, NAME_WIDTH + 8)
-    known = [(pet, PokemonCatalog.shared().species(pet.species_id)) for pet in store.owned]
-    for i, (pet, sp) in enumerate((pet, sp) for pet, sp in known if sp):
-        grid.addWidget(_cell(store, sprites, pet, sp, open_page), i // COLUMNS, i % COLUMNS)
+    line = 0
+    for generation, members in owned_groups(store.owned, store.settings.owned_sort):
+        if generation is not None:
+            grid.addWidget(_group_header(generation, len(members)), line, 0, 1, COLUMNS)
+            line += 1
+        for i, (pet, sp) in enumerate(members):
+            grid.addWidget(_cell(store, sprites, pet, sp, open_page), line + i // COLUMNS, i % COLUMNS)
+        line += -(-len(members) // COLUMNS)
     return page
 
 
@@ -144,6 +198,8 @@ def _fusion_buttons(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies) -> 
         buttons.append(_fusion_button(f"🧬 → {change.display_name(sp)}", lambda: store.change_ultra(pet.id)))
     if store.can_separate(pet):
         buttons.append(_fusion_button(L("합체 풀기", "Separate"), lambda: store.separate(pet.id)))
+    for item, form in store.form_changes(pet):
+        buttons.append(_fusion_button(f"{change_icon(item.item_id)} → {look_name(item, form, sp)}", lambda key=item.item_id: store.change_form(pet.id, key)))
     return buttons
 
 
@@ -169,7 +225,7 @@ def action_buttons(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies) -> L
     visible_special_forms = [
         form
         for form in sp.special_forms
-        if form.kind != "fusion" and (
+        if form.is_power_up and (
             form.form_id in pet.unlocked_form_ids
             or (store.inventory.mega_stones > 0 if form.kind == "mega" else store.inventory.max_soups > 0)
         )
@@ -235,7 +291,8 @@ def action_buttons(store: GameStore, pet: OwnedPokemon, sp: PokemonSpecies) -> L
 
     buttons += _fusion_buttons(store, pet, sp)
 
-    if pet.unlocked_form_ids and pet.active_form_id is not None and pet.fused_partner_id is None:
+    active = pet.active_special_form
+    if pet.unlocked_form_ids and pet.active_form_id is not None and pet.fused_partner_id is None and not (active and active.kind == "change"):
         nbtn = QPushButton(L("일반 폼", "Base Form"))
         nbtn.setStyleSheet("font-size: 10px; padding: 3px 7px;")
         nbtn.clicked.connect(lambda: store.set_active_form(pid, None))

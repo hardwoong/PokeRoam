@@ -298,6 +298,9 @@ struct AppSettings: Codable, Equatable {
     var autoUpdate: Bool = false
     /// The version the app last restarted for on its own. Empty once that version runs.
     var autoUpdatedTo: String = ""
+    /// The build of the app that opens at login. Empty while it does not.
+    var loginItemBuild: String = ""
+    var ownedSort: OwnedSort = .generation
 
     init() {}
 
@@ -317,6 +320,8 @@ struct AppSettings: Codable, Equatable {
         miniGames = try c.decodeIfPresent(MiniGameSettings.self, forKey: .miniGames) ?? MiniGameSettings()
         autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? false
         autoUpdatedTo = try c.decodeIfPresent(String.self, forKey: .autoUpdatedTo) ?? ""
+        loginItemBuild = try c.decodeIfPresent(String.self, forKey: .loginItemBuild) ?? ""
+        ownedSort = (try? c.decodeIfPresent(OwnedSort.self, forKey: .ownedSort)) ?? .generation
     }
 }
 
@@ -1040,7 +1045,7 @@ final class GameStore: ObservableObject {
 
     @discardableResult
     func buyEvoItem(_ itemId: String) -> Bool {
-        let key = PokemonCatalog.fusionItems.first { $0.id == itemId }
+        let key = PokemonCatalog.keyItems.first { $0.id == itemId }
         guard let def = PokemonCatalog.evoItemById[itemId] ?? key,
               state.coins >= def.price, key == nil || state.inventory.count(of: itemId) == 0 else {
             return false
@@ -1175,8 +1180,8 @@ final class GameStore: ObservableObject {
         case .gmax:
             guard state.inventory.maxSoups > 0 else { return false }
             state.inventory.maxSoups -= 1
-        case .fusion:
-            return false  // Takes another Pokémon: see `fuse`
+        case .fusion, .change:
+            return false  // They take a key item: see `fuse` and `changeForm`
         }
         state.owned[idx].unlockedFormIds.append(form.formId)
         state.owned[idx].activeFormId = form.formId

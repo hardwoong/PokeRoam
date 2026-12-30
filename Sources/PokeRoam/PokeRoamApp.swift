@@ -186,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TokenTracker.shared.startPolling(interval: 25.0)
 
         store.noteAutomaticUpdate()
+        LoginItem.shared.keepAfterUpdate()
         AppUpdater.shared.isBusy = { [weak self] in
             self?.popover?.isShown == true || MiniGameManager.shared.isInUse
                 || GameStore.shared.isTrading || GameStore.shared.isCloudSyncing
