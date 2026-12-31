@@ -189,6 +189,8 @@ enum MiniGameSelfTest {
             testFormChanges()
             testLoginItem()
             testOwnedSort()
+            testRotoHatch()
+            testExpeditionTeams()
             await snapshotFusions()
         }
         if part == "fusion" { return }
@@ -295,6 +297,86 @@ enum MiniGameSelfTest {
         check(settings("{}")?.ownedSort == .generation && settings(#"{"ownedSort":"by color","walkSpeed":2}"#).map { $0.ownedSort == .generation && $0.walkSpeed == 2 } == true,
               "an older or unknown setting falls back")
         check(settings(#"{"ownedSort":"level"}"#)?.ownedSort == .level, "the choice is kept")
+    }
+
+    /// Explorer Kits let two more teams go, each to a place of its own.
+    private static func testExpeditionTeams() {
+        let saved = store.state
+        defer {
+            store.state = saved
+            store.lastExpeditionReward = nil
+            stage.syncActorsWithStore()
+        }
+        let pets = (0..<8).map { _ in OwnedPokemon(id: UUID(), speciesId: 19, isShiny: false, hatchedAt: Date(), growthEP: 0, isRoaming: false) }
+        let ids = pets.map(\.id)
+        store.state = PersistedState()
+        store.state.owned = pets
+        store.state.coins = 2_999
+        check(store.expeditionSlots == 1 && store.price(of: .explorerKit) == 3_000 && !store.buyItem(.explorerKit) && store.state.coins == 2_999, "too few coins for the second team")
+        check(store.startExpedition(destinationId: "mt_moon", pokemonIds: [ids[0], ids[1]]) && !store.startExpedition(destinationId: "shoal_cave", pokemonIds: [ids[2]]), "one team without a kit")
+        store.state.coins = 11_500
+        check(store.buyItem(.explorerKit) && store.expeditionSlots == 2 && store.state.coins == 8_500 && store.price(of: .explorerKit) == 8_000, "the second team")
+        check(!store.startExpedition(destinationId: "mt_moon", pokemonIds: [ids[2]]), "one team at each place")
+        check(!store.startExpedition(destinationId: "shoal_cave", pokemonIds: [ids[0]]), "nobody goes twice")
+        check(store.startExpedition(destinationId: "shoal_cave", pokemonIds: [ids[2], ids[3]]) && ids.prefix(4).allSatisfy(store.isOnExpedition) && store.expeditionEligiblePokemon.count == 4, "two teams are out")
+        check(!store.startExpedition(destinationId: "power_plant", pokemonIds: [ids[4]]), "no room for a third")
+        check(store.buyItem(.explorerKit) && store.expeditionSlots == 3 && store.state.coins == 500 && store.startExpedition(destinationId: "power_plant", pokemonIds: [ids[4]]), "the third team")
+        store.state.coins = 50_000
+        check(!store.buyItem(.explorerKit) && store.sellShopItem(.explorerKit) == nil && store.state.coins == 50_000 && store.expeditionSlots == 3, "no fourth team, nothing to sell back")
+
+        let data = (try? JSONEncoder().encode(store.state)) ?? Data()
+        let copy = try? JSONDecoder().decode(PersistedState.self, from: data)
+        check(copy?.expeditions == store.state.expeditions && copy?.expeditions.count == 3 && copy?.inventory.count(of: "explorer-kit") == 2, "a restart keeps every team and the kits")
+        var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        json["moreExpeditions"] = "?"
+        let broken = try? JSONDecoder().decode(PersistedState.self, from: JSONSerialization.data(withJSONObject: json))
+        check(broken?.owned.count == 8 && broken?.expeditions.count == 1, "unreadable teams never cost the save")
+        json["moreExpeditions"] = nil
+        let old = try? JSONDecoder().decode(PersistedState.self, from: JSONSerialization.data(withJSONObject: json))
+        check(old?.expeditions.map(\.destinationId) == ["mt_moon"], "a save from before has its one team")
+
+        check(store.claimExpeditionReward() == nil && store.state.expeditions.count == 3, "nobody is back yet")
+        let second = store.state.expeditions[1]
+        store.state.expeditions[1] = ActiveExpedition(id: second.id, destinationId: second.destinationId, pokemonIds: second.pokemonIds, startedAt: 0, endsAt: 1)
+        check(store.claimExpeditionReward(store.state.expeditions[0].id) == nil, "a team on its way brings nothing")
+        let before = store.state.coins, paid = store.claimExpeditionReward(second.id)
+        check(paid?.destination.id == "shoal_cave" && store.state.coins >= before + (paid?.coinsEarned ?? 0) && store.state.expeditions.map(\.destinationId) == ["mt_moon", "power_plant"], "only the team that is back is paid")
+        check(store.claimExpeditionReward(second.id) == nil && store.expeditionEligiblePokemon.count == 5, "and only once")
+        store.cancelExpedition(store.state.expeditions[0].id)
+        check(store.state.activeExpedition?.destinationId == "power_plant" && store.state.moreExpeditions.isEmpty && !store.isOnExpedition(ids[0]), "calling one team back leaves the other")
+        check(store.startExpedition(destinationId: "mt_moon", pokemonIds: [ids[0]]), "the place is free again")
+        store.cancelExpedition()
+        check(store.state.expeditions.isEmpty, "everyone is back")
+    }
+
+    /// Coins become Egg progress: only the Egg's, and three times a day.
+    private static func testRotoHatch() {
+        let saved = store.state
+        defer {
+            store.state = saved
+            stage.syncActorsWithStore()
+        }
+        let pet = OwnedPokemon(id: UUID(), speciesId: 25, isShiny: false, hatchedAt: Date(), growthEP: 5_000, isRoaming: true)
+        store.state = PersistedState()
+        store.state.owned = [pet]
+        store.state.settings.manualHatchAndEvo = true
+        store.state.egg.currentEP = 90_000
+        store.state.coins = 99
+        check(!store.buyItem(.rotoHatch) && store.state.coins == 99 && store.state.egg.currentEP == 90_000 && store.rotoHatchesLeft == 3, "too few coins, nothing changes")
+        store.state.coins = 1_000
+        check(store.buyItem(.rotoHatch) && store.state.coins == 900 && store.state.egg.currentEP == 102_000 && store.rotoHatchesLeft == 2, "a tenth of the Egg for 100 coins")
+        check(store.state.owned == [pet], "the party gains nothing")
+        check(store.buyItem(.rotoHatch) && store.buyItem(.rotoHatch) && store.state.pendingEggs.count == 1 && store.state.egg.currentEP == 6_000, "the Egg is full, the rest goes to the next one")
+        check(!store.buyItem(.rotoHatch) && store.rotoHatchesLeft == 0, "no fourth one today")
+        check(store.sellShopItem(.rotoHatch) == nil && store.state.coins == 700 && store.state.egg.currentEP == 6_000, "nothing to sell back, nothing lost")
+        let copy = try? JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(store.state))
+        check(copy?.rotoHatchCount == 3 && copy?.rotoHatchDay == store.state.rotoHatchDay, "a restart keeps the count")
+        store.state.rotoHatchDay = "2020-01-01"
+        check(store.rotoHatchesLeft == 3 && store.buyItem(.rotoHatch) && store.rotoHatchesLeft == 2 && store.state.coins == 600, "three more on another day")
+        let old = try? JSONDecoder().decode(PersistedState.self, from: Data("{}".utf8))
+        check(old?.rotoHatchCount == 0 && old?.rotoHatchDay == "", "a save from before has used none")
+        let best = PokemonRarity.allCases.map { $0.duplicateHatchCoinBonus + $0.releaseCoinRefund }.max()!
+        check(Double(ShopItem.rotoHatch.price) / ProgressionConfig.rotoHatchShare > Double(best + ProgressionConfig.hatchCoinBonus), "no profit in buying Eggs")
     }
 
     /// Two Pokémon become one and two again, and neither can get lost.
@@ -429,7 +511,7 @@ enum MiniGameSelfTest {
         }
         let catalog = PokemonCatalog.shared
         let looks = catalog.species(id: 386)!.formChanges
-        check(catalog.allSpecies.filter { !$0.formChanges.isEmpty }.map(\.id).sorted() == [386, 483, 484, 487, 720] && looks.map(\.itemId) == ["meteorite-attack", "meteorite-defense", "meteorite-speed"],
+        check(catalog.allSpecies.filter { !$0.formChanges.isEmpty }.map(\.id).sorted() == [386, 483, 484, 487, 641, 642, 645, 720, 888, 889, 905] && looks.map(\.itemId) == ["meteorite-attack", "meteorite-defense", "meteorite-speed"],
               "Deoxys has three more looks")
         check(looks.allSatisfy { $0.hasCustomSprite && $0.shinyPath != nil } && PokemonCatalog.meteorites.count == 4, "and four meteorites")
         let sections = EvoItemCategory.evolution + EvoItemCategory.other
@@ -476,7 +558,10 @@ enum MiniGameSelfTest {
 
         // One item for there and back
         for (species, item, there, back) in [(720, "prison-bottle", "굴레를 벗어난 후파", "굴레에 빠진 후파"), (487, "griseous-core", "오리진폼", "어나더폼"),
-                                             (483, "adamant-crystal", "오리진폼", "디아루가"), (484, "lustrous-globe", "오리진폼", "펄기아")] {
+                                             (483, "adamant-crystal", "오리진폼", "디아루가"), (484, "lustrous-globe", "오리진폼", "펄기아"),
+                                             (641, "reveal-glass", "영물폼", "화신폼"), (642, "reveal-glass", "영물폼", "화신폼"),
+                                             (645, "reveal-glass", "영물폼", "화신폼"), (905, "reveal-glass", "영물폼", "화신폼"),
+                                             (888, "rusted-sword", "검왕", "역전의 용사"), (889, "rusted-shield", "방패왕", "역전의 용사")] {
             let pet = fusionPet(species, 5_000, roaming: true), kind = catalog.species(id: species)!, look = kind.formChanges[0]
             func now() -> OwnedPokemon { store.state.owned[0] }
             func buttons() -> [String] {
@@ -490,12 +575,21 @@ enum MiniGameSelfTest {
             store.state.owned = [pet, other]
             store.state.inventory = ItemInventory()
             store.state.coins = 1_000
-            check(kind.formChanges.count == 1 && kind.specialForms.count == 1 && look.itemId == item && look.hasCustomSprite && look.shinyPath != nil,
-                  "\(look.nameKo) walks, Shiny too")
+            check(kind.formChanges.count == 1 && kind.specialForms.count == 1 && look.itemId == item && look.hasOwnArt && look.hasCustomSprite == (look.shinyPath != nil)
+                && look.usesFrontArt == [641, 642].contains(species), "\(look.nameKo) has its art, Shiny too")
             check(buttons().isEmpty && !store.changeForm(pet.id, with: item) && store.recommendedKeyItems().map(\.item.id) == [item], "\(item) is missing")
             check(store.buyEvoItem(item) && !store.buyEvoItem(item) && store.state.coins == 0 && store.sellEvoItem(item) == nil, "\(item) is bought once")
             check(buttons() == [there] && store.recommendedKeyItems().isEmpty, "\(item) offers \(there)")
             check(store.changeForm(pet.id, with: item) && now().activeSpecialForm == look && now().displayNameKo == look.nameKo && now().fits(now().looks), look.nameKo)
+            if species == 888 {
+                let spoken = L10n.currentLanguage
+                L10n.currentLanguage = .ko
+                _ = store.changeForm(pet.id, with: item)
+                check(store.recentEvents.first?.message.contains("자시안이 원래 모습으로") == true, "자시안이")
+                _ = store.changeForm(pet.id, with: item)
+                check(store.recentEvents.first?.message.contains("자시안이 검왕으로 변했어요") == true, "검왕으로")
+                L10n.currentLanguage = spoken
+            }
             check(buttons() == [back] && store.recommendedKeyItems().isEmpty && store.state.inventory.count(of: item) == 1, "and offers \(back)")
             check(store.changeForm(pet.id, with: item) && now() == pet, "exactly as before")
             check(!store.changeForm(pet.id, with: "meteorite-normal") && !store.changeForm(other.id, with: item), "only the right item")
@@ -561,6 +655,20 @@ enum MiniGameSelfTest {
         await pages("origin_none", [])
         store.state.inventory.evoItems = Dictionary(uniqueKeysWithValues: PokemonCatalog.formItems.map { ($0.id, 1) })
         await pages("origin", [("hoopa", four[0]), ("giratina", four[1]), ("dialga", four[2]), ("palkia", four[3])])
+        let genies = [(641, 0.0), (642, 1), (645, 2), (905, 3)].map { species, born in
+            OwnedPokemon(id: UUID(), speciesId: species, isShiny: species == 642, hatchedAt: Date(timeIntervalSince1970: born), growthEP: 60_000, isRoaming: true,
+                         unlockedFormIds: species == 905 ? [] : ["change_0001"], activeFormId: species == 905 ? nil : "change_0001")
+        }
+        store.state.owned = genies
+        store.state.discoveredSpeciesIds.formUnion(genies.map(\.speciesId))
+        await pages("genies", [("tornadus", genies[0]), ("landorus", genies[2]), ("enamorus", genies[3])])
+        let crowned = [(888, true), (889, false)].map { species, changed in
+            OwnedPokemon(id: UUID(), speciesId: species, isShiny: false, hatchedAt: Date(), growthEP: 60_000, isRoaming: true,
+                         unlockedFormIds: changed ? ["change_0001"] : [], activeFormId: changed ? "change_0001" : nil)
+        }
+        store.state.owned = crowned
+        store.state.discoveredSpeciesIds.formUnion(crowned.map(\.speciesId))
+        await pages("crowned", [("zacian", crowned[0]), ("zamazenta", crowned[1])])
         let evolution = PopoverUIState()
         evolution.selectedTab = .shop
         evolution.shopSubTab = .evolution
@@ -858,6 +966,17 @@ enum MiniGameSelfTest {
         store.updateSettings { $0.language = language }
         if store.startExpedition(destinationId: "shoal_cave", pokemonIds: Array(rested.suffix(2))) {
             await draw("ui_tab_box_away", MenuBarPopoverView(store: store, uiState: ui))
+            store.state.inventory.evoItems[ExpeditionDestination.kitId] = 1
+            for lang in [AppLanguage.ko, .en] {
+                store.updateSettings { $0.language = lang }
+                ui.showsExpeditionPicker = false
+                await draw("ui_teams_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+                ui.showsExpeditionPicker = true
+                await draw("ui_teams_picker_\(lang)", MenuBarPopoverView(store: store, uiState: ui))
+            }
+            ui.showsExpeditionPicker = false
+            store.updateSettings { $0.language = language }
+            store.state.inventory.evoItems[ExpeditionDestination.kitId] = nil
             store.cancelExpedition()
         }
         store.state.discoveredSpeciesIds.formUnion([133, 134, 136, 197, 281])

@@ -85,6 +85,8 @@ Settings open from the gear in the top right on macOS, and from the `Config` tab
 
 An expedition keeps going while the app or your computer is off.
 
+With an `Explorer Kit` from the shop, `Send another team` appears and up to 3 teams can be out at once. Each destination takes one team at a time.
+
 | Destination | Time | Base coins | Favored types | Evolution Items |
 | :--- | :---: | :---: | :--- | :--- |
 | Viridian Forest | 1h | 18 to 32 | Grass, Bug, Poison | Leaf Stone, Sun Stone, Sweet Apple, Tart Apple |
@@ -200,7 +202,7 @@ While fused, the partner stays on the Party tab as `Fused` and cannot roam or go
 
 **Deoxys** changes its forme at a Meteorite, as in the original games. The `Other` section has four of them, one each for the Normal, Attack, Defense, and Speed Forme, at 500 coins apiece. Once bought, use them on the page of Deoxys as often as you like. Going back to the Normal Forme takes its own Meteorite.
 
-These four change with an item from the `Other` section, too. A single item is enough for both ways.
+These Pokémon change with an item from the `Other` section, too. A single item is enough for both ways.
 
 | Item (1,000 coins) | Form change |
 | :--- | :--- |
@@ -208,6 +210,9 @@ These four change with an item from the `Other` section, too. A single item is e
 | **Adamant Crystal** | Dialga ↔ Origin Forme |
 | **Lustrous Globe** | Palkia ↔ Origin Forme |
 | **Prison Bottle** | Hoopa Confined ↔ Hoopa Unbound |
+| **Reveal Glass** | Tornadus, Thundurus, Landorus, Enamorus: Incarnate Forme ↔ Therian Forme |
+| **Rusted Sword** | Zacian: Hero of Many Battles ↔ Crowned Sword |
+| **Rusted Shield** | Zamazenta: Hero of Many Battles ↔ Crowned Shield |
 
 ---
 
@@ -234,8 +239,10 @@ These four change with an item from the `Other` section, too. A single item is e
 | :--- | :---: | :--- |
 | Rare Candy | 250 | 5 levels of experience and +15 friendship |
 | Everstone | 300 | Stops evolution while held. You get it back when removed |
+| Roto Hatch | 100 | +10% Egg progress, up to 3 a day. It goes into the Egg at once and does not level your party |
 | Rare Egg Booster | 500 | Your next Egg is Rare or better |
 | Shiny Charm | 1,200 | Permanently raises the Shiny chance of every Egg. Up to 4 (from 1/256 to 1/16) |
+| Explorer Kit | 3,000, then 8,000 | Permanently lets one more team explore at the same time. Buy two for 3 teams |
 | Evolution Stones and items | 300 to 400 | The top of the Evolution shop suggests what you can use right now |
 
 `Send to Professor` is on the page that opens when you click a Pokémon on the Party tab. Pokémon you send away do not come back.

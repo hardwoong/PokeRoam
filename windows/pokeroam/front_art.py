@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QTransform
 
 # Battle art is finer than the walking sprites, so one art pixel is drawn smaller than a sprite pixel.
 # Gigantamax Pokémon tower over the party; Mega Pokémon are about as big as a fully evolved one.
-DENSITY = {"gmax": 0.75, "mega": 0.5, "fusion": 0.5}
+DENSITY = {"gmax": 0.75, "mega": 0.5, "fusion": 0.5, "change": 0.5}
 CRIMSON = QColor(214, 28, 78)
 # Top to bottom: the rainbow of the Mega Evolution symbol.
 RAINBOW = (QColor(244, 98, 160), QColor(250, 190, 74), QColor(110, 214, 122), QColor(74, 176, 246), QColor(164, 112, 246))

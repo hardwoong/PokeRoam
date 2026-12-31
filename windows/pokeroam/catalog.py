@@ -136,6 +136,9 @@ FORM_ITEMS: Tuple[EvoShopItemDef, ...] = (
     EvoShopItemDef("griseous-core", "큰백금옥", "눈부시게 빛나는 큰 구슬. 기라티나에게 사용하면 힘이 넘쳐서 모습이 바뀐다.", "form", 1000, "Griseous Core", "This large, glowing gem wells with power and allows Giratina to change form."),
     EvoShopItemDef("adamant-crystal", "큰금강옥", "눈부시게 빛나는 큰 구슬. 디아루가에게 사용하면 힘이 넘쳐서 모습이 바뀐다.", "form", 1000, "Adamant Crystal", "This large, glowing gem wells with power and allows Dialga to change form."),
     EvoShopItemDef("lustrous-globe", "큰백옥", "눈부시게 빛나는 큰 구슬. 펄기아에게 사용하면 힘이 넘쳐서 모습이 바뀐다.", "form", 1000, "Lustrous Globe", "This large, glowing orb wells with power and allows Palkia to change form."),
+    EvoShopItemDef("reveal-glass", "비추는거울", "토네로스, 볼트로스, 랜드로스, 러브로스를 본래의 모습으로 바꾸는 이상한 거울.", "form", 1000, "Reveal Glass", "A mysterious glass that returns Tornadus, Thundurus, Landorus, and Enamorus to their original shape."),
+    EvoShopItemDef("rusted-sword", "녹슨검", "먼 옛날의 영웅이 재앙을 막는 데 사용했다고 전해지는 검. 자시안을 검왕의 모습으로 바꾼다.", "form", 1000, "Rusted Sword", "A hero is said to have used this sword to halt a terrible disaster in ancient times. It changes the form of Zacian."),
+    EvoShopItemDef("rusted-shield", "녹슨방패", "먼 옛날의 영웅이 재앙을 막는 데 사용했다고 전해지는 방패. 자마젠타를 방패왕의 모습으로 바꾼다.", "form", 1000, "Rusted Shield", "A hero is said to have used this shield to halt a terrible disaster in ancient times. It changes the form of Zamazenta."),
 )
 KEY_ITEMS = FUSION_ITEMS + METEORITES + FORM_ITEMS
 
@@ -146,15 +149,24 @@ def look_name(item: EvoShopItemDef, form: Optional["PokemonSpecialForm"], specie
         return L(*FORMES[item.item_id.removeprefix("meteorite-")])
     if item.item_id == "prison-bottle":
         return L("굴레를 벗어난 후파", "Hoopa Unbound") if form else L("굴레에 빠진 후파", "Hoopa Confined")
+    if item.item_id == "reveal-glass":
+        return L("영물폼", "Therian Forme") if form else L("화신폼", "Incarnate Forme")
+    if item.item_id in ("rusted-sword", "rusted-shield"):
+        crowned = L("검왕", "Crowned Sword") if item.item_id == "rusted-sword" else L("방패왕", "Crowned Shield")
+        return crowned if form else L("역전의 용사", "Hero of Many Battles")
     if form:
         return L("오리진폼", "Origin Forme")
     return L("어나더폼", "Altered Forme") if item.item_id == "griseous-core" else species.display_name
 
 
 def change_icon(item_id: Optional[str]) -> str:
-    if item_id == "prison-bottle":
-        return "🏺"
-    return "☄️" if (item_id or "").startswith("meteorite") else "🔮"
+    icon = {"prison-bottle": "🏺", "rusted-sword": "🗡️", "rusted-shield": "🛡️"}.get(item_id or "")
+    return icon or ("☄️" if (item_id or "").startswith("meteorite") else "🔮")
+
+
+def final_consonant(word: str) -> int:
+    """The number of the final consonant of a Korean word, 0 for none."""
+    return (ord(word[-1]) - 0xAC00) % 28 if word and "가" <= word[-1] <= "힣" else 0
 
 
 FORM_ICON: Dict[str, str] = {"mega": "💎", "gmax": "🌋", "fusion": "🧬"}

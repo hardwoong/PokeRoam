@@ -11,6 +11,8 @@ enum ItemSpriteKind: String, CaseIterable {
     case everstone = "everstone"
     case shinyCharm = "shiny-charm"
     case pokemonEgg = "pokemon-egg"
+    case rotoHatch = "roto-hatch"
+    case explorerKit = "explorer-kit"
 
     var remoteRelativePath: String {
         switch self {
@@ -21,6 +23,8 @@ enum ItemSpriteKind: String, CaseIterable {
         case .everstone: return "items/everstone.png"
         case .shinyCharm: return "items/shiny-charm.png"
         case .pokemonEgg: return "pokemon/egg.png"
+        case .rotoHatch: return "items/roto-hatch.png"
+        case .explorerKit: return "items/explorer-kit.png"
         }
     }
 }
@@ -493,7 +497,7 @@ actor SpriteManager {
               let rawCG = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
-        let gen8HaloSlugs: Set<String> = ["strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot", "reins-of-unity"]
+        let gen8HaloSlugs: Set<String> = ["strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot", "reins-of-unity", "rusted-sword", "rusted-shield"]
         let processed = Self.processItemCGImage(rawCG, stripWhiteHalo: gen8HaloSlugs.contains(slug))
         let nsImg = NSImage(cgImage: processed, size: NSSize(width: processed.width, height: processed.height))
         evoItemMemoryCache[slug] = nsImg
@@ -549,7 +553,13 @@ actor SpriteManager {
                 buf[o] = 0; buf[o + 1] = 0; buf[o + 2] = 0; buf[o + 3] = 0
                 let x = cur % w
                 let y = cur / w
-                let neighbors = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                // Around a corner only pure white belongs to the halo, the rest may be a highlight of the item
+                let corners = [(x - 1, y - 1), (x + 1, y - 1), (x - 1, y + 1), (x + 1, y + 1)].filter { nx, ny in
+                    guard nx >= 0, nx < w, ny >= 0, ny < h else { return false }
+                    let n = (ny * w + nx) * 4
+                    return min(buf[n], buf[n + 1], buf[n + 2]) >= 250
+                }
+                let neighbors = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] + corners
                 for (nx, ny) in neighbors where nx >= 0 && nx < w && ny >= 0 && ny < h {
                     let ni = ny * w + nx
                     if !visited[ni] {

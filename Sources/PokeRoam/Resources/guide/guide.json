@@ -163,6 +163,10 @@
    {
     "ko": "컴퓨터를 꺼도 탐험은 계속돼요.",
     "en": "Expeditions keep going while your computer is off."
+   },
+   {
+    "ko": "상점의 탐험세트를 사면 최대 3팀까지 보내요. 한 탐험지에는 한 팀만 가요.",
+    "en": "Explorer Kits from the shop let up to 3 teams go, one at each destination."
    }
   ]
  },
@@ -393,6 +397,18 @@
     "valueEn": "Hoopa changes into Hoopa Unbound"
    },
    {
+    "ko": "비추는거울",
+    "en": "Reveal Glass",
+    "valueKo": "토네로스, 볼트로스, 랜드로스, 러브로스가 영물폼으로",
+    "valueEn": "Tornadus, Thundurus, Landorus, and Enamorus change into their Therian Forme"
+   },
+   {
+    "ko": "녹슨검, 녹슨방패",
+    "en": "Rusted Sword, Rusted Shield",
+    "valueKo": "자시안이 검왕으로, 자마젠타가 방패왕으로",
+    "valueEn": "Zacian becomes Crowned Sword, Zamazenta becomes Crowned Shield"
+   },
+   {
     "ko": "**1.** 기타 상점에서 도구를 사요(하나에 1,000코인, 운석은 500코인, 영구).",
     "en": "**1.** Buy the item in the Other shop (1,000 coins each, Meteorites 500 coins, permanent)."
    },
@@ -449,6 +465,12 @@
     "valueEn": "Stops evolution while held. You get it back when removed."
    },
    {
+    "ko": "알부화캡슐토이 (100)",
+    "en": "Roto Hatch (100)",
+    "valueKo": "사면 바로 알이 10% 차요. 하루 3개까지예요.",
+    "valueEn": "Fills the Egg by 10% at once. Up to 3 a day."
+   },
+   {
     "ko": "레어 알 부스터 (500)",
     "en": "Rare Egg Booster (500)",
     "valueKo": "다음 알은 레어 이상이에요.",
@@ -459,6 +481,12 @@
     "en": "Shiny Charm (1,200)",
     "valueKo": "모든 알의 이로치 확률이 영구히 올라요. 4개까지 쌓여요.",
     "valueEn": "Permanently raises the Shiny chance of every Egg. Up to 4."
+   },
+   {
+    "ko": "탐험세트 (3,000 / 8,000)",
+    "en": "Explorer Kit (3,000 / 8,000)",
+    "valueKo": "탐험을 동시에 한 팀 더 보내요. 최대 3팀이고 영구예요.",
+    "valueEn": "One more expedition at a time, up to 3. Permanent."
    },
    {
     "ko": "박사님께 보내기",

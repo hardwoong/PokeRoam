@@ -362,6 +362,22 @@ struct ActiveExpedition: Codable, Equatable {
     }
 }
 
+extension PersistedState {
+    /// Every team that is out, the first one first.
+    var expeditions: [ActiveExpedition] {
+        get { [activeExpedition].compactMap { $0 } + moreExpeditions }
+        set {
+            activeExpedition = newValue.first
+            moreExpeditions = Array(newValue.dropFirst())
+        }
+    }
+}
+
+extension ExpeditionDestination {
+    /// The item that lets one more team go.
+    static let kitId = "explorer-kit"
+}
+
 struct ExpeditionClaimResult: Equatable {
     let destination: ExpeditionDestination
     let coinsEarned: Int

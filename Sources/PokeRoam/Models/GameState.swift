@@ -35,6 +35,8 @@ enum ShopItem: String, CaseIterable, Identifiable {
     case everstone
     case shinyCharm
     case rareEggCharm
+    case rotoHatch
+    case explorerKit
 
     var id: String { rawValue }
 
@@ -46,6 +48,8 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .everstone: return "변함없는돌"
         case .shinyCharm: return "빛나는 부적"
         case .rareEggCharm: return "레어 알 부스터"
+        case .rotoHatch: return "알부화캡슐토이"
+        case .explorerKit: return "탐험세트"
         }
     }
 
@@ -57,6 +61,8 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .everstone: return "Everstone"
         case .shinyCharm: return "Shiny Charm"
         case .rareEggCharm: return "Rare Egg Booster"
+        case .rotoHatch: return "Roto Hatch"
+        case .explorerKit: return "Explorer Kit"
         }
     }
 
@@ -70,6 +76,8 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .everstone: return "🪨"
         case .shinyCharm: return "✨"
         case .rareEggCharm: return "🥚"
+        case .rotoHatch: return "🥚"
+        case .explorerKit: return "🎒"
         }
     }
 
@@ -81,6 +89,8 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .everstone: return "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)"
         case .shinyCharm: return "영구 패시브 (최대 4중첩): 모든 알의 이로치 확률 상승 (1/256 → 1/128 → 1/64 → 1/32 → 1/16)"
         case .rareEggCharm: return "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)"
+        case .rotoHatch: return "알 경험치 +10%, 하루 3개까지"
+        case .explorerKit: return "영구: 탐험을 동시에 1팀 더 (최대 3팀)"
         }
     }
 
@@ -92,6 +102,8 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .everstone: return "Prevents evolution while held (reusable when removed)"
         case .shinyCharm: return "Permanent passive (up to 4x): boosts Shiny odds for all Eggs (1/256 → 1/16)"
         case .rareEggCharm: return "Guarantees Rare+ from your next Egg (4x Legendary odds)"
+        case .rotoHatch: return "+10% Egg progress, up to 3 a day"
+        case .explorerKit: return "Permanent: 1 more expedition at a time (up to 3)"
         }
     }
 
@@ -105,6 +117,8 @@ enum ShopItem: String, CaseIterable, Identifiable {
         case .everstone: return 300
         case .shinyCharm: return 1_200
         case .rareEggCharm: return 500
+        case .rotoHatch: return 100
+        case .explorerKit: return ProgressionConfig.explorerKitPrices[0]
         }
     }
 }
@@ -388,12 +402,17 @@ struct PersistedState: Codable {
     var inventory: ItemInventory = ItemInventory()
     var nextEggShinyBoost: Bool = false
     var nextEggRareBoost: Bool = false
+    /// How many were used on this day.
+    var rotoHatchDay: String = ""
+    var rotoHatchCount: Int = 0
     // Cross-platform Friends & Guest Visiting (Cloudflare Workers + legacy Gist)
     var friendShare: FriendShareConfig = FriendShareConfig()
     var friends: [FriendEntry] = []
     // v1.9.0 Living Desktop: adventure diary & box expeditions
     var diary: [DiaryEntry] = []
     var activeExpedition: ActiveExpedition? = nil
+    /// The teams after the first. An older version still knows the first one.
+    var moreExpeditions: [ActiveExpedition] = []
     var pendingEggs: [PendingEgg] = []
     /// Desktop events & mini-games: local success statistics and the daily bracket counter
     var miniGameStats: MiniGameStats = MiniGameStats()
@@ -420,10 +439,13 @@ struct PersistedState: Codable {
         inventory = try c.decodeIfPresent(ItemInventory.self, forKey: .inventory) ?? ItemInventory()
         nextEggShinyBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggShinyBoost) ?? false
         nextEggRareBoost = try c.decodeIfPresent(Bool.self, forKey: .nextEggRareBoost) ?? false
+        rotoHatchDay = try c.decodeIfPresent(String.self, forKey: .rotoHatchDay) ?? ""
+        rotoHatchCount = try c.decodeIfPresent(Int.self, forKey: .rotoHatchCount) ?? 0
         friendShare = try c.decodeIfPresent(FriendShareConfig.self, forKey: .friendShare) ?? FriendShareConfig()
         friends = try c.decodeIfPresent([FriendEntry].self, forKey: .friends) ?? []
         diary = try c.decodeIfPresent([DiaryEntry].self, forKey: .diary) ?? []
         activeExpedition = try c.decodeIfPresent(ActiveExpedition.self, forKey: .activeExpedition)
+        moreExpeditions = (try? c.decodeIfPresent([ActiveExpedition].self, forKey: .moreExpeditions)) ?? []  // Never costs the whole save
         pendingEggs = try c.decodeIfPresent([PendingEgg].self, forKey: .pendingEggs) ?? []
         miniGameStats = try c.decodeIfPresent(MiniGameStats.self, forKey: .miniGameStats) ?? MiniGameStats()
         trades = (try? c.decodeIfPresent([PokemonTrade].self, forKey: .trades)) ?? []  // Never costs the whole save
@@ -446,6 +468,11 @@ enum ProgressionConfig {
     static let hatchCoinBonus: Int = 15
     static let shinyHatchCoinBonus: Int = 60
     static let evolutionCoinBonus: Int = 25
+    /// A whole Egg bought like this costs 1,000 coins, more than any Pokémon from it brings back.
+    static let rotoHatchShare: Double = 0.1
+    static let rotoHatchesPerDay: Int = 3
+    /// The second and the third expedition team.
+    static let explorerKitPrices: [Int] = [3_000, 8_000]
     /// Friendship pacing (relaxed ~2-day pace): +2/hr roaming, +2/petting (60s cooldown), +15/rare candy
     static let friendshipPerHour: Double = 2.0
     static let friendshipPerPetting: Double = 2.0
@@ -722,7 +749,7 @@ final class GameStore: ObservableObject {
         }
     }
 
-    private func addProgressEP(_ amount: Double, fromTokens: Bool = false) {
+    private func addProgressEP(_ amount: Double, fromTokens: Bool = false, eggOnly: Bool = false) {
         guard amount.isFinite, amount > 0 else { return }
         var remaining = amount
         // Split at hatch boundaries so a new party member only shares subsequent EP.
@@ -735,7 +762,7 @@ final class GameStore: ObservableObject {
             } else {
                 state.egg.timeContributedEP += chunk
             }
-            advanceParty(by: chunk)
+            if !eggOnly { advanceParty(by: chunk) }
             remaining -= chunk
             if chunk < needed { break }
             if state.settings.manualHatchAndEvo {
@@ -1087,7 +1114,7 @@ final class GameStore: ObservableObject {
         case .everstone:
             guard state.inventory.everstones > 0 else { return nil }
             state.inventory.everstones -= 1
-        case .shinyCharm, .rareEggCharm:
+        case .shinyCharm, .rareEggCharm, .rotoHatch, .explorerKit:
             return nil
         }
         earnCoins(Double(refund))
@@ -1135,32 +1162,54 @@ final class GameStore: ObservableObject {
 
     // MARK: - Gimmighoul Coin Shop & Special Forms
 
+    var rotoHatchesLeft: Int {
+        let isToday = state.rotoHatchDay == Self.miniGameDayFormatter.string(from: Date())
+        return max(0, ProgressionConfig.rotoHatchesPerDay - (isToday ? max(0, state.rotoHatchCount) : 0))
+    }
+
+    /// The third team costs more than the second.
+    func price(of item: ShopItem) -> Int {
+        let prices = ProgressionConfig.explorerKitPrices
+        return item == .explorerKit ? prices[min(expeditionSlots, prices.count) - 1] : item.price
+    }
+
     @discardableResult
     func buyItem(_ item: ShopItem) -> Bool {
-        guard state.coins >= item.price else { return false }
+        let price = price(of: item)
+        guard state.coins >= price else { return false }
         switch item {
         case .megaStone:
-            state.coins -= item.price
+            state.coins -= price
             state.inventory.megaStones += 1
         case .maxSoup:
-            state.coins -= item.price
+            state.coins -= price
             state.inventory.maxSoups += 1
         case .rareCandy:
-            state.coins -= item.price
+            state.coins -= price
             state.inventory.rareCandies += 1
         case .everstone:
-            state.coins -= item.price
+            state.coins -= price
             state.inventory.everstones += 1
         case .shinyCharm:
             guard state.inventory.shinyCharms < 4 else { return false }
-            state.coins -= item.price
+            state.coins -= price
             state.inventory.shinyCharms += 1
         case .rareEggCharm:
             guard !state.nextEggRareBoost else { return false }
-            state.coins -= item.price
+            state.coins -= price
             state.nextEggRareBoost = true
+        case .rotoHatch:
+            guard rotoHatchesLeft > 0 else { return false }
+            state.coins -= price
+            state.rotoHatchCount = ProgressionConfig.rotoHatchesPerDay - rotoHatchesLeft + 1
+            state.rotoHatchDay = Self.miniGameDayFormatter.string(from: Date())
+            addProgressEP(state.egg.targetEP * ProgressionConfig.rotoHatchShare, eggOnly: true)
+        case .explorerKit:
+            guard expeditionSlots <= ProgressionConfig.explorerKitPrices.count else { return false }
+            state.coins -= price
+            state.inventory.evoItems[ExpeditionDestination.kitId] = expeditionSlots
         }
-        pushEvent(L("🪙 \(item.nameKo) 구매! (-\(item.price))", "🪙 Bought \(item.nameEn)! (-\(item.price))"))
+        pushEvent(L("🪙 \(item.nameKo) 구매! (-\(price))", "🪙 Bought \(item.nameEn)! (-\(price))"))
         saveNow()
         return true
     }
@@ -1418,7 +1467,16 @@ final class GameStore: ObservableObject {
     // MARK: - Boxed Pokémon Expeditions
 
     func isOnExpedition(_ petId: UUID) -> Bool {
-        state.activeExpedition?.pokemonIds.contains(petId) == true
+        state.expeditions.contains { $0.pokemonIds.contains(petId) }
+    }
+
+    /// How many teams can be out at once. The kits are kept with the key items, which older versions leave alone.
+    var expeditionSlots: Int {
+        1 + min(max(state.inventory.count(of: ExpeditionDestination.kitId), 0), ProgressionConfig.explorerKitPrices.count)
+    }
+
+    func hasExpedition(to destinationId: String) -> Bool {
+        state.expeditions.contains { $0.destinationId == destinationId }
     }
 
     var expeditionEligiblePokemon: [OwnedPokemon] {
@@ -1434,7 +1492,7 @@ final class GameStore: ObservableObject {
 
     @discardableResult
     func startExpedition(destinationId: String, pokemonIds: [UUID]) -> Bool {
-        guard state.activeExpedition == nil,
+        guard state.expeditions.count < expeditionSlots, !hasExpedition(to: destinationId),
               let dest = ExpeditionDestination.byId[destinationId] else {
             return false
         }
@@ -1444,13 +1502,13 @@ final class GameStore: ObservableObject {
         guard !validIds.isEmpty else { return false }
 
         let now = Date().timeIntervalSince1970
-        state.activeExpedition = ActiveExpedition(
+        state.expeditions.append(ActiveExpedition(
             id: UUID().uuidString,
             destinationId: dest.id,
             pokemonIds: Array(validIds),
             startedAt: now,
             endsAt: now + dest.durationSeconds
-        )
+        ))
         let namesKo = validIds.compactMap { id in
             state.owned.first(where: { $0.id == id }).flatMap { PokemonCatalog.shared.species(id: $0.speciesId)?.nameKo }
         }
@@ -1468,16 +1526,16 @@ final class GameStore: ObservableObject {
         return true
     }
 
-    func cancelExpedition() {
-        guard state.activeExpedition != nil else { return }
-        state.activeExpedition = nil
+    /// Without an id, everyone comes back.
+    func cancelExpedition(_ id: String? = nil) {
+        guard state.expeditions.contains(where: { id == nil || $0.id == id }) else { return }
+        state.expeditions.removeAll { id == nil || $0.id == id }
         saveNow()
     }
 
     @discardableResult
-    func claimExpeditionReward() -> ExpeditionClaimResult? {
-        guard let exp = state.activeExpedition,
-              exp.isComplete(),
+    func claimExpeditionReward(_ id: String? = nil) -> ExpeditionClaimResult? {
+        guard let exp = state.expeditions.first(where: { $0.isComplete() && (id == nil || $0.id == id) }),
               let dest = exp.destination else {
             return nil
         }
@@ -1533,8 +1591,7 @@ final class GameStore: ObservableObject {
                 }
             }
         }
-
-        state.activeExpedition = nil
+        state.expeditions.removeAll { $0.id == exp.id }
 
         var rewardPartsKo = ["🪙\(coinsEarned)"]
         var rewardPartsEn = ["🪙\(coinsEarned)"]

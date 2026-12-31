@@ -880,7 +880,7 @@ class SpecialFormTest(unittest.TestCase):
         """Every Mega form without 8-direction sprites is part of the app, drawn as coarsely as the other sprites."""
         forms = [(s, f) for s in PokemonCatalog.shared().all_species for f in s.special_forms
                  if f.kind != "gmax" and f.front_sprite_id]
-        self.assertEqual(len(forms), 49 + 4)
+        self.assertEqual(len(forms), 49 + 4 + 2)
         styles = []
         for species, form in forms:
             for shiny in (False, True):
@@ -895,7 +895,7 @@ class SpecialFormTest(unittest.TestCase):
                 for direction in (0, 2, 4, 6):
                     views.append(bytes(walk.frame(direction, 0).toImage().constBits()))
                 self.assertEqual(len(set(views)), 4 if style == "walk" else 2, form.name_ko)
-        self.assertEqual(styles.count("walk"), 60)
+        self.assertEqual(styles.count("walk"), 60 + 12)
         got = []
         species, form = next((s, f) for s, f in forms if s.id == 687)
         self.sprites.load_async(species, False, got.append, special_form=form)
@@ -1432,6 +1432,18 @@ class SpecialFormTest(unittest.TestCase):
             window._render_shop()
             key_items = (L("유전자쐐기", "DNA Splicers"), L("운석 (노말폼)", "Meteorite (Normal Forme)"),
                          L("굴레의항아리", "Prison Bottle"), L("큰백금옥", "Griseous Core"))
+            store.coins, store.egg.current_ep = 1000, 90_000
+            window._render_shop()
+            shown = shop(L("일반 상점", "General"))
+            self.assertTrue(L("알부화캡슐토이", "Roto Hatch") in shown and "75%" in shown and L("오늘 ", "Today ") not in shown)
+            for used in (1, 2, 3):
+                self.assertTrue(store.buy_item("rotoHatch"))
+                window._render_shop()
+                shown = shop(L("일반 상점", "General"))
+                self.assertIn(L(f"오늘 {used}/3", f"Today {used}/3"), shown)
+            sold_out = next(b for b in window._shop_content.findChildren(QPushButton) if b.text() == L("내일 또", "Tomorrow"))
+            self.assertFalse(sold_out.isEnabled())
+            store.coins = 0
             shown = shop(L("진화 상점", "Evolution"))
             self.assertTrue(L("연결의끈", "Linking Cord") in shown.replace("연결의 끈", "연결의끈") and not any(name in shown for name in key_items))
             shown = shop(L("기타 상점", "Other"))
@@ -1591,6 +1603,37 @@ class SpecialFormTest(unittest.TestCase):
             window.refresh_ui()
             cells = [c for c in window._box_content.findChildren(QFrame) if c.objectName() == "ownedPet"]
             self.assertGreaterEqual(len(cells), len(store.owned))
+
+            # A second team, and each button works on its own team
+            def press(text):
+                next(b for b in window._box_content.findChildren(QPushButton) if text in b.text() and b.isEnabled()).click()
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                window.refresh_ui()
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.assertEqual([b for b in window._box_content.findChildren(QPushButton) if b.text() == L("한 팀 더 보내기", "Send another team")], [])
+            other = replace(pet, id="other", species_id=16)
+            store.owned.append(other)
+            store.inventory.evo_items["explorer-kit"] = 1
+            window.refresh_ui()
+            self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            press(L("한 팀 더 보내기", "Send another team"))
+            taken = next(b for b in window._box_content.findChildren(QPushButton) if L("상록숲", "Viridian Forest") in b.text())
+            self.assertFalse(taken.isEnabled())
+            press(L("포니광야", "Poni Plains"))
+            window._selected_exp_pets = [other.id]
+            window.refresh_ui()
+            self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            if REAL_LETTERS:
+                self.assertLessEqual(window._box_content.minimumSizeHint().width(), 368)
+            press(L("탐험 출발", "Depart"))
+            self.assertEqual([e.destination_id for e in store.expeditions], ["viridian_forest", "poni_plains"])
+            store.expeditions = [store.expeditions[0], replace(store.expeditions[1], started_at=0, ends_at=1)]
+            window.refresh_ui()
+            self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            press(L("보상 받기", "Claim"))
+            self.assertEqual([e.destination_id for e in store.expeditions], ["viridian_forest"])
+            press(L("취소", "Cancel"))
+            self.assertEqual(store.expeditions, [])
             window.deleteLater()
             overlay.close()
             overlay.deleteLater()

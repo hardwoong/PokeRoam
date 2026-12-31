@@ -48,9 +48,9 @@ from .catalog import (
 )
 from .fusion import fusion_recipes
 from .l10n import L
-from .living_desktop import EXPEDITION_BY_ID, EXPEDITION_DESTINATIONS
+from .living_desktop import EXPEDITION_DESTINATIONS
 from .friend_sync import FriendEntry, hidden_note
-from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon
+from .game_state import SHOP_ITEMS, GameStore, OwnedPokemon, ProgressionConfig
 from .sprite_manager import PokemonSpriteSet, QtSpriteManager
 
 ROW_TEXT_WIDTH = 222  # Room for the name and the rarity in a row of the Home tab
@@ -176,6 +176,8 @@ SHOP_ITEM_SPRITE_KEY = {
     "everstone": "everstone",
     "shinyCharm": "shiny-charm",
     "rareEggCharm": "pokemon-egg",
+    "rotoHatch": "roto-hatch",
+    "explorerKit": "explorer-kit",
 }
 
 
@@ -385,6 +387,8 @@ class DashboardWindow(QWidget):
         self._shop_sub_tab = "general"
         self._selected_exp_dest = "viridian_forest"
         self._selected_exp_pets: List[str] = []
+        # Opened with a button while another team is out, so the Pokémon below stay close
+        self._exp_picker_open = False
         self._show_all_diary = False
 
         self.setWindowTitle("PokeRoam")
@@ -1274,8 +1278,9 @@ class DashboardWindow(QWidget):
         self._home_layout.addWidget(egg_card)
 
         # Ready Expedition Banner
-        exp = self.store.active_expedition
-        if exp is not None and exp.is_complete() and exp.destination is not None:
+        for exp in self.store.expeditions:
+            if not exp.is_complete() or exp.destination is None:
+                continue
             dest = exp.destination
             bcard = QFrame()
             bcard.setStyleSheet("background: rgba(34,197,94,0.12); border-radius: 10px;")
@@ -1285,8 +1290,8 @@ class DashboardWindow(QWidget):
             bl.addStretch()
             cbtn = QPushButton(L("🎁 보상 받기", "🎁 Claim"))
             cbtn.setStyleSheet("background: rgba(34,197,94,0.28); color: #4ADE80; font-weight: bold; font-size: 11px;")
-            def _claim_and_open() -> None:
-                self.store.claim_expedition_reward()
+            def _claim_and_open(_c=False, e_id=exp.id) -> None:
+                self.store.claim_expedition_reward(e_id)
                 self._tabs.setCurrentIndex(1)
             cbtn.clicked.connect(_claim_and_open)
             bl.addWidget(cbtn)
@@ -1457,8 +1462,10 @@ class DashboardWindow(QWidget):
         hdr.addWidget(EvoItemIconLabel("town-map", self.sprites, size=18))
         hdr.addWidget(QLabel(L("<b>보유함 탐험</b>", "<b>Box Expedition</b>")))
         hdr.addStretch()
-        if self.store.active_expedition is None:
-            sub = QLabel(L("쉬는 포켓몬 최대 3마리", "Up to 3 rested Pokémon"))
+        running, slots = self.store.expeditions, self.store.expedition_slots
+        if not running or slots > 1:
+            sub = QLabel(L(f"{len(running)}/{slots}팀 탐험 중", f"{len(running)}/{slots} teams out") if running
+                         else L("쉬는 포켓몬 최대 3마리", "Up to 3 rested Pokémon"))
             sub.setStyleSheet("font-size: 10px; color: #9AA4B2;")
             hdr.addWidget(sub)
         lay.addLayout(hdr)
@@ -1491,8 +1498,9 @@ class DashboardWindow(QWidget):
             rl.addWidget(xbtn)
             lay.addWidget(rf)
 
-        exp = self.store.active_expedition
-        if exp is not None and exp.destination is not None:
+        for exp in running:
+            if exp.destination is None:
+                continue
             dest = exp.destination
             done = exp.is_complete()
             rem = int(exp.remaining_seconds())
@@ -1519,26 +1527,42 @@ class DashboardWindow(QWidget):
             if done:
                 cbtn = QPushButton(L("🎁 보상 받기", "🎁 Claim"))
                 cbtn.setStyleSheet("background: rgba(34,197,94,0.28); color: #4ADE80; font-weight: bold; font-size: 11px;")
-                cbtn.clicked.connect(self.store.claim_expedition_reward)
+                cbtn.clicked.connect(lambda _c=False, e_id=exp.id: self.store.claim_expedition_reward(e_id))
                 act.addWidget(cbtn)
             else:
                 xbtn = QPushButton(L("취소", "Cancel"))
                 xbtn.setStyleSheet("font-size: 10px;")
-                xbtn.clicked.connect(self.store.cancel_expedition)
+                xbtn.clicked.connect(lambda _c=False, e_id=exp.id: self.store.cancel_expedition(e_id))
                 act.addWidget(xbtn)
             lay.addLayout(act)
+
+        if len(running) >= slots:
             return card
+        if running and not self._exp_picker_open:
+            more = QPushButton(L("한 팀 더 보내기", "Send another team"))
+            more.setStyleSheet("background: rgba(20,184,166,0.22); color: #5EEAD4; font-weight: bold; font-size: 11px;")
+            def _open_picker(_c=False) -> None:
+                self._exp_picker_open = True
+                self.refresh_ui()
+            more.clicked.connect(_open_picker)
+            lay.addWidget(more)
+            return card
+
+        # The picked destination, or the first one no team is at
+        free = [d for d in EXPEDITION_DESTINATIONS if not self.store.has_expedition(d.id)]
+        cur_dest = next((d for d in free if d.id == self._selected_exp_dest), free[0])
 
         # Destination selector buttons with pixel item icons
         drow = QGridLayout()
         drow.setSpacing(4)
         for n, dest in enumerate(EXPEDITION_DESTINATIONS):
-            sel = self._selected_exp_dest == dest.id
-            dbtn = QPushButton(f"{dest.display_name}\n{dest.duration_label}\n{dest.types_label}")
+            sel, taken = cur_dest.id == dest.id, self.store.has_expedition(dest.id)
+            dbtn = QPushButton(f"{dest.display_name}\n{L('탐험 중', 'Team out') if taken else dest.duration_label}\n{dest.types_label}")
+            dbtn.setEnabled(not taken)
             dbtn.setStyleSheet(
                 "font-size: 10px; padding: 4px 1px; background: rgba(76,154,255,0.28); color: #FFFFFF; font-weight: bold;"
                 if sel
-                else "font-size: 10px; padding: 4px 1px;"
+                else "font-size: 10px; padding: 4px 1px;" + (" color: #5B6472;" if taken else "")
             )
             # Four equal columns that never push the card wider than the window
             dbtn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1551,15 +1575,13 @@ class DashboardWindow(QWidget):
             drow.addWidget(dbtn, n // 4, n % 4)
         lay.addLayout(drow)
 
-        cur_dest = EXPEDITION_BY_ID.get(self._selected_exp_dest)
-        if cur_dest:
-            dlbl = QLabel(cur_dest.display_desc + "\n" + L(
-                "타입이 맞으면 1마리당 코인 +10%, 진화 도구 확률 +5%p",
-                "Each type match: +10% coins, +5%p Evo Item chance",
-            ))
-            dlbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
-            dlbl.setWordWrap(True)
-            lay.addWidget(dlbl)
+        dlbl = QLabel(cur_dest.display_desc + "\n" + L(
+            "타입이 맞으면 1마리당 코인 +10%, 진화 도구 확률 +5%p",
+            "Each type match: +10% coins, +5%p Evo Item chance",
+        ))
+        dlbl.setStyleSheet("font-size: 10px; color: #9AA4B2;")
+        dlbl.setWordWrap(True)
+        lay.addWidget(dlbl)
 
         eligible = self.store.expedition_eligible_pokemon
         if not eligible:
@@ -1576,7 +1598,7 @@ class DashboardWindow(QWidget):
         prow.setSpacing(4)
         # Pokémon that suit the destination come first; picked ones always stay visible
         catalog = PokemonCatalog.shared()
-        suits = {p.id for p in eligible if cur_dest and cur_dest.matches(catalog.species(p.species_id))}
+        suits = {p.id for p in eligible if cur_dest.matches(catalog.species(p.species_id))}
         ordered = sorted(eligible, key=lambda p: p.id not in suits)
         shown = ordered[:6] + [p for p in ordered[6:] if p.id in self._selected_exp_pets]
         for n, pet in enumerate(shown):
@@ -1621,8 +1643,8 @@ class DashboardWindow(QWidget):
         go_btn.setEnabled(bool(valid_sel))
         go_btn.setStyleSheet("background: rgba(20,184,166,0.28); color: #5EEAD4; font-weight: bold; font-size: 11px;")
         def _depart() -> None:
-            if self.store.start_expedition(self._selected_exp_dest, valid_sel):
-                self._selected_exp_pets = []
+            if self.store.start_expedition(cur_dest.id, valid_sel):
+                self._selected_exp_pets, self._exp_picker_open = [], False
                 self.refresh_ui()
         go_btn.clicked.connect(_depart)
         foot.addWidget(go_btn)
@@ -1873,7 +1895,9 @@ class DashboardWindow(QWidget):
             for item in SHOP_ITEMS:
                 if item.item_id in ("megaStone", "maxSoup"):
                     continue
-                self._shop_layout.addWidget(self._make_general_shop_row(item))
+                percent = int(self.store.egg.progress * 100)
+                self._shop_layout.addWidget(self._make_general_shop_row(
+                    item, item.display_desc + L(f" (지금 알 {percent}%)", f" (Egg at {percent}%)") if item.item_id == "rotoHatch" else None))
 
             tip = QLabel(L(
                 "구매한 이상한사탕과 변함없는돌은 [홈]의 포켓몬 아래 버튼이나, [보유]에서 포켓몬을 누르면 나오는 화면에서 써요.",
@@ -1892,12 +1916,18 @@ class DashboardWindow(QWidget):
     def _make_general_shop_row(
         self, item, subtitle: Optional[str] = None, highlight: bool = False
     ) -> QFrame:
-        shiny_maxed = item.item_id == "shinyCharm" and self.store.inventory.shiny_charms >= 4
+        price = self.store.price_of(item)
+        maxed = (
+            (item.item_id == "shinyCharm" and self.store.inventory.shiny_charms >= 4)
+            or (item.item_id == "explorerKit" and self.store.expedition_slots > len(ProgressionConfig.EXPLORER_KIT_PRICES))
+        )
+        used_up = item.item_id == "rotoHatch" and self.store.roto_hatches_left == 0
         already = (
-            shiny_maxed
+            maxed
+            or used_up
             or (item.item_id == "rareEggCharm" and self.store.next_egg_rare_boost)
         )
-        can_buy = self.store.coins >= item.price and not already
+        can_buy = self.store.coins >= price and not already
         owned_cnt = 0
         if item.item_id == "megaStone":
             owned_cnt = self.store.inventory.mega_stones
@@ -1932,6 +1962,12 @@ class DashboardWindow(QWidget):
         info.setSpacing(2)
         if item.item_id == "shinyCharm" and owned_cnt > 0:
             qty_html = f"  <span style='color:#F59E0B;font-size:10px;'>{owned_cnt}/4 (1/{self.store.current_shiny_odds_denominator})</span>"
+        elif item.item_id == "rotoHatch" and self.store.roto_hatches_left < ProgressionConfig.ROTO_HATCHES_PER_DAY:
+            used = f"{ProgressionConfig.ROTO_HATCHES_PER_DAY - self.store.roto_hatches_left}/{ProgressionConfig.ROTO_HATCHES_PER_DAY}"
+            qty_html = f"  <span style='color:#5EEAD4;font-size:10px;'>{L(f'오늘 {used}', f'Today {used}')}</span>"
+        elif item.item_id == "explorerKit" and self.store.expedition_slots > 1:
+            teams = L(f"탐험 {self.store.expedition_slots}팀", f"{self.store.expedition_slots} teams")
+            qty_html = f"  <span style='color:#5EEAD4;font-size:10px;'>{teams}</span>"
         elif owned_cnt > 0:
             qty_txt = L(f"보유 x{owned_cnt}", f"Owned x{owned_cnt}")
             qty_html = f"  <span style='color:#5EEAD4;font-size:10px;'>{qty_txt}</span>"
@@ -1948,7 +1984,7 @@ class DashboardWindow(QWidget):
 
         btn_col = QVBoxLayout()
         btn_col.setSpacing(4)
-        bbtn = QPushButton("MAX ★" if shiny_maxed else (L("적용중", "Active") if already else L(f"{item.price} 코인", f"{item.price}")))
+        bbtn = QPushButton("MAX ★" if maxed else L("내일 또", "Tomorrow") if used_up else (L("적용중", "Active") if already else L(f"{price} 코인", f"{price}")))
         bbtn.setEnabled(can_buy)
         bbtn.setFixedWidth(74)
         if can_buy:

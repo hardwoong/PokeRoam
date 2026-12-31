@@ -38,6 +38,22 @@ extension PokemonCatalog {
             descriptionKo: "눈부시게 빛나는 큰 구슬. 펄기아에게 사용하면 힘이 넘쳐서 모습이 바뀐다.",
             descriptionEn: "This large, glowing orb wells with power and allows Palkia to change form.", category: .form, price: 1_000
         ),
+        EvoShopItemDef(
+            id: "reveal-glass", nameKo: "비추는거울", nameEn: "Reveal Glass",
+            descriptionKo: "토네로스, 볼트로스, 랜드로스, 러브로스를 본래의 모습으로 바꾸는 이상한 거울.",
+            descriptionEn: "A mysterious glass that returns Tornadus, Thundurus, Landorus, and Enamorus to their original shape.",
+            category: .form, price: 1_000
+        ),
+        EvoShopItemDef(
+            id: "rusted-sword", nameKo: "녹슨검", nameEn: "Rusted Sword",
+            descriptionKo: "먼 옛날의 영웅이 재앙을 막는 데 사용했다고 전해지는 검. 자시안을 검왕의 모습으로 바꾼다.",
+            descriptionEn: "A hero is said to have used this sword to halt a terrible disaster in ancient times. It changes the form of Zacian.", category: .form, price: 1_000
+        ),
+        EvoShopItemDef(
+            id: "rusted-shield", nameKo: "녹슨방패", nameEn: "Rusted Shield",
+            descriptionKo: "먼 옛날의 영웅이 재앙을 막는 데 사용했다고 전해지는 방패. 자마젠타를 방패왕의 모습으로 바꾼다.",
+            descriptionEn: "A hero is said to have used this shield to halt a terrible disaster in ancient times. It changes the form of Zamazenta.", category: .form, price: 1_000
+        ),
     ]
 
     /// Bought once, never used up and not sold again.
@@ -49,6 +65,11 @@ extension PokemonCatalog {
         case ("prison-bottle", false): return L("굴레를 벗어난 후파", "Hoopa Unbound")
         case ("prison-bottle", true): return L("굴레에 빠진 후파", "Hoopa Confined")
         case ("griseous-core", true): return L("어나더폼", "Altered Forme")
+        case ("reveal-glass", false): return L("영물폼", "Therian Forme")
+        case ("reveal-glass", true): return L("화신폼", "Incarnate Forme")
+        case ("rusted-sword", false): return L("검왕", "Crowned Sword")
+        case ("rusted-shield", false): return L("방패왕", "Crowned Shield")
+        case ("rusted-sword", true), ("rusted-shield", true): return L("역전의 용사", "Hero of Many Battles")
         case (_, let usual):
             if let forme = formes.first(where: { "meteorite-\($0.id)" == item.id }) { return L(forme.ko, forme.en) }
             return usual ? species.displayName : L("오리진폼", "Origin Forme")
@@ -56,8 +77,18 @@ extension PokemonCatalog {
     }
 
     static func changeIcon(_ itemId: String?) -> String {
-        if itemId == "prison-bottle" { return "🏺" }
-        return itemId?.hasPrefix("meteorite") == true ? "☄️" : "🔮"
+        switch itemId {
+        case "prison-bottle": return "🏺"
+        case "rusted-sword": return "🗡️"
+        case "rusted-shield": return "🛡️"
+        default: return itemId?.hasPrefix("meteorite") == true ? "☄️" : "🔮"
+        }
+    }
+
+    /// The number of the final consonant of a Korean word, 0 for none.
+    static func finalConsonant(_ word: String) -> UInt32 {
+        guard let last = word.unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(last) else { return 0 }
+        return (last - 0xAC00) % 28
     }
 }
 
@@ -96,12 +127,14 @@ extension GameStore {
         state.owned[idx].unlockedFormIds = change.form.map { [$0.formId] } ?? []
         state.owned[idx].activeFormId = change.form?.formId
         let name = species.displayName, icon = PokemonCatalog.changeIcon(itemId)
+        let who = name + (PokemonCatalog.finalConsonant(name) == 0 ? "가" : "이")
         if change.form == nil, change.item.category == .form {
-            pushEvent(L("\(icon) \(name)가 원래 모습으로 돌아왔어요!", "\(icon) \(name) went back to its usual look!"))
+            pushEvent(L("\(icon) \(who) 원래 모습으로 돌아왔어요!", "\(icon) \(name) went back to its usual look!"))
         } else {
             let look = PokemonCatalog.lookName(change.item, change.form, of: species)
-            let to = look.hasSuffix("폼") ? "으로" : "로"
-            pushEvent(L("\(icon) \(name)가 \(look)\(to) 변했어요!", "\(icon) \(name) changed into \(change.item.id == "prison-bottle" ? "" : "its ")\(look)!"))
+            let to = PokemonCatalog.finalConsonant(look) == 0 ? "로" : "으로"
+            let into = look.hasSuffix("Forme") ? "its \(look)" : change.form?.englishName ?? look
+            pushEvent(L("\(icon) \(who) \(look)\(to) 변했어요!", "\(icon) \(name) changed into \(into)!"))
         }
         changedLook(state.owned[idx])
         return true

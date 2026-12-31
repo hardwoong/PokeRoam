@@ -28,6 +28,8 @@ ITEM_SPRITE_PATHS: Dict[str, str] = {
     "everstone": "items/everstone.png",
     "shiny-charm": "items/shiny-charm.png",
     "pokemon-egg": "pokemon/egg.png",
+    "roto-hatch": "items/roto-hatch.png",
+    "explorer-kit": "items/explorer-kit.png",
 }
 
 
@@ -433,7 +435,7 @@ class QtSpriteManager:
 
                     img = QImage()
                     if img.loadFromData(raw, "PNG"):
-                        strip_halo = slug in ("strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot", "reins-of-unity")
+                        strip_halo = slug in ("strawberry-sweet", "tart-apple", "sweet-apple", "cracked-pot", "reins-of-unity", "rusted-sword", "rusted-shield")
                         img = self._process_item_qimage(img, strip_white_halo=strip_halo)
                         pm = QPixmap.fromImage(img)
                 if pm is not None:
@@ -766,6 +768,13 @@ class QtSpriteManager:
                         visited[idx] = 1
                         q.append((x, y))
             transparent = QColor(0, 0, 0, 0)
+
+            def pure_white(x: int, y: int) -> bool:
+                if not (0 <= x < w and 0 <= y < h):
+                    return False
+                c = img.pixelColor(x, y)
+                return c.alpha() > 0 and min(c.red(), c.green(), c.blue()) >= 250
+
             while q:
                 x, y = q.popleft()
                 c = img.pixelColor(x, y)
@@ -773,7 +782,9 @@ class QtSpriteManager:
                 if not removable:
                     continue
                 img.setPixelColor(x, y, transparent)
-                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                # Around a corner only pure white belongs to the halo, the rest may be a highlight of the item
+                corners = [(x + dx, y + dy) for dx in (-1, 1) for dy in (-1, 1) if pure_white(x + dx, y + dy)]
+                for nx, ny in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] + corners:
                     if 0 <= nx < w and 0 <= ny < h:
                         ni = ny * w + nx
                         if not visited[ni]:

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
-from .catalog import FORM_ITEMS, METEORITES, EvoShopItemDef, PokemonCatalog, PokemonSpecialForm, change_icon, look_name
+from .catalog import FORM_ITEMS, METEORITES, EvoShopItemDef, PokemonCatalog, PokemonSpecialForm, change_icon, final_consonant, look_name
 from .l10n import L
 
 if TYPE_CHECKING:
@@ -44,11 +44,13 @@ class FormChangeMixin:
         pet.active_form_id = form.form_id if form else None
         species, icon = PokemonCatalog.shared().species(pet.species_id), change_icon(item_id)
         name, look = species.display_name, look_name(item, form, species)
+        who = name + ("이" if final_consonant(name) else "가")
         if form is None and item.category == "form":
-            self.push_event(L(f"{icon} {name}가 원래 모습으로 돌아왔어요!", f"{icon} {name} went back to its usual look!"))
+            self.push_event(L(f"{icon} {who} 원래 모습으로 돌아왔어요!", f"{icon} {name} went back to its usual look!"))
         else:
-            to, its = "으로" if look.endswith("폼") else "로", "" if item_id == "prison-bottle" else "its "
-            self.push_event(L(f"{icon} {name}가 {look}{to} 변했어요!", f"{icon} {name} changed into {its}{look}!"))
+            to = "으로" if final_consonant(look) else "로"
+            into = f"its {look}" if look.endswith("Forme") else form.english_name if form else look
+            self.push_event(L(f"{icon} {who} {look}{to} 변했어요!", f"{icon} {name} changed into {into}!"))
         self._changed_look(pet)
         return True
 

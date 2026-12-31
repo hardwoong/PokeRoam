@@ -35,8 +35,11 @@ class FormChangeTest(unittest.TestCase):
     def test_catalog(self):
         changing = [s for s in PokemonCatalog.shared().all_species if any(f.kind == "change" for f in s.special_forms)]
         self.assertEqual({s.id: [f.item_id for f in s.special_forms] for s in changing},
-                         {386: [ATTACK, DEFENSE, SPEED], 483: ["adamant-crystal"], 484: ["lustrous-globe"], 487: ["griseous-core"], 720: ["prison-bottle"]})
-        self.assertTrue(all(f.has_custom_sprite and f.shiny_path for s in changing for f in s.special_forms))
+                         {386: [ATTACK, DEFENSE, SPEED], 483: ["adamant-crystal"], 484: ["lustrous-globe"], 487: ["griseous-core"], 720: ["prison-bottle"],
+                          **{genie: ["reveal-glass"] for genie in (641, 642, 645, 905)},
+                          888: ["rusted-sword"], 889: ["rusted-shield"]})
+        self.assertEqual({s.id for s in changing for f in s.special_forms if not (f.has_custom_sprite and f.shiny_path)}, {641, 642})
+        self.assertTrue(all(f.has_custom_sprite or f.front_sprite_id for s in changing for f in s.special_forms))
         self.assertTrue(all(i.item_id not in EVO_ITEM_BY_ID and i.category in OTHER_CATEGORIES for i in KEY_ITEMS))
         self.assertTrue(all(i.category in EVOLUTION_CATEGORIES for i in ALL_EVO_ITEMS))
 
@@ -68,10 +71,12 @@ class FormChangeTest(unittest.TestCase):
     def test_one_item_for_both_ways(self):
         set_language("ko")
         self.addCleanup(set_language, "system")
-        self.assertEqual(len(FORM_ITEMS), 4)
+        self.assertEqual(len(FORM_ITEMS), 7)
         for species_id, item, there, back in ((720, "prison-bottle", "굴레를 벗어난 후파", "굴레에 빠진 후파"), (487, "griseous-core", "오리진폼", "어나더폼"),
-                                              (483, "adamant-crystal", "오리진폼", "디아루가"), (484, "lustrous-globe", "오리진폼", "펄기아")):
-            with self.subTest(item):
+                                              (483, "adamant-crystal", "오리진폼", "디아루가"), (484, "lustrous-globe", "오리진폼", "펄기아"),
+                                              *((genie, "reveal-glass", "영물폼", "화신폼") for genie in (641, 642, 645, 905)),
+                                              (888, "rusted-sword", "검왕", "역전의 용사"), (889, "rusted-shield", "방패왕", "역전의 용사")):
+            with self.subTest(item, species=species_id):
                 s, one, species = self.store, pet(species_id, True), PokemonCatalog.shared().species(species_id)
                 s.owned, s.inventory.evo_items, s.coins, before = [one, self.other], {}, 1000, one.to_dict()
 
@@ -87,6 +92,8 @@ class FormChangeTest(unittest.TestCase):
                 self.assertEqual(one.display_name_ko, species.special_forms[0].name_ko)
                 self.assertTrue(fits(one, looks(one)))
                 self.assertEqual((buttons(), self.recommended(), s.inventory.count(item)), ([back], [], 1))
+                if species_id == 888:
+                    self.assertIn("자시안이 검왕으로 변했어요", s.recent_events[0].message)
                 self.assertTrue(s.change_form(one.id, item))
                 self.assertEqual(one.to_dict(), before)
                 self.assertFalse(s.change_form(one.id, NORMAL) or s.change_form(self.other.id, item))

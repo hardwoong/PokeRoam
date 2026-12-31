@@ -260,7 +260,7 @@ FUSIONS = [
 
 
 def add_fusions(catalog, pokemon_csv, tracker):
-    """Adds the fused forms. Those without a walking sprite are drawn from `Resources/forms`, like the Mega forms."""
+    """Adds the fused forms. Those that SpriteCollab does not have are drawn from `Resources/forms`, like the Mega forms."""
     ids = {row["identifier"]: int(row["id"]) for row in csv.DictReader(io.StringIO(pokemon_csv))}
     by_id = {species["id"]: species for species in catalog}
     for sid, fid, identifier, partner, item, name_ko, name_en in FUSIONS:
@@ -293,7 +293,15 @@ FORM_CHANGES = [
     (484, "0001", "palkia-origin", "lustrous-globe", "펄기아 오리진폼", "Origin Forme Palkia"),
     (487, "0001", "giratina-origin", "griseous-core", "기라티나 오리진폼", "Origin Forme Giratina"),
     (720, "0001", "hoopa-unbound", "prison-bottle", "굴레를 벗어난 후파", "Hoopa Unbound"),
+    (641, "0001", "tornadus-therian", "reveal-glass", "토네로스 영물폼", "Therian Forme Tornadus"),
+    (642, "0001", "thundurus-therian", "reveal-glass", "볼트로스 영물폼", "Therian Forme Thundurus"),
+    (645, "0001", "landorus-therian", "reveal-glass", "랜드로스 영물폼", "Therian Forme Landorus"),
+    (905, "0001", "enamorus-therian", "reveal-glass", "러브로스 영물폼", "Therian Forme Enamorus"),
+    (888, "0001", "zacian-crowned", "rusted-sword", "자시안 검왕", "Crowned Sword Zacian"),
+    (889, "0001", "zamazenta-crowned", "rusted-shield", "자마젠타 방패왕", "Crowned Shield Zamazenta"),
 ]
+# Not in SpriteCollab: drawn from `Resources/forms`, like some of the fusions.
+BUNDLED_FORM_CHANGES = {641, 642}
 
 
 def add_form_changes(catalog, pokemon_csv):
@@ -301,17 +309,21 @@ def add_form_changes(catalog, pokemon_csv):
     ids = {row["identifier"]: int(row["id"]) for row in csv.DictReader(io.StringIO(pokemon_csv))}
     by_id = {species["id"]: species for species in catalog}
     for sid, fid, identifier, item, name_ko, name_en in FORM_CHANGES:
-        by_id[sid]["specialForms"].append({
+        walks = sid not in BUNDLED_FORM_CHANGES
+        form = {
             "formId": f"change_{fid}",
             "kind": "change",
             "nameKo": name_ko,
             "englishName": name_en,
-            "spritePath": f"{sid:04d}/{fid}",
-            "shinyPath": f"{sid:04d}/{fid}/0001",
-            "hasCustomSprite": True,
+            "spritePath": f"{sid:04d}/{fid}" if walks else None,
+            "shinyPath": f"{sid:04d}/{fid}/0001" if walks else None,
+            "hasCustomSprite": walks,
             "artworkId": ids[identifier],
             "itemId": item,
-        })
+        }
+        if not walks:
+            form["frontSpriteId"] = form["artworkId"]
+        by_id[sid]["specialForms"].append(form)
 
 
 def build_evolution_edge(cid, evo_rows, items_by_id, child_stage, child_has_further, parent_lvl):

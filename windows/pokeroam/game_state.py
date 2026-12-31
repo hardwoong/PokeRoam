@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
@@ -74,6 +75,11 @@ class ProgressionConfig:
     HATCH_COIN_BONUS: int = 15
     SHINY_HATCH_COIN_BONUS: int = 60
     EVOLUTION_COIN_BONUS: int = 25
+    # A whole Egg bought like this costs 1,000 coins, more than any Pokémon from it brings back
+    ROTO_HATCH_SHARE: float = 0.1
+    ROTO_HATCHES_PER_DAY: int = 3
+    # The second and the third expedition team
+    EXPLORER_KIT_PRICES: Tuple[int, ...] = (3000, 8000)
     MAX_OFFLINE_CATCHUP_HOURS: float = 16.0
     FRIENDSHIP_PER_HOUR: float = 2.0
     FRIENDSHIP_PER_PETTING: float = 2.0
@@ -135,13 +141,17 @@ class ShopItemDef:
         return self.desc_en if (is_english() and self.desc_en) else self.desc_ko
 
 
+EXPLORER_KIT = "explorer-kit"
+
 SHOP_ITEMS: Tuple[ShopItemDef, ...] = (
     ShopItemDef("megaStone", "💎", "메가스톤", "메가진화 가능한 포켓몬의 원하는 갈래(X/Y/Z 등) 1개 영구 해금", 700, "Mega Stone", "Permanently unlocks 1 Mega Evolution branch (X/Y/Z, etc.)"),
     ShopItemDef("maxSoup", "🍲", "다이수프", "거다이맥스 가능한 포켓몬의 거다이맥스 폼을 영구 해금", 800, "Max Soup", "Permanently unlocks Gigantamax form for eligible Pokémon"),
     ShopItemDef("rareCandy", "🍬", "이상한사탕", "선택한 포켓몬에게 +5레벨 분량 경험치 즉시 지급", 250, "Rare Candy", "Instantly grants +5 levels of XP & +15 Friendship"),
     ShopItemDef("everstone", "🪨", "변함없는돌", "지니게 하면 진화 레벨을 넘겨도 현재 모습 유지 (해제 시 회수)", 300, "Everstone", "Prevents evolution while held (reusable when removed)"),
+    ShopItemDef("rotoHatch", "🥚", "알부화캡슐토이", "알 경험치 +10%, 하루 3개까지", 100, "Roto Hatch", "+10% Egg progress, up to 3 a day"),
     ShopItemDef("shinyCharm", "✨", "빛나는 부적", "영구 패시브 (최대 4중첩): 모든 알의 이로치 확률 상승 (1/256 → 1/128 → 1/64 → 1/32 → 1/16)", 1200, "Shiny Charm", "Permanent passive (up to 4x): boosts Shiny odds for all Eggs (1/256 → 1/16)"),
     ShopItemDef("rareEggCharm", "🥚", "레어 알 부스터", "다음 알 1개에서 레어 이상 확정 (전설/환상 확률 4배)", 500, "Rare Egg Booster", "Guarantees Rare+ from your next Egg (4x Legendary odds)"),
+    ShopItemDef("explorerKit", "🎒", "탐험세트", "영구: 탐험을 동시에 1팀 더 (최대 3팀)", ProgressionConfig.EXPLORER_KIT_PRICES[0], "Explorer Kit", "Permanent: 1 more expedition at a time (up to 3)"),
 )
 
 
@@ -488,10 +498,15 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
         self.inventory: ItemInventory = ItemInventory()
         self.next_egg_shiny_boost: bool = False
         self.next_egg_rare_boost: bool = False
+        # How many were used on this day
+        self.roto_hatch_day: str = ""
+        self.roto_hatch_count: int = 0
         self.friend_share: FriendShareConfig = FriendShareConfig()
         self.friends: List[FriendEntry] = []
         self.diary: List[DiaryEntry] = []
         self.active_expedition: Optional[ActiveExpedition] = None
+        # The teams after the first. An older version still knows the first one.
+        self.more_expeditions: List[ActiveExpedition] = []
         self.last_expedition_reward: Optional[ExpeditionClaimResult] = None
         self.pending_eggs: List[PendingEgg] = []
         self.on_ceremony: Optional[Callable[[dict], None]] = None
@@ -567,11 +582,14 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
                 self.inventory = ItemInventory.from_dict(d.get("inventory", {}))
                 self.next_egg_shiny_boost = bool(d.get("nextEggShinyBoost", False))
                 self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
+                self.roto_hatch_day = str(d.get("rotoHatchDay", ""))
+                self.roto_hatch_count = int(d.get("rotoHatchCount", 0))
                 self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
                 self.friends = [FriendEntry.from_dict(x) for x in d.get("friends", [])]
                 self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
                 raw_exp = d.get("activeExpedition")
                 self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
+                self._load_more_expeditions(d.get("moreExpeditions"))
                 self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
                 self.mini_game_stats = load_stats(d.get("miniGameStats"))
                 self._load_trades(d.get("trades"))
@@ -742,7 +760,6 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
             self.on_tokens_gained(total_delta)
 
     def finish_minigame(self, key, record, coins, score, seconds, item):
-        from datetime import date
         from .minigames import earned, today_base
 
         paid = 0
@@ -776,7 +793,7 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
             self.coins += whole
             self.total_coins_earned += whole
 
-    def _add_progress_ep(self, amount: float, from_tokens: bool = False) -> None:
+    def _add_progress_ep(self, amount: float, from_tokens: bool = False, egg_only: bool = False) -> None:
         if not math.isfinite(amount) or amount <= 0:
             return
         remaining = amount
@@ -789,7 +806,8 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
                 self.egg.token_contributed_ep += chunk
             else:
                 self.egg.time_contributed_ep += chunk
-            self._advance_party(chunk)
+            if not egg_only:
+                self._advance_party(chunk)
             remaining -= chunk
             if chunk < needed:
                 break
@@ -1161,35 +1179,60 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
 
     # MARK: - Gimmighoul Coin Shop & Special Forms
 
+    @property
+    def roto_hatches_left(self) -> int:
+        used = max(0, self.roto_hatch_count) if self.roto_hatch_day == date.today().isoformat() else 0
+        return max(0, ProgressionConfig.ROTO_HATCHES_PER_DAY - used)
+
+    def price_of(self, item: ShopItemDef) -> int:
+        """The third team costs more than the second."""
+        prices = ProgressionConfig.EXPLORER_KIT_PRICES
+        return prices[min(self.expedition_slots, len(prices)) - 1] if item.item_id == "explorerKit" else item.price
+
     def buy_item(self, item_id: str) -> bool:
         item = next((x for x in SHOP_ITEMS if x.item_id == item_id), None)
-        if item is None or self.coins < item.price:
+        if item is None:
+            return False
+        price = self.price_of(item)
+        if self.coins < price:
             return False
         if item_id == "megaStone":
-            self.coins -= item.price
+            self.coins -= price
             self.inventory.mega_stones += 1
         elif item_id == "maxSoup":
-            self.coins -= item.price
+            self.coins -= price
             self.inventory.max_soups += 1
         elif item_id == "rareCandy":
-            self.coins -= item.price
+            self.coins -= price
             self.inventory.rare_candies += 1
         elif item_id == "everstone":
-            self.coins -= item.price
+            self.coins -= price
             self.inventory.everstones += 1
         elif item_id == "shinyCharm":
             if self.inventory.shiny_charms >= 4:
                 return False
-            self.coins -= item.price
+            self.coins -= price
             self.inventory.shiny_charms += 1
         elif item_id == "rareEggCharm":
             if self.next_egg_rare_boost:
                 return False
-            self.coins -= item.price
+            self.coins -= price
             self.next_egg_rare_boost = True
+        elif item_id == "rotoHatch":
+            if self.roto_hatches_left <= 0:
+                return False
+            self.coins -= price
+            self.roto_hatch_count = ProgressionConfig.ROTO_HATCHES_PER_DAY - self.roto_hatches_left + 1
+            self.roto_hatch_day = date.today().isoformat()
+            self._add_progress_ep(self.egg.target_ep * ProgressionConfig.ROTO_HATCH_SHARE, egg_only=True)
+        elif item_id == "explorerKit":
+            if self.expedition_slots > len(ProgressionConfig.EXPLORER_KIT_PRICES):
+                return False
+            self.coins -= price
+            self.inventory.evo_items[EXPLORER_KIT] = self.expedition_slots
         else:
             return False
-        self.push_event(L(f"🪙 {item.name_ko} 구매! (-{item.price})", f"🪙 Bought {item.name_en}! (-{item.price})"))
+        self.push_event(L(f"🪙 {item.name_ko} 구매! (-{price})", f"🪙 Bought {item.name_en}! (-{price})"))
         self.save_now()
         self._emit_state_changed()
         return True
@@ -1452,14 +1495,38 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
         self._emit_state_changed()
 
     def is_on_expedition(self, pet_id: str) -> bool:
-        return self.active_expedition is not None and pet_id in self.active_expedition.pokemon_ids
+        return any(pet_id in e.pokemon_ids for e in self.expeditions)
+
+    @property
+    def expeditions(self) -> List[ActiveExpedition]:
+        """Every team that is out, the first one first."""
+        return ([self.active_expedition] if self.active_expedition else []) + self.more_expeditions
+
+    @expeditions.setter
+    def expeditions(self, teams: List[ActiveExpedition]) -> None:
+        self.active_expedition, self.more_expeditions = (teams[0] if teams else None), list(teams[1:])
+
+    def _load_more_expeditions(self, raw) -> None:
+        self.more_expeditions = []
+        try:
+            self.more_expeditions = [ActiveExpedition.from_dict(x) for x in raw or []]
+        except (AttributeError, TypeError, ValueError):
+            pass  # Never costs the whole save
+
+    @property
+    def expedition_slots(self) -> int:
+        """How many teams can be out at once. The kits are kept with the key items, which older versions leave alone."""
+        return 1 + min(max(self.inventory.count(EXPLORER_KIT), 0), len(ProgressionConfig.EXPLORER_KIT_PRICES))
+
+    def has_expedition(self, destination_id: str) -> bool:
+        return any(e.destination_id == destination_id for e in self.expeditions)
 
     @property
     def expedition_eligible_pokemon(self) -> List[OwnedPokemon]:
         return [p for p in self.owned if not p.is_roaming and not self.is_away(p.id) and not self.is_in_trade(p.id)]
 
     def start_expedition(self, destination_id: str, pokemon_ids: List[str]) -> bool:
-        if self.active_expedition is not None:
+        if len(self.expeditions) >= self.expedition_slots or self.has_expedition(destination_id):
             return False
         dest = EXPEDITION_BY_ID.get(destination_id)
         if dest is None:
@@ -1469,13 +1536,13 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
         if not valid:
             return False
         now = time.time()
-        self.active_expedition = ActiveExpedition(
+        self.expeditions = self.expeditions + [ActiveExpedition(
             id=str(uuid.uuid4()).upper(),
             destination_id=dest.id,
             pokemon_ids=valid,
             started_at=now,
             ends_at=now + dest.duration_seconds,
-        )
+        )]
         cat = PokemonCatalog.shared()
         names_ko, names_en = [], []
         for pid in valid:
@@ -1493,10 +1560,12 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
         self._emit_state_changed()
         return True
 
-    def cancel_expedition(self) -> None:
-        if self.active_expedition is None:
+    def cancel_expedition(self, expedition_id: Optional[str] = None) -> None:
+        """Without an id, everyone comes back."""
+        staying = [e for e in self.expeditions if expedition_id is not None and e.id != expedition_id]
+        if len(staying) == len(self.expeditions):
             return
-        self.active_expedition = None
+        self.expeditions = staying
         self.save_now()
         self._emit_state_changed()
 
@@ -1505,11 +1574,11 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
         cat = PokemonCatalog.shared()
         return sum(1 for p in self.owned if p.id in pet_ids and dest.matches(cat.species(p.species_id)))
 
-    def claim_expedition_reward(self) -> Optional[ExpeditionClaimResult]:
+    def claim_expedition_reward(self, expedition_id: Optional[str] = None) -> Optional[ExpeditionClaimResult]:
         import random as _rnd
 
-        exp = self.active_expedition
-        if exp is None or not exp.is_complete():
+        exp = next((e for e in self.expeditions if e.is_complete() and expedition_id in (None, e.id)), None)
+        if exp is None:
             return None
         dest = exp.destination
         if dest is None:
@@ -1557,7 +1626,7 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
                 names_ko.append(sp.name_ko)
                 names_en.append(sp.name_en)
 
-        self.active_expedition = None
+        self.expeditions = [e for e in self.expeditions if e.id != exp.id]
         parts_ko = [f"🪙{coins_earned}"]
         parts_en = [f"🪙{coins_earned}"]
         if evo_item_earned and evo_item_earned in EVO_ITEM_BY_ID:
@@ -1636,6 +1705,9 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
             "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
             "pendingEggs": [pe.to_dict() for pe in self.pending_eggs],
             "miniGameStats": self.mini_game_stats,
+            "rotoHatchDay": self.roto_hatch_day,
+            "rotoHatchCount": self.roto_hatch_count,
+            "moreExpeditions": [e.to_dict() for e in self.more_expeditions],
             "trades": [t.to_dict() for t in self.trades],
         }
         tmp = self.save_path.with_suffix(".json.tmp")
@@ -2131,6 +2203,9 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
             "activeExpedition": self.active_expedition.to_dict() if self.active_expedition else None,
             "pendingEggs": [pe.to_dict() for pe in self.pending_eggs],
             "miniGameStats": self.mini_game_stats,
+            "rotoHatchDay": self.roto_hatch_day,
+            "rotoHatchCount": self.roto_hatch_count,
+            "moreExpeditions": [e.to_dict() for e in self.more_expeditions],
         }
 
     def push_cloud_save(self) -> None:
@@ -2210,6 +2285,8 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
                     self.inventory = ItemInventory.from_dict(d.get("inventory", {}))
                     self.next_egg_shiny_boost = bool(d.get("nextEggShinyBoost", False))
                     self.next_egg_rare_boost = bool(d.get("nextEggRareBoost", False))
+                    self.roto_hatch_day = str(d.get("rotoHatchDay", ""))
+                    self.roto_hatch_count = int(d.get("rotoHatchCount", 0))
                     mine = self.friend_share
                     self.friend_share = FriendShareConfig.from_dict(d.get("friendShare") or {})
                     self._keep_share_choices(mine)
@@ -2219,6 +2296,7 @@ class GameStore(TradeMixin, FusionMixin, FormChangeMixin):
                     self.diary = [DiaryEntry.from_dict(x) for x in d.get("diary", [])]
                     raw_exp = d.get("activeExpedition")
                     self.active_expedition = ActiveExpedition.from_dict(raw_exp) if isinstance(raw_exp, dict) else None
+                    self._load_more_expeditions(d.get("moreExpeditions"))
                     self.pending_eggs = [PendingEgg.from_dict(x) for x in d.get("pendingEggs", [])]
                     self.mini_game_stats = load_stats(d.get("miniGameStats"))
                     self.is_cloud_syncing = False
